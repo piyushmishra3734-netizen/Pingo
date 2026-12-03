@@ -750,9 +750,16 @@ export function MessageBubble({
         >
           {nameLabel}
           {quote && (
+            /*
+             * A small bubble of its own with the quote filling it, so it reads
+             * as "this answers that". Corners are concentric - 16px outside,
+             * 11px inside a 5px rim - so the two curves run together; a
+             * squared tail corner here looked like a clipped chip.
+             */
             <div
               className={cn(
-                'mb-1 max-w-[240px] rounded-2xl p-1 [&>button]:mb-0',
+                'mb-1 w-fit min-w-[150px] max-w-[260px] rounded-[16px] p-[5px]',
+                '[&>button]:mb-0 [&>button]:overflow-hidden [&>button]:rounded-[11px] [&>button]:border-l-[3px] [&>button]:py-1.5 [&>button]:pl-2.5',
                 mine ? 'lq-bubble-mine' : 'lq-bubble text-ink',
               )}
             >

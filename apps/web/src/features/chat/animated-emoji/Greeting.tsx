@@ -8,8 +8,12 @@ import { AnimatedEmoji } from './AnimatedEmoji.js';
  * becomes one tap, and the first message is a moving one.
  */
 
-/** Friendly ones only, every one animated in Noto (checked by verify:big-emoji). */
-export const GREETINGS = ['👋', '😊', '🤗', '😄', '🥰', '😎', '🙌', '🥳', '😁', '✌️', '🤩', '😇', '🫡', '❤️', '🌸', '✨'];
+/**
+ * Hellos only - a wave most of the time, as Telegram's greeting is, and now
+ * and then another way of saying hi. Every one animated in Noto (checked by
+ * verify:big-emoji). A face (😇, 😎) read as a reaction, not as "hi".
+ */
+export const GREETINGS = ['👋', '👋', '👋', '👋🏻', '👋🏽', '👋🏾', '🤗', '🤝', '🫶', '🙌', '✋', '🫂'];
 
 export function Greeting({ name, onSend }: { name?: string; onSend: (emoji: string) => void }) {
   const [emoji] = useState(() => GREETINGS[Math.floor(Math.random() * GREETINGS.length)]!);
