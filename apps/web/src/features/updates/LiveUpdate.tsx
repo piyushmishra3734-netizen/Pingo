@@ -2,108 +2,51 @@ import { Capacitor } from '@capacitor/core';
 import { RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-import { BUILD_ID } from '../../lib/build-id.js';
 import { isDesktopApp } from '../../lib/desktop.js';
+import { checkForNewBuild, newBuildWaiting } from '../../lib/sw-refresh.js';
 
 /**
- * A running PINGO noticing that a newer one is live, and moving to it.
+ * The visible half of `sw-refresh.ts`.
  *
- * ## Why it was needed
+ * That file notices a newer build and reloads into it - but only after the
+ * app has been away ten minutes, because a reload under somebody mid-chat was
+ * felt. The Windows app, though, is rarely away that long, and had no way to
+ * reload at all: it has no menu, so F5 and Ctrl+R did nothing. So:
  *
- * PINGO is one page that never navigates, and a service worker only looks for
- * a new version on a navigation - so a tab or the Windows app left open kept
- * running the build it started with, for days. On Windows there was not even a
- * way to reload: the app has no menu, so F5 and Ctrl+R did nothing.
+ * - once a newer build is known, a small "New version" pill offers the reload,
+ *   for whoever wants it now rather than at the next long break;
+ * - in the Windows app, F5 and Ctrl+R reload, as they would in a browser.
  *
- * ## What it does
- *
- * Every few minutes, and whenever the window comes back, it reads
- * `/version.json` (never cached) and compares it with the build it is. When
- * they differ it asks the service worker to update, and then:
- *
- * - away (minimised, or another tab): reloads straight away,
- *   so coming back is already the new version;
- * - in use: shows a small "New version" pill. A reload while somebody is
- *   typing would lose the message, so it is theirs to tap - and it happens
- *   anyway the next time they step away.
- *
- * Not in the Android app: its files are inside the APK, and a new build there
- * is a new APK (UpdateNotice).
+ * Not in the Android app: its web files update through the live updater
+ * (`ota.ts`), and a new APK through UpdateNotice.
  */
 
-const EVERY_MS = 5 * 60 * 1000;
-
-async function liveBuild(): Promise<string | undefined> {
-  try {
-    const response = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' });
-    if (!response.ok) return undefined;
-    const { build } = (await response.json()) as { build?: unknown };
-    return typeof build === 'string' ? build : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-async function freshen(): Promise<void> {
-  try {
-    const registration = await navigator.serviceWorker?.getRegistration();
-    await registration?.update();
-  } catch {
-    // The reload fetches the page from the network either way (navigation is NetworkFirst).
-  }
-}
-
-function reload(): void {
-  window.location.reload();
-}
+const LOOK_MS = 60 * 1000;
 
 export function LiveUpdate() {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    if (Capacitor.isNativePlatform() || BUILD_ID === 'dev') return;
-    let stale = false;
-    let busy = false;
-
-    // Hidden only, not merely unfocused: a file picker or a permission prompt takes focus too, and a reload under one loses what was being sent.
-    const away = () => document.hidden;
-    const check = async () => {
-      if (busy) return;
-      busy = true;
-      const live = stale ? undefined : await liveBuild();
-      if (live && live !== BUILD_ID) {
-        stale = true;
-        await freshen();
-        setReady(true);
-      }
-      busy = false;
-      if (stale && away()) reload();
+    if (Capacitor.isNativePlatform()) return;
+    const look = () => {
+      checkForNewBuild();
+      // The check is a fetch; its answer is read on the next look.
+      if (newBuildWaiting()) setReady(true);
     };
-
-    void check();
-    const timer = window.setInterval(() => void check(), EVERY_MS);
-    const onBack = () => void check();
-    const onAway = () => {
-      if (stale && away()) reload();
-    };
-    document.addEventListener('visibilitychange', onBack);
-    window.addEventListener('focus', onBack);
-    document.addEventListener('visibilitychange', onAway);
+    const timer = window.setInterval(look, LOOK_MS);
+    document.addEventListener('visibilitychange', look);
     return () => {
       window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onBack);
-      window.removeEventListener('focus', onBack);
-      document.removeEventListener('visibilitychange', onAway);
+      document.removeEventListener('visibilitychange', look);
     };
   }, []);
 
-  // The Windows app has no menu, so the keys a browser gives for free are given here.
   useEffect(() => {
     if (!isDesktopApp()) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'F5' || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'r')) {
         event.preventDefault();
-        void freshen().finally(reload);
+        window.location.reload();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -118,8 +61,8 @@ export function LiveUpdate() {
     >
       <button
         type="button"
-        onClick={reload}
-        className="focus-ring pointer-events-auto inline-flex border border-line bg-surface shadow-lg items-center gap-2 rounded-full px-4 py-2 text-[13px] font-semibold text-ink active:scale-[0.97]"
+        onClick={() => window.location.reload()}
+        className="focus-ring pointer-events-auto inline-flex items-center gap-2 rounded-full border border-line bg-surface px-4 py-2 text-[13px] font-semibold text-ink shadow-lg active:scale-[0.97]"
       >
         <RefreshCw size={15} aria-hidden className="text-brand" />
         New version of PINGO · Update

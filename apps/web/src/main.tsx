@@ -8,6 +8,7 @@ import { initNativeShell } from './features/native/shell.js';
 import { trackVisibleViewport } from './features/native/visible-viewport.js';
 import { requestPersistentStorage } from './lib/local/db.js';
 import { keepServiceWorkerFresh } from './lib/sw-refresh.js';
+import { confirmLiveUpdate } from './lib/ota.js';
 
 import { App } from './App.js';
 import './styles/app.css';
@@ -20,6 +21,9 @@ createRoot(container).render(
     <App />
   </StrictMode>,
 );
+
+// Android: this web bundle started, so a live update is kept rather than rolled back (ota.ts).
+confirmLiveUpdate();
 
 /*
  * Opened with no internet, and songs on the phone: PINGO Music's downloads
