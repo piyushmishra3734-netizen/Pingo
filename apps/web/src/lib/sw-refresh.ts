@@ -35,8 +35,14 @@
  * somebody, so even that is not felt.
  */
 
-/** Long enough to be invisible, short enough that a fix lands the same day. */
-const CHECK_MS = 60 * 60 * 1000;
+/**
+ * The service worker's own update check, at most this often.
+ *
+ * Asked when somebody comes back to PINGO or uses it after a while (see
+ * `whenSomebodyIsHere`), never on a timer: a tab nobody is looking at has no
+ * reason to ask the server anything.
+ */
+const SW_CHECK_MS = 15 * 60 * 1000;
 
 /**
  * Set for the life of the tab once it has reloaded itself.
@@ -57,9 +63,46 @@ const RELOADED = 'pingo.sw.reloaded';
  * To the person it is just the screen opening.
  */
 let newBuildLive = false;
+const newBuildListeners = new Set<() => void>();
 
 export function newBuildWaiting(): boolean {
   return newBuildLive;
+}
+
+/** Called once, the moment a newer build is known. Returns the unsubscribe. */
+export function onNewBuild(listener: () => void): () => void {
+  if (newBuildLive) {
+    listener();
+    return () => undefined;
+  }
+  newBuildListeners.add(listener);
+  return () => newBuildListeners.delete(listener);
+}
+
+function markNewBuild(): void {
+  if (newBuildLive) return;
+  newBuildLive = true;
+  for (const listener of newBuildListeners) listener();
+  newBuildListeners.clear();
+}
+
+/**
+ * Runs `check` whenever somebody is plainly here: the app comes back to the
+ * front, the window gets focus, the network returns, or they touch / type
+ * after a while. Events only - nothing runs while nobody is using PINGO -
+ * and each check throttles itself, so a burst of taps is one question.
+ *
+ * Touching counts because the Windows app is often never hidden or
+ * unfocused: without it, a PC left open all day would never learn of a fix.
+ */
+function whenSomebodyIsHere(check: () => void): void {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') check();
+  });
+  window.addEventListener('focus', check);
+  window.addEventListener('online', check);
+  window.addEventListener('pointerdown', check, { capture: true, passive: true });
+  window.addEventListener('keydown', check, { capture: true, passive: true });
 }
 
 /** How often returning to the app may ask the server which build it has. */
@@ -83,15 +126,13 @@ export function checkForNewBuild(): void {
     .then((r) => (r.ok ? r.text() : ''))
     .then((html) => {
       const served = /\/assets\/index-[\w-]+\.js/.exec(html)?.[0];
-      if (served && !running.endsWith(served)) newBuildLive = true;
+      if (served && !running.endsWith(served)) markNewBuild();
     })
     .catch(() => undefined);
 }
 
 export function keepServiceWorkerFresh(): void {
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') checkForNewBuild();
-  });
+  whenSomebodyIsHere(checkForNewBuild);
   checkForNewBuild();
 
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
@@ -103,28 +144,27 @@ export function keepServiceWorkerFresh(): void {
    * install means a genuinely new deploy - not every load.
    */
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    newBuildLive = true;
+    markNewBuild();
     reloadWhenUnwatched();
   });
 
   void navigator.serviceWorker.ready
     .then((registration) => {
+      let lastCheck = 0;
       const check = () => {
-        // A failed check is a check that happens again in an hour.
+        if (Date.now() - lastCheck < SW_CHECK_MS) return;
+        lastCheck = Date.now();
+        // A failed check is asked again the next time somebody is here.
         void registration.update().catch(() => undefined);
       };
 
-      window.setInterval(check, CHECK_MS);
-
       /*
-       * Returning to the app is the moment worth checking.
-       *
-       * On a phone the tab is backgrounded rather than closed, so this is what
-       * "opening PINGO" actually looks like.
+       * Returning to the app is the moment worth checking - on a phone the tab
+       * is backgrounded rather than closed, so that is what "opening PINGO"
+       * actually looks like. It used to be an hourly timer as well, which asked
+       * from tabs nobody was looking at.
        */
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') check();
-      });
+      whenSomebodyIsHere(check);
 
       check();
     })

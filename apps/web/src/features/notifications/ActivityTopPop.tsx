@@ -57,15 +57,34 @@ export function ActivityTopPop() {
   useEffect(() => {
     if (!total) return;
     let hide: ReturnType<typeof setTimeout> | undefined;
-    // The once-a-day Journey card sits in the same place: let it finish first.
-    const wait = setInterval(() => {
-      if (document.querySelector('[data-daily-journey]')) return;
-      clearInterval(wait);
+    const show = () => {
       setOpen(true);
       hide = setTimeout(() => setOpen(false), SHOW_MS);
-    }, 400);
+    };
+    /*
+     * The once-a-day Journey card sits in the same place: let it finish first.
+     * Told by the page itself when the card goes (a DOM change), instead of
+     * looking for it every 400 ms.
+     */
+    const journey = () => document.querySelector('[data-daily-journey]');
+    if (!journey()) {
+      show();
+      return () => clearTimeout(hide);
+    }
+    let frame = 0;
+    const gone = new MutationObserver(() => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (journey()) return;
+        gone.disconnect();
+        show();
+      });
+    });
+    gone.observe(document.body, { childList: true, subtree: true });
     return () => {
-      clearInterval(wait);
+      gone.disconnect();
+      cancelAnimationFrame(frame);
       clearTimeout(hide);
     };
   }, [total]);

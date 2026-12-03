@@ -3,7 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { isDesktopApp } from '../../lib/desktop.js';
-import { checkForNewBuild, newBuildWaiting } from '../../lib/sw-refresh.js';
+import { onNewBuild } from '../../lib/sw-refresh.js';
 
 /**
  * The visible half of `sw-refresh.ts`.
@@ -21,24 +21,13 @@ import { checkForNewBuild, newBuildWaiting } from '../../lib/sw-refresh.js';
  * (`ota.ts`), and a new APK through UpdateNotice.
  */
 
-const LOOK_MS = 60 * 1000;
-
 export function LiveUpdate() {
   const [ready, setReady] = useState(false);
 
+  // Shown the moment the check in sw-refresh.ts finds a newer build - no timer of its own.
   useEffect(() => {
     if (Capacitor.isNativePlatform()) return;
-    const look = () => {
-      checkForNewBuild();
-      // The check is a fetch; its answer is read on the next look.
-      if (newBuildWaiting()) setReady(true);
-    };
-    const timer = window.setInterval(look, LOOK_MS);
-    document.addEventListener('visibilitychange', look);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', look);
-    };
+    return onNewBuild(() => setReady(true));
   }, []);
 
   useEffect(() => {

@@ -166,17 +166,28 @@ export function useNotes(): State {
   useEffect(() => {
     void refreshNotes();
     const back = () => {
-      if (document.visibilityState === 'visible') void refreshNotes();
+      if (document.visibilityState !== 'visible') return;
+      // Whatever ran out while away goes at once, without waiting for the server.
+      dropExpired();
+      void refreshNotes();
     };
     document.addEventListener('visibilitychange', back);
-    // A note ends at 24 hours whether or not anybody reopens the app: drop it from the screen when it does.
-    const sweep = setInterval(dropExpired, 60_000);
-    return () => {
-      document.removeEventListener('visibilitychange', back);
-      clearInterval(sweep);
-    };
+    return () => document.removeEventListener('visibilitychange', back);
   }, []);
-  return useSyncExternalStore(subscribe, () => state);
+  const current = useSyncExternalStore(subscribe, () => state);
+  /*
+   * A note ends at 24 hours whether or not anybody reopens the app: one timer
+   * for the soonest of them, re-aimed whenever the notes change - instead of a
+   * check every minute that almost never found anything.
+   */
+  useEffect(() => {
+    let soonest = current.mine?.expiresAt ?? Infinity;
+    for (const note of current.feed) soonest = Math.min(soonest, note.expiresAt);
+    if (!Number.isFinite(soonest)) return;
+    const timer = setTimeout(dropExpired, Math.min(Math.max(0, soonest - Date.now() + 250), 2 ** 31 - 1));
+    return () => clearTimeout(timer);
+  }, [current]);
+  return current;
 }
 
 /** Takes notes whose 24 hours are up off the screen without asking the server. */
