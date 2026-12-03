@@ -797,6 +797,52 @@ export function MessageBubble({
     );
   }
 
+  /*
+   * A movie or show from PINGO TV: its picture and a play button, with no
+   * bubble round it - like a video someone sent. Whatever was written with it
+   * goes underneath in a small bubble of its own.
+   */
+  if (tvShare) {
+    return (
+      <div className={cn('flex w-full', mine ? 'justify-end' : 'justify-start')}>
+        <div
+          id={`message-${message.id}`}
+          {...trigger}
+          className={cn(arrive, 'flex max-w-[80%] flex-col gap-1 outline-none select-none [-webkit-touch-callout:none]', mine ? 'items-end' : 'items-start')}
+        >
+          {nameLabel}
+          {quote && (
+            <div
+              className={cn(
+                'w-fit min-w-[150px] max-w-[260px] rounded-[16px] p-[5px]',
+                '[&>button]:mb-0 [&>button]:overflow-hidden [&>button]:rounded-[11px] [&>button]:border-l-[3px] [&>button]:py-1.5 [&>button]:pl-2.5',
+                mine ? 'lq-bubble-mine' : 'lq-bubble text-ink',
+              )}
+            >
+              {quote}
+            </div>
+          )}
+          <TvShareCard share={tvShare} />
+          {hasBody && (
+            <p
+              className={cn(
+                'w-fit max-w-[16.5rem] rounded-[16px] px-3 py-1.5 text-body break-words whitespace-pre-wrap',
+                mine ? 'lq-bubble-mine text-white' : 'lq-bubble text-ink',
+              )}
+            >
+              <MessageText body={shownBody} mine={mine} />
+            </p>
+          )}
+          {reactions}
+          <span className="inline-flex items-center gap-[3px] text-caption text-text-tertiary">
+            {formatTime(message.createdAt)}
+            {mine && <DeliveryIndicator status={message.status} />}
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className={cn('flex w-full', mine ? 'justify-end' : 'justify-start')}>
       <div
@@ -904,8 +950,6 @@ export function MessageBubble({
           {socialLink && <SocialPostCard link={socialLink} spaced={hasBody} />}
 
           {arcadeInvite && <ArcadeInviteCard invite={arcadeInvite} mine={mine} />}
-
-          {tvShare && <TvShareCard share={tvShare} mine={mine} spaced={hasBody} />}
 
           {firstLink && <LinkPreviewCard href={firstLink} mine={mine} spaced={hasBody} />}
 

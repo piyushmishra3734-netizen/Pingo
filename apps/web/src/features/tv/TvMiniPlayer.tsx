@@ -1,5 +1,5 @@
 import { Maximize2, X } from 'lucide-react';
-import React, { Suspense, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { cn } from '@pingo/ui';
 
@@ -86,6 +86,27 @@ export function TvMiniPlayer() {
   useEffect(() => {
     if (!target) setMyWatching(undefined);
   }, [target]);
+
+  /*
+   * Opened from a spot (a thumbnail in a chat): placed over it, before it is
+   * painted, so it starts where the person tapped instead of jumping to the
+   * corner. Measured from its resting place, the same way a drag is.
+   */
+  const placedFor = useRef<object | undefined>(undefined);
+  const from = target?.from;
+  useLayoutEffect(() => {
+    if (!target || !from || placedFor.current === target) return;
+    placedFor.current = target;
+    const el = box.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const restLeft = r.left - offset.x;
+    const restTop = r.top - offset.y;
+    const left = Math.min(Math.max(from.x, 4), window.innerWidth - r.width - 4);
+    const top = Math.min(Math.max(from.y, 8), window.innerHeight - r.height - 8);
+    setOffset({ x: left - restLeft, y: top - restTop });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target, from]);
 
   if (!target) return null;
   const type = target.media.media_type ?? (target.media.title ? 'movie' : 'tv');

@@ -1,59 +1,55 @@
-import { cn } from '@pingo/ui';
 import { Film, Play, Tv } from 'lucide-react';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 
-import { getTmdbPosterUrl } from '../api/tmdb.js';
-import { tvSharePath, type TvShare } from '../tv-share.js';
+import { getTmdbBackdropUrl, getTmdbPosterUrl } from '../api/tmdb.js';
+import { openMini } from '../mini-player.js';
+import { smallPoster } from '../watching.js';
+import { tvShareMedia, type TvShare } from '../tv-share.js';
 
 /**
- * A movie or show shared from PINGO TV, drawn in the thread: the poster, what
- * it is, and "Watch on PINGO TV", which opens its page in the app.
+ * A movie or show shared from PINGO TV, in the thread: just its picture and a
+ * play button, like a video. Tapping it starts it in the floating mini player,
+ * opened right over the thumbnail - the person stays in the chat, and can drag
+ * the player anywhere from there.
  */
-export function TvShareCard({ share, mine, spaced }: { share: TvShare; mine: boolean; spaced?: boolean }) {
-  const navigate = useNavigate();
+export function TvShareCard({ share }: { share: TvShare }) {
   const [broken, setBroken] = useState(false);
-  const poster = broken ? '' : getTmdbPosterUrl(share.poster, 'w185');
-  const open = () => navigate(tvSharePath(share));
+  const wide = getTmdbBackdropUrl(share.backdrop, 'w780');
+  const src = broken ? '' : wide || getTmdbPosterUrl(share.poster, 'w342');
+
+  const play = (event: React.MouseEvent<HTMLButtonElement>) => {
+    const r = event.currentTarget.getBoundingClientRect();
+    const media = tvShareMedia(share);
+    const poster = smallPoster(share.poster);
+    openMini({ media, season: 1, episode: 1, ...(poster ? { poster } : {}), from: { x: r.left, y: r.top } });
+  };
 
   return (
     <button
       type="button"
-      onClick={open}
-      aria-label={`Open ${share.title} on PINGO TV`}
-      className={cn(
-        'flex w-[16.5rem] max-w-full items-stretch gap-3 overflow-hidden rounded-[14px] p-2 text-left transition active:scale-[0.98] focus-ring',
-        mine ? 'bg-white/15 hover:bg-white/20' : 'bg-sunken hover:bg-hover',
-        spaced && 'mb-1.5',
-      )}
+      onClick={play}
+      aria-label={`Play ${share.title}`}
+      title={share.title}
+      className="group relative block aspect-video w-[16.5rem] max-w-[72vw] overflow-hidden rounded-[16px] bg-[#12141c] shadow-sm ring-1 ring-black/5 transition active:scale-[0.98] focus-ring"
     >
-      <div className="relative aspect-[2/3] w-[4.5rem] shrink-0 overflow-hidden rounded-[10px] bg-black/30">
-        {poster ? (
-          <img src={poster} alt="" loading="lazy" onError={() => setBroken(true)} className="h-full w-full object-cover" />
-        ) : (
-          <div className="grid h-full w-full place-items-center">
-            {share.type === 'movie' ? <Film size={22} className="opacity-60" /> : <Tv size={22} className="opacity-60" />}
-          </div>
-        )}
-      </div>
-      <div className="flex min-w-0 flex-1 flex-col justify-between py-0.5">
-        <div className="min-w-0">
-          <p className={cn('text-[11px] font-semibold uppercase tracking-wide', mine ? 'text-white/75' : 'text-text-secondary')}>
-            PINGO TV · {share.type === 'movie' ? 'Movie' : 'Series'}
-            {share.year ? ` · ${share.year}` : ''}
-          </p>
-          <p className="mt-0.5 line-clamp-2 text-[15px] font-semibold leading-snug">{share.title}</p>
-        </div>
-        <span
-          className={cn(
-            'mt-2 inline-flex w-fit items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-semibold',
-            mine ? 'bg-white text-black' : 'bg-brand text-white',
-          )}
-        >
-          <Play size={12} className="fill-current" aria-hidden />
-          Watch on PINGO TV
+      {src ? (
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          onError={() => setBroken(true)}
+          className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
+        />
+      ) : (
+        <span className="grid h-full w-full place-items-center text-white/40">
+          {share.type === 'movie' ? <Film size={28} /> : <Tv size={28} />}
         </span>
-      </div>
+      )}
+      <span className="absolute inset-0 grid place-items-center bg-black/15 transition group-hover:bg-black/25">
+        <span className="grid size-14 place-items-center rounded-full bg-black/45 ring-1 ring-white/30 backdrop-blur-md">
+          <Play size={24} className="translate-x-[1px] fill-white text-white" aria-hidden />
+        </span>
+      </span>
     </button>
   );
 }

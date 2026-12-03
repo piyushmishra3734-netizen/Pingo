@@ -24,6 +24,8 @@ export interface TvShare {
   year?: string;
   /** TMDB poster path, e.g. "/abc.jpg". */
   poster?: string;
+  /** TMDB backdrop path: the wide still the chat card shows. */
+  backdrop?: string;
 }
 
 const typeOf = (m: TmdbMedia): MediaType => m.media_type || (m.title ? 'movie' : 'tv');
@@ -36,6 +38,21 @@ export function tvShareOf(media: TmdbMedia): TvShare {
     title: (media.title || media.name || 'Untitled').slice(0, 80),
     ...(year ? { year } : {}),
     ...(media.poster_path ? { poster: media.poster_path } : {}),
+    ...(media.backdrop_path ? { backdrop: media.backdrop_path } : {}),
+  };
+}
+
+/** Enough of a TMDB title for the player: it looks the rest up itself. */
+export function tvShareMedia(share: TvShare): TmdbMedia {
+  return {
+    id: Number(share.id),
+    ...(share.type === 'movie' ? { title: share.title } : { name: share.title }),
+    overview: '',
+    poster_path: share.poster ?? null,
+    backdrop_path: share.backdrop ?? null,
+    vote_average: 0,
+    media_type: share.type,
+    ...(share.year ? (share.type === 'movie' ? { release_date: `${share.year}-01-01` } : { first_air_date: `${share.year}-01-01` }) : {}),
   };
 }
 
@@ -43,6 +60,7 @@ export function tvShareLink(share: TvShare): string {
   const params = new URLSearchParams({ t: share.title });
   if (share.year) params.set('y', share.year);
   if (share.poster) params.set('p', share.poster);
+  if (share.backdrop) params.set('b', share.backdrop);
   return publicAppUrl(`/tv/title/${share.type}/${share.id}?${params.toString()}`);
 }
 
@@ -66,6 +84,7 @@ export function parseTvShare(body: string): TvShare | undefined {
   const title = (params.get('t') ?? '').trim().slice(0, 80);
   const year = params.get('y') ?? '';
   const poster = params.get('p') ?? '';
+  const backdrop = params.get('b') ?? '';
   return {
     type: type as MediaType,
     id: id!,
@@ -73,6 +92,7 @@ export function parseTvShare(body: string): TvShare | undefined {
     ...(/^\d{4}$/.test(year) ? { year } : {}),
     // Only a TMDB path: whatever else somebody puts in a link is not loaded.
     ...(POSTER.test(poster) ? { poster } : {}),
+    ...(POSTER.test(backdrop) ? { backdrop } : {}),
   };
 }
 

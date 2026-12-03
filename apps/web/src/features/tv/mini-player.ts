@@ -21,6 +21,12 @@ export interface MiniTarget {
   poster?: string;
   /** The friend this is following, if any: it moves to whatever they move to. */
   along?: { id: string; name: string };
+  /**
+   * Where on screen to open it (its top-left, in viewport pixels) - a film
+   * tapped in a chat starts playing right where its thumbnail was. It can
+   * still be dragged anywhere after.
+   */
+  from?: { x: number; y: number };
 }
 
 let target: MiniTarget | undefined;
