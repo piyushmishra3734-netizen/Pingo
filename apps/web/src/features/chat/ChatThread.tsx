@@ -75,6 +75,7 @@ import { startRain } from './rain.js';
 import { EmojiRain } from './animated-emoji/EmojiRain.js';
 import { rainEmoji } from './animated-emoji/emoji.js';
 import { newestBigEmoji } from './animated-emoji/seen-emoji.js';
+import { Greeting } from './animated-emoji/Greeting.js';
 import { startRainSound } from './rain-sound.js';
 import {
   chosenWallpaperId,
@@ -1943,6 +1944,13 @@ export function ChatThread({
                   This is the beginning of your conversation
                 </p>
               )
+            )}
+
+            {conversation.kind === 'direct' && !partnerBlocked && messages.length === 0 && !hasOlder && (
+              <Greeting
+                name={(partnerNickname ?? partner?.name)?.split(' ')[0]}
+                onSend={(emoji) => void send(emoji)}
+              />
             )}
 
             {isAi && messages.length === 0 && !aiDraft && !aiStage && !hasOlder && (

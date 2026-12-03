@@ -48,15 +48,15 @@ export const LIVE_EMOJI = 2;
 /**
  * The newest `LIVE_EMOJI` big-emoji messages of a thread, by id - the only ones
  * that may play by themselves. Mirrors the bubble's own test for "big": not
- * deleted, no reply quote, no attachment, and nothing but one to three emoji.
+ * deleted, no attachment (a reply is still big), and nothing but one to three emoji.
  */
 export function newestBigEmoji(
-  messages: readonly { id: string; body: string; deleted?: boolean; replyToId?: string; attachments: readonly unknown[] }[],
+  messages: readonly { id: string; body: string; deleted?: boolean; attachments: readonly unknown[] }[],
 ): Set<string> {
   const ids = new Set<string>();
   for (let i = messages.length - 1; i >= 0 && ids.size < LIVE_EMOJI; i -= 1) {
     const message = messages[i]!;
-    if (message.deleted || message.replyToId || message.attachments.length > 0) continue;
+    if (message.deleted || message.attachments.length > 0) continue;
     if (bigEmoji(message.body)) ids.add(message.id);
   }
   return ids;

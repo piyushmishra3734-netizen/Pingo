@@ -91,7 +91,7 @@ export function EmojiPicker({ onSelect, onClose }: EmojiPickerProps) {
   return (
     <div className="flex h-full w-full flex-col">
       {/* Download the animated emoji for offline - above the grid, out of its way. */}
-      <EmojiPackBar onPick={(emoji) => select.current(emoji)} />
+      <EmojiPackBar />
       <div ref={host} className="emoji-picker-host min-h-0 w-full flex-1" />
     </div>
   );

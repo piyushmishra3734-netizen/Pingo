@@ -76,6 +76,12 @@ check('a single chosen emoji makes it rain; others, and more than one, do not', 
   assert.equal(rainEmoji('love ❤️'), undefined);
 });
 
+const { GREETINGS } = await import('../src/features/chat/animated-emoji/Greeting.js');
+check('every greeting an empty chat can offer is animated', () => {
+  assert.ok(GREETINGS.length >= 10);
+  for (const emoji of GREETINGS) assert.ok(animatedCode(emoji), `${emoji} is a greeting but has no animation`);
+});
+
 const store = new Map<string, string>();
 Object.assign(globalThis, {
   localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) },
@@ -95,9 +101,11 @@ check("WhatsApp's rule: only the newest two big emoji may play", () => {
     msg('f', '🥳'),
     msg('g', 'ok 👍'),
   ];
+  // Newest first: f, then e - a reply to an emoji is still a big emoji, as on WhatsApp.
+  // The deleted one and the text with an emoji in it are skipped; c and a are older than two.
   assert.equal(LIVE_EMOJI, 2);
-  // Newest first: f, then c. The deleted one, the reply and the text with an emoji in it are skipped; a is too old.
-  assert.deepEqual([...newestBigEmoji(thread)], ['f', 'c']);
+  assert.deepEqual([...newestBigEmoji(thread)], ['f', 'e']);
+  assert.deepEqual([...newestBigEmoji(thread.filter((m) => m.id !== 'e'))], ['f', 'c']);
   assert.deepEqual([...newestBigEmoji([msg('x', 'hi')])], []);
 });
 

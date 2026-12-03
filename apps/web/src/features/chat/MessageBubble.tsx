@@ -369,14 +369,13 @@ export function MessageBubble({
   /*
    * A message that is one to three emoji and nothing else is drawn big and
    * moving, without a bubble (see `bigEmoji`). Not when it carries anything
-   * more - a reply quote or an attachment needs the bubble to hold it.
+   * more - an attachment needs the bubble to hold it. A reply stays big too, with
+   * its quote in a small bubble of its own above the emoji, as on WhatsApp.
    */
   const big = useMemo(
     () =>
-      message.deleted || replyTo || message.attachments.length > 0 || streaming
-        ? undefined
-        : bigEmoji(message.body),
-    [message.body, message.deleted, message.attachments.length, replyTo, streaming],
+      message.deleted || message.attachments.length > 0 || streaming ? undefined : bigEmoji(message.body),
+    [message.body, message.deleted, message.attachments.length, streaming],
   );
 
   /*
@@ -695,6 +694,47 @@ export function MessageBubble({
   );
 
   /*
+   * The quote of the message this one answers. Inside the bubble for a normal
+   * message; for a big emoji, alone in a small bubble above it, as WhatsApp does.
+   */
+  const quote = replyTo && (
+        /*
+         * The quote sits inside the bubble, tinted against it rather than
+         * given its own colour: it is part of this message, not a second
+         * one stacked above it. A left rule carries the "quoted" reading
+         * without needing a label to say so.
+         */
+        <button
+          type="button"
+          onClick={onJumpToReply}
+          disabled={!onJumpToReply}
+          className={cn(
+            'mb-1.5 flex w-full flex-col items-start gap-0.5 rounded-md',
+            'border-l-2 px-2 py-1 text-left',
+            'transition-opacity duration-instant',
+            onJumpToReply && 'hover:opacity-80',
+            /*
+              Tinted against the bubble it sits in, both sides. On an
+              incoming bubble that bubble is now glass, so a solid `bg-hover`
+              panel inside it was the one opaque rectangle left in the
+              conversation - a quote is part of this message, and it should
+              be made of the same thing the message is.
+            */
+            mine
+              ? 'border-white/60 bg-white/15 text-white/85'
+              : 'border-brand bg-white/22 text-text-secondary',
+          )}
+        >
+          {replyToAuthor && (
+            <span className="text-caption font-medium">{replyToAuthor}</span>
+          )}
+          <span className="line-clamp-2 text-caption break-words opacity-90">
+            {quoteText(replyTo)}
+          </span>
+        </button>
+  );
+
+  /*
    * Big emoji: no bubble, like a sticker, because the emoji is the whole message
    * and a coloured rectangle around it only makes it smaller. One is drawn
    * larger than two or three, which have to share the width.
@@ -709,6 +749,16 @@ export function MessageBubble({
           className={cn(arrive, 'flex flex-col outline-none select-none [-webkit-touch-callout:none]', mine ? 'items-end' : 'items-start')}
         >
           {nameLabel}
+          {quote && (
+            <div
+              className={cn(
+                'mb-1 max-w-[240px] rounded-2xl p-1 [&>button]:mb-0',
+                mine ? 'lq-bubble-mine' : 'lq-bubble text-ink',
+              )}
+            >
+              {quote}
+            </div>
+          )}
           <span role="img" aria-label={message.body.trim()} className="flex items-end gap-0.5">
             {big.map((emoji, index) => (
               <AnimatedEmoji
@@ -792,42 +842,7 @@ export function MessageBubble({
               <AchievementMark achievement={authorAchievements.lead(message.authorId)} />
             </span>
           )}
-          {replyTo && (
-            /*
-             * The quote sits inside the bubble, tinted against it rather than
-             * given its own colour: it is part of this message, not a second
-             * one stacked above it. A left rule carries the "quoted" reading
-             * without needing a label to say so.
-             */
-            <button
-              type="button"
-              onClick={onJumpToReply}
-              disabled={!onJumpToReply}
-              className={cn(
-                'mb-1.5 flex w-full flex-col items-start gap-0.5 rounded-md',
-                'border-l-2 px-2 py-1 text-left',
-                'transition-opacity duration-instant',
-                onJumpToReply && 'hover:opacity-80',
-                /*
-                  Tinted against the bubble it sits in, both sides. On an
-                  incoming bubble that bubble is now glass, so a solid `bg-hover`
-                  panel inside it was the one opaque rectangle left in the
-                  conversation - a quote is part of this message, and it should
-                  be made of the same thing the message is.
-                */
-                mine
-                  ? 'border-white/60 bg-white/15 text-white/85'
-                  : 'border-brand bg-white/22 text-text-secondary',
-              )}
-            >
-              {replyToAuthor && (
-                <span className="text-caption font-medium">{replyToAuthor}</span>
-              )}
-              <span className="line-clamp-2 text-caption break-words opacity-90">
-                {quoteText(replyTo)}
-              </span>
-            </button>
-          )}
+          {quote}
 
           {sound && <p className={cn('mb-1 truncate text-caption font-semibold', mine ? 'text-white/85' : 'text-text-secondary')}>{sound.name}</p>}
           {voiceNote && (

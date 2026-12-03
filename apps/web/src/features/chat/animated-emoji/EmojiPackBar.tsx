@@ -23,10 +23,10 @@ import { installPack, packInstalled, PACK_COUNT, PACK_SIZE_LABEL, removePack } f
  * - **Downloading**: the same five start grey and still, and each comes alive
  *   (one play) as its fifth of the pack arrives, over a percentage and the
  *   megabytes - something visibly happening, not a counter.
- * - **Saved**: an "Animated" row of the favourites, straight out of the
- *   device. Each plays once when it comes into view, then rests; tapping one
- *   puts it in the message like any emoji. Removing the download is a small ✕
- *   at the end of the row, out of the way.
+ * - **Saved**: a moment of "saved", and then the strip is gone. Once the pack
+ *   is on the device there is nothing left to offer, and a row that stays
+ *   would only cost the picker its space. Removing the download lives in
+ *   Settings > Storage.
  *
  * Never on a loop: see AnimatedEmoji for what looping cost on a phone.
  */
@@ -34,15 +34,9 @@ import { installPack, packInstalled, PACK_COUNT, PACK_SIZE_LABEL, removePack } f
 /** Shown on the offer and while downloading - one per fifth of the download. */
 const PREVIEW = ['😂', '❤️', '🔥', '🥳', '😍'];
 
-/** The Animated row once the pack is in: the ones people actually send. */
-const FAVOURITES = [
-  '😂', '❤️', '😍', '🔥', '🥳', '😭', '🥺', '🙏', '👍', '😘', '🤣', '😎',
-  '🥰', '😱', '🤯', '💯', '🎉', '😡', '🤔', '🙈', '👻', '💀', '🤡', '✨',
-];
-
 const PACK_MB = 8.7;
 
-export function EmojiPackBar({ onPick }: { onPick?: (emoji: string) => void }) {
+export function EmojiPackBar() {
   const [state, setState] = useState<'offer' | 'busy' | 'done' | 'saved'>(() => (packInstalled() ? 'saved' : 'offer'));
   const [count, setCount] = useState(0);
   const [error, setError] = useState<string | undefined>();
@@ -77,35 +71,8 @@ export function EmojiPackBar({ onPick }: { onPick?: (emoji: string) => void }) {
   const fraction = count / PACK_COUNT;
   const percent = Math.round(fraction * 100);
 
-  if (state === 'saved') {
-    return (
-      <div className="flex shrink-0 items-center gap-1 border-b border-line py-1.5 pl-3">
-        <span className="shrink-0 text-[11px] font-semibold tracking-wide text-text-secondary uppercase">Animated</span>
-        <div className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {FAVOURITES.map((emoji) => (
-            <button
-              key={emoji}
-              type="button"
-              aria-label={`Insert ${emoji}`}
-              onClick={() => onPick?.(emoji)}
-              className="focus-ring grid size-11 shrink-0 place-items-center rounded-xl active:scale-[0.92] active:bg-line"
-            >
-              <AnimatedEmoji emoji={emoji} size={34} />
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          onClick={() => void removePack().then(() => setState('offer'))}
-          aria-label="Remove the downloaded animated emoji from this device"
-          title="Remove download"
-          className="focus-ring grid size-9 shrink-0 place-items-center text-text-tertiary"
-        >
-          <X size={15} aria-hidden />
-        </button>
-      </div>
-    );
-  }
+  // Once it is on the device the strip has done its job: no row, no space taken.
+  if (state === 'saved') return null;
 
   return (
     <div className="flex shrink-0 flex-col gap-2 border-b border-line px-3 pt-2.5 pb-2">

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useT } from '../../features/i18n/useT.js';
 import { useConfirm } from '../../components/ConfirmProvider.js';
 import { Group, InfoRow, SettingsPage } from '../../features/settings/controls.js';
+import { packInstalled, PACK_COUNT, PACK_SIZE_LABEL, removePack } from '../../features/chat/animated-emoji/pack.js';
 
 /**
  * Storage.
@@ -26,6 +27,19 @@ export function StorageScreen() {
   const [cleared, setCleared] = useState(false);
   const [failed, setFailed] = useState(false);
   const confirm = useConfirm();
+  const [emojiPack, setEmojiPack] = useState(packInstalled);
+
+  const removeEmoji = async () => {
+    const go = await confirm({
+      title: 'Remove animated emoji?',
+      description: `Frees ${PACK_SIZE_LABEL} on this device. They still animate when you are online, and you can download them again from the emoji picker.`,
+      confirmLabel: 'Remove',
+    });
+    if (!go) return;
+    await removePack();
+    setEmojiPack(false);
+    await measure();
+  };
 
   const measure = useCallback(async () => {
     if (!navigator.storage?.estimate) return;
@@ -51,6 +65,9 @@ export function StorageScreen() {
     try {
       const keys = await caches.keys();
       await Promise.all(keys.map((key) => caches.delete(key)));
+      // The emoji pack was one of those caches: forget it too, so the picker offers it again.
+      await removePack();
+      setEmojiPack(false);
       setCleared(true);
       await measure();
     } catch {
@@ -77,6 +94,21 @@ export function StorageScreen() {
           label={t('page.storageAvailable')}
           value={usage ? formatBytes(usage.quota) : '-'}
         />
+      </Group>
+
+      <Group
+        title="Animated emoji"
+        note={
+          emojiPack
+            ? `${PACK_COUNT} animated emoji are saved on this device, so they play without internet.`
+            : 'Not downloaded. Get them from the top of the emoji picker to use them offline.'
+        }
+      >
+        {emojiPack ? (
+          <InfoRow label="Remove download" value={PACK_SIZE_LABEL} onClick={() => void removeEmoji()} destructive />
+        ) : (
+          <InfoRow label="Downloaded" value="No" />
+        )}
       </Group>
 
       <Group
