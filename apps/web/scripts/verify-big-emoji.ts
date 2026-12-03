@@ -56,6 +56,10 @@ check('the common ones are animated; one Noto does not animate is not asked for'
   }
   assert.equal(animatedCode('🇮🇳'), undefined);
   assert.equal(PACK_COUNT, 846);
+  // The picker's Animated row and its preview: every one has to move, or it is a static emoji on a showcase.
+  for (const emoji of '😂 ❤️ 😍 🔥 🥳 😭 🥺 🙏 👍 😘 🤣 😎 🥰 😱 🤯 💯 🎉 😡 🤔 🙈 👻 💀 🤡 ✨'.split(' ')) {
+    assert.ok(animatedCode(emoji), `${emoji} is in the Animated row but has no animation`);
+  }
 });
 
 check('ours first (R2), Google as the fallback, same file name in both', () => {

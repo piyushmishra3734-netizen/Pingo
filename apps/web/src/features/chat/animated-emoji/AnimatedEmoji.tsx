@@ -90,7 +90,17 @@ function prefersLessMotion(): boolean {
   return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-export function AnimatedEmoji({ emoji, size }: { emoji: string; size: number }) {
+export interface AnimatedEmojiProps {
+  emoji: string;
+  size: number;
+  /**
+   * Keep playing while on screen, rather than twice and rest. For showcases -
+   * the picker's Animated row - never for a message in a thread.
+   */
+  loop?: boolean;
+}
+
+export function AnimatedEmoji({ emoji, size, loop = false }: AnimatedEmojiProps) {
   const boxRef = useRef<HTMLSpanElement>(null);
   const playerRef = useRef<Player | undefined>(undefined);
   const playsLeft = useRef(0);
@@ -107,7 +117,7 @@ export function AnimatedEmoji({ emoji, size }: { emoji: string; size: number }) 
     const start = () => {
       const player = playerRef.current;
       if (!player) return;
-      playsLeft.current = PLAYS;
+      playsLeft.current = loop ? Infinity : PLAYS;
       player.goToAndStop(0, true);
       player.play();
     };
@@ -164,7 +174,7 @@ export function AnimatedEmoji({ emoji, size }: { emoji: string; size: number }) 
       playerRef.current = undefined;
       setReady(false);
     };
-  }, [code]);
+  }, [code, loop]);
 
   return (
     <span
@@ -172,7 +182,7 @@ export function AnimatedEmoji({ emoji, size }: { emoji: string; size: number }) 
       onClick={() => {
         // Tap to play again - and only that; the long press still opens the menu.
         const player = playerRef.current;
-        if (!player) return;
+        if (!player || loop) return;
         playsLeft.current = 1;
         player.goToAndStop(0, true);
         player.play();
