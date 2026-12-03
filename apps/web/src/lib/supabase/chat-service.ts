@@ -2433,6 +2433,20 @@ export class SupabaseChatService implements ChatService {
         // The furthest delivery, the same way: the grey double tick.
         const theirDeliveredAt = furthestDelivered(others);
 
+        /*
+         * And mine: the newest message here is from somebody else and past my
+         * own delivered and read cursors, so it reached this device just now.
+         * Only then is the server told - no blanket "check everything" call.
+         */
+        if (last && mine && last.sender_id !== me) {
+          const at = parseTimestamp(last.created_at);
+          const myCursor = Math.max(
+            Date.parse(mine.last_read_at) || 0,
+            mine.last_delivered_at ? Date.parse(mine.last_delivered_at) : 0,
+          );
+          if (at > myCursor) this.#deliver(row.id);
+        }
+
         const aiProfile = row.kind === 'ai' ? aiByUser.get(me) : undefined;
         if (row.kind === 'ai') this.#aiConversationIds.add(row.id);
 
@@ -2832,8 +2846,6 @@ export class SupabaseChatService implements ChatService {
     );
     this.#conversationListRead = { at: Date.now(), work };
     void work.then((list) => this.#prefetchNewest(list)).catch(() => undefined);
-    // Opening the app (or the site) is receiving everything sent while it was closed.
-    void work.then(() => this.#deliver(null)).catch(() => undefined);
     void work
       .catch(() => undefined)
       .finally(() => {
