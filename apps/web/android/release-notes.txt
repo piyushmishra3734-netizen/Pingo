@@ -1,4 +1,4 @@
-A new look for sign-in, from welcome to your profile
-Pingo TV now leads with Indian movies and series
-Back no longer closes your movie: press back twice to exit
-Sign in with Google only; username login stays for older accounts
+Big animated emoji in chats, and a download to use them offline
+Delivered ticks: a grey double tick when your message arrives
+Share PINGO TV movies and shows into a chat
+Locked chats stay hidden until you pull the list down

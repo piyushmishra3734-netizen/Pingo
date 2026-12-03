@@ -1,4 +1,4 @@
 {
   "//": "Lowest Android versionCode whose native code the current web build works with. Only APKs with the live updater ever ask, so this matters when native code changes (a Capacitor plugin added or upgraded, AndroidManifest, MainActivity): then raise it to that new APK's versionCode, and phones on older APKs get the APK update instead of JavaScript calling native code they lack.",
-  "nativeMin": 2604601
+  "nativeMin": 2604901
 }
