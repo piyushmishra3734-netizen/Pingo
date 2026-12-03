@@ -19,8 +19,8 @@ import { fromPack, googleUrl, ourUrl } from './pack.js';
  *
  * ## When it plays
  *
- * As WhatsApp does: once, the first time it comes on screen, and then it rests
- * on its first frame; a tap plays it again. In a thread only the newest two big
+ * As WhatsApp does: once, the first time it comes on screen, and then it is
+ * the normal emoji again; a tap plays it again. In a thread only the newest two big
  * emoji that have not been seen yet get that one play (see `seen-emoji.ts`) -
  * scrolling up through old ones is a wall of still faces, not a wall of motion.
  *
@@ -110,6 +110,8 @@ export function AnimatedEmoji({ emoji, size, autoplay = true, onPlayed }: Animat
   const boxRef = useRef<HTMLSpanElement>(null);
   const playerRef = useRef<Player | undefined>(undefined);
   const [ready, setReady] = useState(false);
+  // Only while a play is running is the animation shown; before and after, the normal emoji is.
+  const [playing, setPlaying] = useState(false);
   const code = animatedCode(emoji);
   // Read through refs: neither should rebuild the player when it changes.
   const autoplayRef = useRef(autoplay);
@@ -143,8 +145,14 @@ export function AnimatedEmoji({ emoji, size, autoplay = true, onPlayed }: Animat
           player.addEventListener('DOMLoaded', () => {
             if (!cancelled) setReady(true);
           });
-        // One pass, then rest on the first frame.
-        player.addEventListener('complete', () => player.goToAndStop(0, true));
+        /*
+         * One pass, then back to the normal emoji. Not a rest on frame 0: for
+         * some (😭) the first frame is a different face from the emoji itself.
+         */
+        player.addEventListener('complete', () => {
+          player.goToAndStop(0, true);
+          if (!cancelled) setPlaying(false);
+        });
 
         if (!autoplayRef.current) return;
         /*
@@ -158,6 +166,7 @@ export function AnimatedEmoji({ emoji, size, autoplay = true, onPlayed }: Animat
             seen?.disconnect();
             seen = undefined;
             player.goToAndStop(0, true);
+            setPlaying(true);
             player.play();
             playedRef.current?.();
           },
@@ -175,6 +184,7 @@ export function AnimatedEmoji({ emoji, size, autoplay = true, onPlayed }: Animat
       playerRef.current?.destroy();
       playerRef.current = undefined;
       setReady(false);
+      setPlaying(false);
     };
   }, [code]);
 
@@ -186,12 +196,17 @@ export function AnimatedEmoji({ emoji, size, autoplay = true, onPlayed }: Animat
         const player = playerRef.current;
         if (!player) return;
         player.goToAndStop(0, true);
+        setPlaying(true);
         player.play();
       }}
     >
-      {/* The animation draws into this box; the glyph sits over it until the first frame is in. */}
-      <span ref={boxRef} aria-hidden style={{ position: 'absolute', inset: 0 }} />
-      {!ready && (
+      {/* The animation draws into this box, shown only while it plays; the rest of the time the glyph is what you see. */}
+      <span
+        ref={boxRef}
+        aria-hidden
+        style={{ position: 'absolute', inset: 0, visibility: ready && playing ? 'visible' : 'hidden' }}
+      />
+      {!(ready && playing) && (
         <span aria-hidden style={{ lineHeight: 1, userSelect: 'none', fontSize: Math.round(size * 0.82) }}>
           {emoji}
         </span>
