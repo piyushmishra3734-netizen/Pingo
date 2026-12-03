@@ -72,6 +72,8 @@ import { learnNicknames, nicknameOf, useNickname } from './nicknames.js';
 import { MessageBubble, quoteText } from './MessageBubble.js';
 import { MessageSelectionBar } from './MessageSelectionBar.js';
 import { startRain } from './rain.js';
+import { EmojiRain } from './animated-emoji/EmojiRain.js';
+import { rainEmoji } from './animated-emoji/emoji.js';
 import { startRainSound } from './rain-sound.js';
 import {
   chosenWallpaperId,
@@ -1279,6 +1281,38 @@ export function ChatThread({
     });
   }, [messages, newestMessageId, loading, currentUser?.id]);
 
+  /*
+   * Emoji rain: a ❤️ or 🎉 (see `rainEmoji`) sent or received while the thread
+   * is open falls down it once, as on Instagram.
+   *
+   * Its own watermark rather than the one above, which stops at "following":
+   * the rain is for both sides, read or not. Only what arrives after the
+   * thread opened counts - opening a chat must not replay yesterday's hearts -
+   * and only if it is fresh, so a backlog that syncs in after a reconnect does
+   * not set off a storm for messages written an hour ago.
+   */
+  const rainWatermarkRef = useRef<string | undefined>(undefined);
+  const [rain, setRain] = useState<{ emoji: string; key: number } | undefined>();
+  useEffect(() => {
+    if (loading || !newestMessageId) return;
+    const previous = rainWatermarkRef.current;
+    rainWatermarkRef.current = newestMessageId;
+    if (previous === undefined || previous === newestMessageId) return;
+
+    const prevIndex = messages.findIndex((m) => m.id === previous);
+    if (prevIndex < 0) return;
+    const fresh = Date.now() - 60_000;
+    for (const message of messages.slice(prevIndex + 1).reverse()) {
+      if (message.deleted || message.system || message.createdAt < fresh) continue;
+      const emoji = rainEmoji(message.body);
+      if (emoji) {
+        setRain({ emoji, key: Date.now() });
+        return;
+      }
+    }
+  }, [messages, newestMessageId, loading]);
+  const endRain = useCallback(() => setRain(undefined), []);
+
   // Jump to the newest message when the thread opens, then follow smoothly.
   const openedRef = useRef(false);
   /*
@@ -1542,6 +1576,7 @@ export function ChatThread({
       data-wallpaper-dark={wallpaper.dark ? '' : undefined}
       data-wallpaper-photo={wallpaper.photo ? '' : undefined}
     >
+      {rain && <EmojiRain key={rain.key} emoji={rain.emoji} onDone={endRain} />}
       {askDelete && selection && (
         <DeleteMessagesSheet
           count={selection.size}

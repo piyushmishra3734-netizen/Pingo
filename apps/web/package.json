@@ -42,6 +42,7 @@
     "gifenc": "1.0.3",
     "hls.js": "^1.7.3",
     "livekit-client": "^2.21.0",
+    "lottie-web": "5.12.2",
     "lucide-react": "^1.47.0",
     "raindrop-fx": "^1.0.8",
     "react": "^19.0.0",

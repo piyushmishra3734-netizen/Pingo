@@ -44,6 +44,8 @@ import { PhotoBubble } from './PhotoBubble.js';
 import { readReceiptsOn } from '../settings/privacy-flags.js';
 import { PingBubble } from './PingBubble.js';
 import { ArcadeInviteCard } from '../arcade/ArcadeInviteCard.js';
+import { AnimatedEmoji } from './animated-emoji/AnimatedEmoji.js';
+import { bigEmoji } from './animated-emoji/emoji.js';
 import { parseArcadeInvite } from '../arcade/arcade-link.js';
 import { LinkPreviewCard } from './LinkPreviewCard.js';
 import { VideoLinkCard } from './VideoLinkCard.js';
@@ -354,6 +356,19 @@ export function MessageBubble({
       return service.signVoiceUrl(path);
     },
     [service],
+  );
+
+  /*
+   * A message that is one to three emoji and nothing else is drawn big and
+   * moving, without a bubble (see `bigEmoji`). Not when it carries anything
+   * more - a reply quote or an attachment needs the bubble to hold it.
+   */
+  const big = useMemo(
+    () =>
+      message.deleted || replyTo || message.attachments.length > 0 || streaming
+        ? undefined
+        : bigEmoji(message.body),
+    [message.body, message.deleted, message.attachments.length, replyTo, streaming],
   );
 
   /*
@@ -670,6 +685,36 @@ export function MessageBubble({
       {mine && <DeliveryIndicator status={message.status} />}
     </span>
   );
+
+  /*
+   * Big emoji: no bubble, like a sticker, because the emoji is the whole message
+   * and a coloured rectangle around it only makes it smaller. One is drawn
+   * larger than two or three, which have to share the width.
+   */
+  if (big) {
+    const size = big.length === 1 ? 120 : 76;
+    return (
+      <div className={cn('flex w-full', mine ? 'justify-end' : 'justify-start')}>
+        <div
+          id={`message-${message.id}`}
+          {...trigger}
+          className={cn(arrive, 'flex flex-col outline-none select-none [-webkit-touch-callout:none]', mine ? 'items-end' : 'items-start')}
+        >
+          {nameLabel}
+          <span role="img" aria-label={message.body.trim()} className="flex items-end gap-0.5">
+            {big.map((emoji, index) => (
+              <AnimatedEmoji key={`${index}:${emoji}`} emoji={emoji} size={size} />
+            ))}
+          </span>
+          {reactions}
+          <span className="mt-0.5 inline-flex items-center gap-[3px] text-caption text-text-tertiary">
+            {formatTime(message.createdAt)}
+            {mine && <DeliveryIndicator status={message.status} />}
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={cn('flex w-full', mine ? 'justify-end' : 'justify-start')}>

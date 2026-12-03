@@ -366,6 +366,21 @@ export default defineConfig({
             handler: 'NetworkOnly',
           },
           {
+            /*
+             * Noto's emoji animations (big emoji in chats). Ahead of the fonts
+             * rule, which would otherwise take them - and at 20 entries, the
+             * first few hearts would push the real fonts out of its cache.
+             */
+            urlPattern: ({ url }) =>
+              url.hostname === 'fonts.gstatic.com' && url.pathname.startsWith('/s/e/notoemoji/'),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'pingo-emoji',
+              expiration: { maxEntries: 200, maxAgeSeconds: 60 * 60 * 24 * 60 },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
             // Fonts change never and cost a round trip on every cold start.
             urlPattern: ({ url }) => url.hostname.includes('fonts.'),
             handler: 'CacheFirst',

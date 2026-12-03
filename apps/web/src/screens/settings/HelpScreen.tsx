@@ -30,7 +30,8 @@ export function HelpScreen() {
 
   return (
     <SettingsPage title={t('page.help')}>
-      <Group title="About">
+      {/* The credit CC BY 4.0 asks for, where people look for who made what. */}
+      <Group title="About" note="Animated emoji by Google, from Noto Emoji (CC BY 4.0).">
         <InfoRow label="Version" value={app.version} />
         <InfoRow label="Build" value={app.build} />
       </Group>
