@@ -1,9 +1,9 @@
 import { LockedChatsRow } from '../lock/LockedChatsRow.js';
-import { usePullToOpenLocked } from '../lock/usePullToOpenLocked.js';
+import { usePullToRevealLocked } from '../lock/usePullToRevealLocked.js';
 import { PinGate } from '../lock/PinGate.js';
 import { hasPin, loadLocks, lockChats, useLockedIds } from '../lock/lock-store.js';
 import { ActivityTopPop } from '../notifications/ActivityTopPop.js';
-import { EllipsisVertical, Lock, Search } from 'lucide-react';
+import { EllipsisVertical, Search } from 'lucide-react';
 import {
   conversationFilterLabels,
   conversationFilters,
@@ -115,8 +115,11 @@ export function ConversationList({
   const { groups: storyGroups, uploading: storyUploading } = useStories();
   const navigate = useNavigate();
   const scrollerRef = useRef<HTMLDivElement>(null);
-  // Pull the list down from the top to open Locked chats (only while something is locked).
-  const { pull, armed } = usePullToOpenLocked(scrollerRef, lockedIds.size > 0, () => navigate('/chats/locked'));
+  /*
+   * Locked chats are hidden: pulling the list down from its top reveals their
+   * row, WhatsApp's way (only while something is locked).
+   */
+  const lockedReveal = usePullToRevealLocked(scrollerRef, lockedIds.size > 0);
   const searchRef = useRef<HTMLInputElement>(null);
   // Search is the header's icon now; the field shows while it is open or holds a query.
   const [searchOpen, setSearchOpen] = useState(false);
@@ -395,18 +398,6 @@ export function ConversationList({
           setFolded(rail > 0 && event.currentTarget.scrollTop > rail * 0.55);
         }}
       >
-      {pull > 0 && (
-        // The gap the finger opens, with the lock in it. It says what letting go does, nothing else:
-        // not how many chats, not whose.
-        <div
-          aria-hidden
-          style={{ height: pull }}
-          className="flex shrink-0 items-end justify-center gap-2 overflow-hidden pb-2 text-[13px] font-medium text-text-secondary"
-        >
-          <Lock size={16} strokeWidth={2} className={cn('transition-transform duration-instant ease-standard', armed && 'scale-110 text-brand')} />
-          <span className={cn(armed && 'text-brand')}>{armed ? 'Release for Locked chats' : 'Pull for Locked chats'}</span>
-        </div>
-      )}
       <header
         ref={headerRef}
         className={cn(
@@ -810,7 +801,23 @@ export function ConversationList({
                   className="mt-1"
                 />
                 {lockedIds.size > 0 && (
-                  <LockedChatsRow count={lockedIds.size} onOpen={() => navigate('/chats/locked')} />
+                  // Height 0 until pulled open; see usePullToRevealLocked.
+                  <div
+                    ref={lockedReveal.boxRef}
+                    className="h-0 overflow-hidden"
+                    aria-hidden={!lockedReveal.revealed}
+                    inert={!lockedReveal.revealed}
+                  >
+                    <div ref={lockedReveal.rowRef} className="origin-top opacity-0 will-change-transform">
+                      <LockedChatsRow
+                        count={lockedIds.size}
+                        onOpen={() => {
+                          lockedReveal.hide();
+                          navigate('/chats/locked');
+                        }}
+                      />
+                    </div>
+                  </div>
                 )}
               </div>
             ) : undefined
