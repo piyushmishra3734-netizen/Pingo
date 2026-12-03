@@ -13,6 +13,7 @@ import { ConfirmProvider } from './components/ConfirmProvider.js';
 import { CallProvider } from './features/calls/CallProvider.js';
 import { CallLayer } from './features/calls/CallLayer.js';
 import { MessageToastProvider } from './features/notifications/MessageToastProvider.js';
+import { LiveUpdate } from './features/updates/LiveUpdate.js';
 import { MediaOutboxRunner } from './features/chat/MediaOutboxRunner.js';
 import { NotificationProvider } from './features/notifications/NotificationContext.js';
 import { ProfileSetupFlow } from './features/profile/ProfileSetupFlow.js';
@@ -313,6 +314,8 @@ export function App() {
       telling.
     */}
     <UpdateNotice />
+    {/* A newer web build is live: move to it (see LiveUpdate). */}
+    <LiveUpdate />
     <AuthProvider
       service={services.auth}
       /*

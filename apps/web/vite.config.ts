@@ -61,10 +61,26 @@ const BUILD_ID = (() => {
   }
 })();
 
+/**
+ * `/version.json`: the build that is live, for a running client to compare
+ * with the one it is (see LiveUpdate). Not precached - it is a .json - and
+ * always fetched with `no-store`, so it is the one file that cannot be stale.
+ */
+function versionFile() {
+  return {
+    name: 'pingo-version-file',
+    apply: 'build' as const,
+    generateBundle(this: { emitFile: (file: { type: 'asset'; fileName: string; source: string }) => void }) {
+      this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: BUILD_ID }) });
+    },
+  };
+}
+
 export default defineConfig({
   define: { __BUILD_ID__: JSON.stringify(BUILD_ID) },
   plugins: [
     stripEmDashes(),
+    versionFile(),
     react(),
     tailwindcss(),
     basicSsl(),

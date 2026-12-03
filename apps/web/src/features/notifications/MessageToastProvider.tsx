@@ -34,6 +34,7 @@ import {
   type ThrottleState,
 } from '../../lib/audio/message-sounds.js';
 import { dndOn } from '../settings/privacy-flags.js';
+import { isDesktopApp, notifyDesktop, windowAway } from '../../lib/desktop.js';
 
 /**
  * Floating in-app message banner for PINGO.
@@ -67,6 +68,8 @@ export function MessageToastProvider({ children }: { children: ReactNode }) {
   /** Latest message waiting for the current banner to fully leave (+ gap). */
   const pendingRef = useRef<MessageToastData | undefined>(undefined);
 
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
   const usersRef = useRef(users);
   const conversationsRef = useRef(conversations);
   const currentUserRef = useRef(currentUser);
@@ -305,11 +308,25 @@ export function MessageToastProvider({ children }: { children: ReactNode }) {
         if (decision.play) playMessageSound('received', decision.gain);
       }
 
-      if (!shouldShowMessageToast(gate)) return;
-
       const sender =
         usersRef.current.find((u) => u.id === message.authorId) ??
         syntheticSender(message.authorId, conv);
+
+      /*
+       * The Windows app, not being looked at: a Windows notification, since no
+       * push ever reaches Electron (see desktop.ts). Same gate as the toast,
+       * except that the open chat counts too - open but behind another window
+       * is still unseen.
+       */
+      if (isDesktopApp() && windowAway() && shouldShowMessageToast({ ...gate, pathname: '/' })) {
+        const data = buildToastData(message, conv, sender, me.id, usersRef.current);
+        notifyDesktop(
+          { conversationId: data.conversationId, title: data.title, body: data.preview, icon: data.senderAvatarUrl },
+          () => navigateRef.current(`/chats/${data.conversationId}`),
+        );
+      }
+
+      if (!shouldShowMessageToast(gate)) return;
 
       present(buildToastData(message, conv, sender, me.id, usersRef.current));
     });
