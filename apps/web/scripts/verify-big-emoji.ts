@@ -6,9 +6,10 @@
  */
 import assert from 'node:assert/strict';
 
-const { bigEmoji, notoCode, animationUrl, rainEmoji, MAX_BIG_EMOJI } = await import(
+const { bigEmoji, notoCode, animatedCode, rainEmoji, MAX_BIG_EMOJI } = await import(
   '../src/features/chat/animated-emoji/emoji.js'
 );
+const { ourUrl, googleUrl, PACK_COUNT } = await import('../src/features/chat/animated-emoji/pack.js');
 
 let checks = 0;
 const check = (name: string, run: () => void) => {
@@ -51,13 +52,15 @@ check("Noto's file names: hex, underscores, no U+FE0F", () => {
 
 check('the common ones are animated; one Noto does not animate is not asked for', () => {
   for (const emoji of ['😂', '❤️', '🔥', '😭', '🥺', '👍', '🙏', '😍', '👍🏽', '❤️‍🔥']) {
-    assert.ok(animationUrl(emoji), `${emoji} should be animated`);
+    assert.ok(animatedCode(emoji), `${emoji} should be animated`);
   }
-  assert.equal(
-    animationUrl('😂'),
-    'https://fonts.gstatic.com/s/e/notoemoji/latest/1f602/lottie.json',
-  );
-  assert.equal(animationUrl('🇮🇳'), undefined);
+  assert.equal(animatedCode('🇮🇳'), undefined);
+  assert.equal(PACK_COUNT, 846);
+});
+
+check('ours first (R2), Google as the fallback, same file name in both', () => {
+  assert.equal(ourUrl('1f602'), 'https://pingo-emoji.dubesminecraft.workers.dev/noto/1f602.json');
+  assert.equal(googleUrl('1f602'), 'https://fonts.gstatic.com/s/e/notoemoji/latest/1f602/lottie.json');
 });
 
 check('a single chosen emoji makes it rain; others, and more than one, do not', () => {

@@ -367,12 +367,18 @@ export default defineConfig({
           },
           {
             /*
-             * Noto's emoji animations (big emoji in chats). Ahead of the fonts
-             * rule, which would otherwise take them - and at 20 entries, the
-             * first few hearts would push the real fonts out of its cache.
+             * Noto's emoji animations (big emoji in chats): from our
+             * `pingo-emoji` Worker, or Google's CDN when it is down. Ahead of
+             * the fonts rule, which would otherwise take Google's - and at 20
+             * entries, the first few hearts would push the real fonts out.
+             *
+             * The pack people download for offline is a separate cache
+             * (`pingo-emoji-pack`) that the app reads itself; the stream that
+             * fills it (`/noto/pack`) is not cached here.
              */
             urlPattern: ({ url }) =>
-              url.hostname === 'fonts.gstatic.com' && url.pathname.startsWith('/s/e/notoemoji/'),
+              (url.hostname.startsWith('pingo-emoji.') && /^\/noto\/[0-9a-f_]+\.json$/.test(url.pathname)) ||
+              (url.hostname === 'fonts.gstatic.com' && url.pathname.startsWith('/s/e/notoemoji/')),
             handler: 'CacheFirst',
             options: {
               cacheName: 'pingo-emoji',

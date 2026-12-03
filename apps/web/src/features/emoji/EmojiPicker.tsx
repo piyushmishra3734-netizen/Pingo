@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 
+import { EmojiPackBar } from '../chat/animated-emoji/EmojiPackBar.js';
 import { useAppearance } from '../settings/SettingsContext.js';
 
 /**
@@ -87,5 +88,11 @@ export function EmojiPicker({ onSelect, onClose }: EmojiPickerProps) {
     // Rebuilt on theme change - emoji-mart bakes the theme in at construction.
   }, [resolvedTheme]);
 
-  return <div ref={host} className="emoji-picker-host h-full w-full" />;
+  return (
+    <div className="flex h-full w-full flex-col">
+      {/* Download the animated emoji for offline - above the grid, out of its way. */}
+      <EmojiPackBar />
+      <div ref={host} className="emoji-picker-host min-h-0 w-full flex-1" />
+    </div>
+  );
 }

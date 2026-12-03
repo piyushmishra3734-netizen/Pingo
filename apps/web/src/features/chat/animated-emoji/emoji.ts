@@ -62,10 +62,10 @@ export function notoCode(emoji: string): string {
     .join('_');
 }
 
-/** Where Noto's animation for this emoji lives, when it has one. */
-export function animationUrl(emoji: string): string | undefined {
+/** Noto's code for this emoji when it has an animation, else undefined. Where it is fetched from is `pack.ts`. */
+export function animatedCode(emoji: string): string | undefined {
   const code = notoCode(emoji);
-  return NOTO_ANIMATED.has(code) ? `https://fonts.gstatic.com/s/e/notoemoji/latest/${code}/lottie.json` : undefined;
+  return NOTO_ANIMATED.has(code) ? code : undefined;
 }
 
 /**

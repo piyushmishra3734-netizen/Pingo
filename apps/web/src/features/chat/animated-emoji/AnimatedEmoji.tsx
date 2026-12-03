@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { animationUrl } from './emoji.js';
+import { animatedCode } from './emoji.js';
+import { fromPack, googleUrl, ourUrl } from './pack.js';
 
 /**
  * One emoji, large, and moving if Noto has an animation for it.
@@ -24,8 +25,13 @@ import { animationUrl } from './emoji.js';
  * motion gets the still glyph and no player at all.
  *
  * The system glyph is drawn first and stays until the animation's first frame
- * is ready, so there is never an empty square - and if anything fails (offline,
- * Google's CDN unreachable), the glyph is simply what stays.
+ * is ready, so there is never an empty square - and if anything fails (offline
+ * without the pack, both hosts unreachable), the glyph is simply what stays.
+ *
+ * ## Where the animation comes from
+ *
+ * The pack on this device if it was downloaded, then our R2 (`pingo-emoji`),
+ * then Google's CDN - see `pack.ts`.
  */
 
 /** How many times it plays each time it comes into view. */
@@ -51,19 +57,31 @@ function loadLottie(): Promise<Lottie> {
 
 /*
  * The JSON, fetched once per emoji and kept as text: Lottie mutates the object
- * it is handed, so every instance parses its own copy. A failed fetch is
- * forgotten, so the next bubble tries again rather than inheriting the failure.
+ * it is handed, so every instance parses its own copy. A failure is forgotten,
+ * so the next bubble tries again rather than inheriting it.
  */
 const animations = new Map<string, Promise<string>>();
-function loadAnimation(url: string): Promise<string> {
-  let pending = animations.get(url);
+
+async function fetchText(url: string): Promise<string> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.text();
+}
+
+function loadAnimation(code: string): Promise<string> {
+  let pending = animations.get(code);
   if (!pending) {
-    pending = fetch(url).then((response) => {
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return response.text();
-    });
-    pending.catch(() => animations.delete(url));
-    animations.set(url, pending);
+    pending = (async () => {
+      const offline = await fromPack(code);
+      if (offline) return offline;
+      try {
+        return await fetchText(ourUrl(code));
+      } catch {
+        return fetchText(googleUrl(code));
+      }
+    })();
+    pending.catch(() => animations.delete(code));
+    animations.set(code, pending);
   }
   return pending;
 }
@@ -77,11 +95,11 @@ export function AnimatedEmoji({ emoji, size }: { emoji: string; size: number }) 
   const playerRef = useRef<Player | undefined>(undefined);
   const playsLeft = useRef(0);
   const [ready, setReady] = useState(false);
-  const url = animationUrl(emoji);
+  const code = animatedCode(emoji);
 
   useEffect(() => {
     const box = boxRef.current;
-    if (!url || !box || prefersLessMotion()) return;
+    if (!code || !box || prefersLessMotion()) return;
 
     let cancelled = false;
     let seen: IntersectionObserver | undefined;
@@ -94,7 +112,7 @@ export function AnimatedEmoji({ emoji, size }: { emoji: string; size: number }) 
       player.play();
     };
 
-    void Promise.all([loadLottie(), loadAnimation(url)])
+    void Promise.all([loadLottie(), loadAnimation(code)])
       .then(([lib, json]) => {
         if (cancelled) return;
         const player = lib.loadAnimation({
@@ -146,7 +164,7 @@ export function AnimatedEmoji({ emoji, size }: { emoji: string; size: number }) 
       playerRef.current = undefined;
       setReady(false);
     };
-  }, [url]);
+  }, [code]);
 
   return (
     <span
