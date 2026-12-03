@@ -18,13 +18,17 @@ import { installPack, packInstalled, PACK_COUNT, PACK_SIZE_LABEL, removePack } f
  *
  * ## Now
  *
- * - **Offered**: five of them playing, so the strip shows what it is offering.
- * - **Downloading**: the same five start grey and come alive one by one as the
- *   pack arrives, over a percentage and the megabytes - something visibly
- *   happening, not a counter.
- * - **Saved**: an "Animated" row of the favourites, all moving, straight out of
- *   the device. Tapping one puts it in the message like any emoji. Removing the
- *   download is a small ✕ at the end of the row, out of the way.
+ * - **Offered**: five of them, each playing once as the picker opens, so the
+ *   strip shows what it is offering.
+ * - **Downloading**: the same five start grey and still, and each comes alive
+ *   (one play) as its fifth of the pack arrives, over a percentage and the
+ *   megabytes - something visibly happening, not a counter.
+ * - **Saved**: an "Animated" row of the favourites, straight out of the
+ *   device. Each plays once when it comes into view, then rests; tapping one
+ *   puts it in the message like any emoji. Removing the download is a small ✕
+ *   at the end of the row, out of the way.
+ *
+ * Never on a loop: see AnimatedEmoji for what looping cost on a phone.
  */
 
 /** Shown on the offer and while downloading - one per fifth of the download. */
@@ -86,7 +90,7 @@ export function EmojiPackBar({ onPick }: { onPick?: (emoji: string) => void }) {
               onClick={() => onPick?.(emoji)}
               className="focus-ring grid size-11 shrink-0 place-items-center rounded-xl active:scale-[0.92] active:bg-line"
             >
-              <AnimatedEmoji emoji={emoji} size={34} loop />
+              <AnimatedEmoji emoji={emoji} size={34} />
             </button>
           ))}
         </div>
@@ -118,7 +122,12 @@ export function EmojiPackBar({ onPick }: { onPick?: (emoji: string) => void }) {
                   !lit && 'opacity-40 grayscale',
                 )}
               >
-                <AnimatedEmoji emoji={emoji} size={26} loop={lit} />
+                {/* Grey and still until its share has arrived: a plain glyph costs nothing. */}
+                {lit ? (
+                  <AnimatedEmoji emoji={emoji} size={26} />
+                ) : (
+                  <span className="grid size-[26px] place-items-center text-[21px] leading-none">{emoji}</span>
+                )}
               </span>
             );
           })}

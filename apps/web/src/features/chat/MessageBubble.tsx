@@ -46,6 +46,7 @@ import { PingBubble } from './PingBubble.js';
 import { ArcadeInviteCard } from '../arcade/ArcadeInviteCard.js';
 import { AnimatedEmoji } from './animated-emoji/AnimatedEmoji.js';
 import { bigEmoji } from './animated-emoji/emoji.js';
+import { emojiSeen, markEmojiSeen } from './animated-emoji/seen-emoji.js';
 import { parseArcadeInvite } from '../arcade/arcade-link.js';
 import { LinkPreviewCard } from './LinkPreviewCard.js';
 import { VideoLinkCard } from './VideoLinkCard.js';
@@ -85,6 +86,12 @@ export interface MessageBubbleProps {
   streaming?: boolean;
   /** In PINGO AI's room: no time stamps and no action row; the long-press menu still works. */
   room?: boolean;
+  /**
+   * One of the newest two big-emoji messages in the thread: it may play by
+   * itself, once, if this device has not seen it play before. Every other big
+   * emoji stays still until tapped.
+   */
+  liveEmoji?: boolean;
   mine: boolean;
   /** Position within its author cluster, which decides corner shaping. */
   position: 'single' | 'first' | 'middle' | 'last';
@@ -213,6 +220,7 @@ export function MessageBubble({
   onRegenerate,
   streaming = false,
   room = false,
+  liveEmoji = false,
 }: MessageBubbleProps) {
   /*
    * Only the sender of this bubble. Every bubble on screen asks in the same
@@ -703,7 +711,14 @@ export function MessageBubble({
           {nameLabel}
           <span role="img" aria-label={message.body.trim()} className="flex items-end gap-0.5">
             {big.map((emoji, index) => (
-              <AnimatedEmoji key={`${index}:${emoji}`} emoji={emoji} size={size} />
+              <AnimatedEmoji
+                key={`${index}:${emoji}`}
+                emoji={emoji}
+                size={size}
+                // WhatsApp's rule: one of the newest two, not yet seen here, plays once.
+                autoplay={liveEmoji && !emojiSeen(message.id)}
+                onPlayed={() => markEmojiSeen(message.id)}
+              />
             ))}
           </span>
           {reactions}

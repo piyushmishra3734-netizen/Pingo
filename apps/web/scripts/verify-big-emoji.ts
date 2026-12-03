@@ -76,4 +76,37 @@ check('a single chosen emoji makes it rain; others, and more than one, do not', 
   assert.equal(rainEmoji('love ❤️'), undefined);
 });
 
+const store = new Map<string, string>();
+Object.assign(globalThis, {
+  localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) },
+});
+const { newestBigEmoji, emojiSeen, markEmojiSeen, LIVE_EMOJI } = await import(
+  '../src/features/chat/animated-emoji/seen-emoji.js'
+);
+
+check("WhatsApp's rule: only the newest two big emoji may play", () => {
+  const msg = (id: string, body: string, extra: object = {}) => ({ id, body, attachments: [], ...extra });
+  const thread = [
+    msg('a', '😂'),
+    msg('b', 'hello'),
+    msg('c', '🔥'),
+    msg('d', '❤️', { deleted: true }),
+    msg('e', '😍', { replyToId: 'a' }),
+    msg('f', '🥳'),
+    msg('g', 'ok 👍'),
+  ];
+  assert.equal(LIVE_EMOJI, 2);
+  // Newest first: f, then c. The deleted one, the reply and the text with an emoji in it are skipped; a is too old.
+  assert.deepEqual([...newestBigEmoji(thread)], ['f', 'c']);
+  assert.deepEqual([...newestBigEmoji([msg('x', 'hi')])], []);
+});
+
+check('a big emoji that has played is remembered, so it never plays by itself again', () => {
+  assert.equal(emojiSeen('m1'), false);
+  markEmojiSeen('m1');
+  markEmojiSeen('m1');
+  assert.equal(emojiSeen('m1'), true);
+  assert.deepEqual(JSON.parse(store.get('pingo:emoji-seen')!), ['m1']);
+});
+
 console.log(`\n${checks} checks passed`);

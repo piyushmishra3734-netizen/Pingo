@@ -74,6 +74,7 @@ import { MessageSelectionBar } from './MessageSelectionBar.js';
 import { startRain } from './rain.js';
 import { EmojiRain } from './animated-emoji/EmojiRain.js';
 import { rainEmoji } from './animated-emoji/emoji.js';
+import { newestBigEmoji } from './animated-emoji/seen-emoji.js';
 import { startRainSound } from './rain-sound.js';
 import {
   chosenWallpaperId,
@@ -1291,6 +1292,12 @@ export function ChatThread({
    * and only if it is fresh, so a backlog that syncs in after a reconnect does
    * not set off a storm for messages written an hour ago.
    */
+  /*
+   * The newest two big-emoji messages: the only ones that may animate by
+   * themselves (once, on first sight - see AnimatedEmoji).
+   */
+  const liveEmojiIds = useMemo(() => newestBigEmoji(messages), [messages]);
+
   const rainWatermarkRef = useRef<string | undefined>(undefined);
   const [rain, setRain] = useState<{ emoji: string; key: number } | undefined>();
   useEffect(() => {
@@ -2026,6 +2033,7 @@ export function ChatThread({
                     mine,
                     room: isAi,
                     position,
+                    liveEmoji: liveEmojiIds.has(message.id),
                     /*
                      * The assistant's action row. Reply lands in the same place
                      * the swipe and the menu do; "try again" re-sends the

@@ -19,10 +19,16 @@ import { fromPack, googleUrl, ourUrl } from './pack.js';
  *
  * ## When it plays
  *
- * As WhatsApp does: a few times when it comes on screen, then it rests, and a
- * tap plays it again. An emoji looping forever in the corner of a conversation
- * is a distraction the reader cannot turn off. Somebody who has asked for less
- * motion gets the still glyph and no player at all.
+ * As WhatsApp does: once, the first time it comes on screen, and then it rests
+ * on its first frame; a tap plays it again. In a thread only the newest two big
+ * emoji that have not been seen yet get that one play (see `seen-emoji.ts`) -
+ * scrolling up through old ones is a wall of still faces, not a wall of motion.
+ *
+ * Measured, which is why it is this strict: seven Noto emoji looping together
+ * kept a mid-range phone's main thread 99% busy, against 3% without them, and
+ * even taking turns with pauses it was 64%. One play each costs a moment and
+ * then nothing. Somebody who has asked for less motion gets the still glyph and
+ * no player at all.
  *
  * The system glyph is drawn first and stays until the animation's first frame
  * is ready, so there is never an empty square - and if anything fails (offline
@@ -33,9 +39,6 @@ import { fromPack, googleUrl, ourUrl } from './pack.js';
  * The pack on this device if it was downloaded, then our R2 (`pingo-emoji`),
  * then Google's CDN - see `pack.ts`.
  */
-
-/** How many times it plays each time it comes into view. */
-const PLAYS = 2;
 
 type Player = {
   play: () => void;
@@ -94,18 +97,25 @@ export interface AnimatedEmojiProps {
   emoji: string;
   size: number;
   /**
-   * Keep playing while on screen, rather than twice and rest. For showcases -
-   * the picker's Animated row - never for a message in a thread.
+   * Play once when it first comes on screen. Off, it stays still until tapped.
+   * The thread turns it on only for the newest two big emoji that have not
+   * been seen yet - WhatsApp's rule.
    */
-  loop?: boolean;
+  autoplay?: boolean;
+  /** Called the first time it actually plays on screen, so the caller can remember it was seen. */
+  onPlayed?: () => void;
 }
 
-export function AnimatedEmoji({ emoji, size, loop = false }: AnimatedEmojiProps) {
+export function AnimatedEmoji({ emoji, size, autoplay = true, onPlayed }: AnimatedEmojiProps) {
   const boxRef = useRef<HTMLSpanElement>(null);
   const playerRef = useRef<Player | undefined>(undefined);
-  const playsLeft = useRef(0);
   const [ready, setReady] = useState(false);
   const code = animatedCode(emoji);
+  // Read through refs: neither should rebuild the player when it changes.
+  const autoplayRef = useRef(autoplay);
+  autoplayRef.current = autoplay;
+  const playedRef = useRef(onPlayed);
+  playedRef.current = onPlayed;
 
   useEffect(() => {
     const box = boxRef.current;
@@ -113,14 +123,6 @@ export function AnimatedEmoji({ emoji, size, loop = false }: AnimatedEmojiProps)
 
     let cancelled = false;
     let seen: IntersectionObserver | undefined;
-
-    const start = () => {
-      const player = playerRef.current;
-      if (!player) return;
-      playsLeft.current = loop ? Infinity : PLAYS;
-      player.goToAndStop(0, true);
-      player.play();
-    };
 
     void Promise.all([loadLottie(), loadAnimation(code)])
       .then(([lib, json]) => {
@@ -141,23 +143,23 @@ export function AnimatedEmoji({ emoji, size, loop = false }: AnimatedEmojiProps)
           player.addEventListener('DOMLoaded', () => {
             if (!cancelled) setReady(true);
           });
-        // One play is one pass through the clip; after the last, rest on frame 0.
-        player.addEventListener('complete', () => {
-          playsLeft.current -= 1;
-          if (playsLeft.current > 0) {
-            player.goToAndStop(0, true);
-            player.play();
-          } else {
-            player.goToAndStop(0, true);
-          }
-        });
+        // One pass, then rest on the first frame.
+        player.addEventListener('complete', () => player.goToAndStop(0, true));
 
+        if (!autoplayRef.current) return;
+        /*
+         * Once, the first time it is properly on screen - not on mount, which
+         * for a message far up the thread would be a play nobody saw. After
+         * that the observer is gone: scrolling back to it does not replay it.
+         */
         seen = new IntersectionObserver(
           (entries) => {
-            for (const entry of entries) {
-              if (entry.isIntersecting && !document.hidden) start();
-              else player.stop();
-            }
+            if (!entries.some((entry) => entry.isIntersecting) || document.hidden) return;
+            seen?.disconnect();
+            seen = undefined;
+            player.goToAndStop(0, true);
+            player.play();
+            playedRef.current?.();
           },
           { threshold: 0.6 },
         );
@@ -174,16 +176,15 @@ export function AnimatedEmoji({ emoji, size, loop = false }: AnimatedEmojiProps)
       playerRef.current = undefined;
       setReady(false);
     };
-  }, [code, loop]);
+  }, [code]);
 
   return (
     <span
       style={{ position: 'relative', display: 'inline-grid', placeItems: 'center', flexShrink: 0, width: size, height: size }}
       onClick={() => {
-        // Tap to play again - and only that; the long press still opens the menu.
+        // Tap to play it again - the only way an emoji plays twice. The long press still opens the menu.
         const player = playerRef.current;
-        if (!player || loop) return;
-        playsLeft.current = 1;
+        if (!player) return;
         player.goToAndStop(0, true);
         player.play();
       }}
