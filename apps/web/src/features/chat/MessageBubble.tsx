@@ -974,14 +974,15 @@ function DeliveryIndicator({ status }: { status: Message['status'] }) {
    * Receipts are a trade: turning yours off hides theirs from you - and
    * invisible and do not disturb always have them off.
    *
-   * It is one tick for everything past sending, not a grey double tick for
-   * read. Falling back to "delivered" still leaked: a message often goes from
-   * sent straight to read without a delivered step in between, so the single
-   * tick becoming a double one was the read receipt, only in grey. One tick
-   * says it left, which is all that is true to tell somebody out of the trade.
+   * What it hides is the read, not the delivery - as on WhatsApp. That used to
+   * be one tick for everything, because "delivered" was never a real step
+   * (a message went from sent straight to read, so any double tick was the
+   * read receipt in grey). Now delivery is recorded on its own
+   * (20261203000000_delivered_receipts), and every read message was delivered
+   * first, so a grey double tick says only that it reached their phone.
    */
   if ((status === 'read' || status === 'delivered') && !readReceiptsOn()) {
-    return <CheckIcon size={14} className="text-text-tertiary" title={t('thread.sent')} />;
+    return <CheckDoubleIcon size={14} className="text-text-tertiary" title={t('thread.delivered')} />;
   }
 
   /*

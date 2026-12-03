@@ -172,6 +172,8 @@ export type ConversationMemberRow = {
   joined_at: string;
   /** Everything after this instant is unread. */
   last_read_at: string;
+  /** Everything from others at or before this reached one of their devices (the grey double tick). */
+  last_delivered_at?: string | null;
   /** Groups only. Members are plain everywhere else. */
   role: 'member' | 'admin';
   pinned: boolean;
@@ -1559,6 +1561,11 @@ export type Database = {
       mark_conversation_read: {
         Args: { conv: string };
         Returns: undefined;
+      };
+      /** Moves my delivered cursor where something new from others arrived; returns how many moved. */
+      mark_delivered: {
+        Args: { convs?: string[] | null };
+        Returns: number;
       };
       /**
        * Who has read one message. One row per other member, `read_at` null for

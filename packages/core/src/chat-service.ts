@@ -260,6 +260,12 @@ export interface ReadReceipt {
   userId: UserId;
   /** Epoch ms. Everything at or before this has been read by them. */
   readAt: number;
+  /**
+   * Epoch ms. Everything at or before this has reached one of their devices -
+   * the grey double tick. Absent when nothing has been recorded yet; reading
+   * implies it, so it never counts for less than `readAt`.
+   */
+  deliveredAt?: number;
 }
 
 /**

@@ -530,6 +530,16 @@ function runOf(conversationId: ConversationId, page: Message[]): RowRun {
   };
 }
 
+/** The furthest of the others' delivered cursors (reading counts as delivered), or undefined. */
+function furthestDelivered(others: { last_read_at: string; last_delivered_at?: string | null }[]): number | undefined {
+  let furthest: number | undefined;
+  for (const m of others) {
+    const at = Math.max(Date.parse(m.last_read_at) || 0, m.last_delivered_at ? Date.parse(m.last_delivered_at) : 0);
+    if (at > 0 && (furthest === undefined || at > furthest)) furthest = at;
+  }
+  return furthest;
+}
+
 /** The high-water mark to store, never moving backwards. */
 function newestUpdatedAt(rows: MessageRow[], fallback: string): string {
   let newest = fallback;
@@ -540,7 +550,8 @@ function newestUpdatedAt(rows: MessageRow[], fallback: string): string {
   return newest;
 }
 
-export function toMessage(row: MessageRow, readAt: number | undefined): Message {
+export function toMessage(row: MessageRow, readAt: number | undefined, deliveredAt?: number): Message {
+  const at = Date.parse(row.created_at);
   return {
     id: row.id,
     conversationId: row.conversation_id,
@@ -548,12 +559,14 @@ export function toMessage(row: MessageRow, readAt: number | undefined): Message 
     body: row.body,
     createdAt: Date.parse(row.created_at),
     /*
-     * `sent` is the honest ceiling. Delivery and read receipts need per-recipient
-     * tracking this schema does not have, so claiming `delivered` would be
-     * inventing a fact - except for the one case we *can* prove: the recipient's
-     * own read cursor has passed it.
+     * From the other side's two cursors: read once their read cursor has
+     * passed it, delivered once their delivered cursor has (it reached one of
+     * their devices - 20261203000000_delivered_receipts), sent before that.
      */
-    status: readAt !== undefined && Date.parse(row.created_at) <= readAt ? 'read' : 'sent',
+    status:
+      readAt !== undefined && at <= readAt ? 'read'
+      : deliveredAt !== undefined && at <= deliveredAt ? 'delivered'
+      : 'sent',
     /*
      * A voice note arrives as an audio attachment rather than as a field of its
      * own, because the bubble already renders one - a parallel `voice` shape
@@ -1200,7 +1213,11 @@ export class SupabaseChatService implements ChatService {
     };
 
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') resume();
+      if (document.visibilityState === 'visible') {
+        resume();
+        // Whatever arrived while away (a browser tab asleep, a socket down) reached this device now.
+        this.#deliver(null);
+      }
     });
 
     /*
@@ -1596,6 +1613,8 @@ export class SupabaseChatService implements ChatService {
              * never loaded, where there is nothing to patch.
              */
             const mine = message.authorId === (await this.#userId().catch(() => undefined));
+            // It reached this device: the sender's grey double tick.
+            if (!mine) this.#deliver(row.conversation_id);
             const patched = this.#bumpConversation(row.conversation_id, message, mine);
             if (patched) {
               this.#emit({ type: 'conversation:updated', conversation: patched });
@@ -1781,6 +1800,7 @@ export class SupabaseChatService implements ChatService {
             conversation_id?: string;
             user_id?: string;
             last_read_at?: string;
+            last_delivered_at?: string | null;
             cleared_at?: string | null;
             deleted_at?: string | null;
           };
@@ -1814,11 +1834,16 @@ export class SupabaseChatService implements ChatService {
             // redraw the thread every time I opened it.
             if (row.user_id === me) return;
 
+            const deliveredAt = row.last_delivered_at ? Date.parse(row.last_delivered_at) : undefined;
             this.#emit({
               type: 'receipts:changed',
               conversationId: row.conversation_id!,
               readers: [
-                { userId: row.user_id!, readAt: Date.parse(row.last_read_at!) },
+                {
+                  userId: row.user_id!,
+                  readAt: Date.parse(row.last_read_at!),
+                  ...(deliveredAt !== undefined ? { deliveredAt } : {}),
+                },
               ],
             });
 
@@ -1832,6 +1857,7 @@ export class SupabaseChatService implements ChatService {
               row.conversation_id!,
               row.user_id!,
               Date.parse(row.last_read_at!),
+              deliveredAt,
             );
             if (patched) {
               this.#emit({ type: 'conversation:updated', conversation: patched });
@@ -2404,6 +2430,8 @@ export class SupabaseChatService implements ChatService {
         const theirReadAt = others
           .map((m) => Date.parse(m.last_read_at))
           .sort((a, b) => b - a)[0];
+        // The furthest delivery, the same way: the grey double tick.
+        const theirDeliveredAt = furthestDelivered(others);
 
         const aiProfile = row.kind === 'ai' ? aiByUser.get(me) : undefined;
         if (row.kind === 'ai') this.#aiConversationIds.add(row.id);
@@ -2496,7 +2524,7 @@ export class SupabaseChatService implements ChatService {
            * ahead of any rebuild.
            */
           ...(last && !hiddenByBlock(last.sender_id, parseTimestamp(last.created_at))
-            ? { lastMessage: toMessage(last, theirReadAt) }
+            ? { lastMessage: toMessage(last, theirReadAt, theirDeliveredAt) }
             : this.#known.get(row.id)?.lastMessage
               ? { lastMessage: this.#known.get(row.id)!.lastMessage! }
               : {}),
@@ -2653,6 +2681,34 @@ export class SupabaseChatService implements ChatService {
    * The database cursor that follows carries the server's own time, and is
    * what anybody not watching right now catches up from.
    */
+  /*
+   * Delivered receipts (20261203000000_delivered_receipts): tell the server
+   * that what others sent has reached this device, so their single tick turns
+   * into the grey double one. Batched: a burst of messages, or a list load and
+   * a socket message together, is one call. `null` means every conversation.
+   * The server moves a cursor only when something new from someone else is
+   * behind it, so an extra call costs a query and nothing else.
+   */
+  #deliverQueue: Set<ConversationId> | null | undefined;
+  #deliverTimer: ReturnType<typeof setTimeout> | undefined;
+
+  #deliver(conversationId: ConversationId | null): void {
+    if (conversationId === null) this.#deliverQueue = null;
+    else if (this.#deliverQueue !== null) (this.#deliverQueue ??= new Set()).add(conversationId);
+    if (this.#deliverTimer) return;
+    this.#deliverTimer = setTimeout(() => {
+      const queue = this.#deliverQueue;
+      this.#deliverQueue = undefined;
+      this.#deliverTimer = undefined;
+      void this.#client
+        .rpc('mark_delivered', { convs: queue === null || queue === undefined ? null : [...queue] })
+        .then(
+          () => undefined,
+          () => undefined,
+        );
+    }, 800);
+  }
+
   #readArrived(conversationId: ConversationId, userId: UserId, upTo: number | undefined): void {
     /*
      * Up to the newest message the reader had - their word, in server time -
@@ -2670,6 +2726,7 @@ export class SupabaseChatService implements ChatService {
     conversationId: ConversationId,
     readerId: UserId,
     readAt: number,
+    deliveredAt?: number,
   ): Conversation | undefined {
     const known = this.#known.get(conversationId);
     if (!known) return undefined;
@@ -2685,11 +2742,15 @@ export class SupabaseChatService implements ChatService {
     // the message yet. None of the three changes a tick.
     if (last.authorId === readerId) return known;
     if (last.status === 'read') return known;
-    if (last.createdAt > readAt) return known;
+    const status =
+      last.createdAt <= readAt ? 'read'
+      : deliveredAt !== undefined && last.createdAt <= deliveredAt ? 'delivered'
+      : undefined;
+    if (!status || status === last.status || last.status === 'sending' || last.status === 'failed') return known;
 
     const next: Conversation = {
       ...known,
-      lastMessage: { ...last, status: 'read' },
+      lastMessage: { ...last, status },
     };
     this.#known.set(conversationId, next);
     return next;
@@ -2771,6 +2832,8 @@ export class SupabaseChatService implements ChatService {
     );
     this.#conversationListRead = { at: Date.now(), work };
     void work.then((list) => this.#prefetchNewest(list)).catch(() => undefined);
+    // Opening the app (or the site) is receiving everything sent while it was closed.
+    void work.then(() => this.#deliver(null)).catch(() => undefined);
     void work
       .catch(() => undefined)
       .finally(() => {
@@ -4101,7 +4164,7 @@ export class SupabaseChatService implements ChatService {
     // read rather than merely sent.
     const rosterRead = this.#client
       .from('conversation_members')
-      .select('user_id,last_read_at')
+      .select('*')
       .eq('conversation_id', conversationId)
       .then((result) => result);
 
@@ -4190,6 +4253,7 @@ export class SupabaseChatService implements ChatService {
       .filter((m) => m.user_id !== me)
       .map((m) => Date.parse(m.last_read_at))
       .sort((a, b) => b - a)[0];
+    const theirDeliveredAt = furthestDelivered((rosterResult.data ?? []).filter((m) => m.user_id !== me));
 
     /*
      * First paint for a thread with no local copy, before its reactions.
@@ -4202,7 +4266,7 @@ export class SupabaseChatService implements ChatService {
     if (options?.onEarly && !options.before) {
       options.onEarly(
         rows.map((row) => ({
-          ...toMessage(row, row.sender_id === me ? theirReadAt : undefined),
+          ...toMessage(row, row.sender_id === me ? theirReadAt : undefined, row.sender_id === me ? theirDeliveredAt : undefined),
           reactions: this.#reactions.get(row.id) ?? [],
         })),
       );
@@ -4239,7 +4303,7 @@ export class SupabaseChatService implements ChatService {
     // Fetched newest-first for the limit; returned newest-last so the UI can
     // append without re-sorting.
     const page = rows.map((row) => ({
-      ...toMessage(row, row.sender_id === me ? theirReadAt : undefined),
+      ...toMessage(row, row.sender_id === me ? theirReadAt : undefined, row.sender_id === me ? theirDeliveredAt : undefined),
       reactions: this.#reactions.get(row.id) ?? [],
     }));
 
@@ -6913,12 +6977,16 @@ export class SupabaseChatService implements ChatService {
 
     const { data } = await this.#client
       .from('conversation_members')
-      .select('user_id,last_read_at')
+      .select('*')
       .eq('conversation_id', conversationId);
 
     return (data ?? [])
       .filter((row) => row.user_id !== me)
-      .map((row) => ({ userId: row.user_id, readAt: Date.parse(row.last_read_at) }));
+      .map((row) => ({
+        userId: row.user_id,
+        readAt: Date.parse(row.last_read_at),
+        ...(row.last_delivered_at ? { deliveredAt: Date.parse(row.last_delivered_at) } : {}),
+      }));
   }
 
   async messageReceipts(messageId: MessageId): Promise<MessageReceipt[]> {

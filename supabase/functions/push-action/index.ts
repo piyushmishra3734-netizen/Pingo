@@ -1,5 +1,5 @@
 /**
- * Reply and Mark as read, from a notification.
+ * Reply, Mark as read and Delivered, from a notification.
  *
  * The phone's notification has two buttons, and pressing either must work with
  * the app closed: no WebView, no session, nothing but what the notification
@@ -8,12 +8,14 @@
  * app stored against that token (`set_push_action_key`). The key never leaves
  * the phone except to come here, and only the hash is stored.
  *
- * `POST { token, key, action: 'read' | 'reply', conversationId, text? }`
+ * `POST { token, key, action: 'read' | 'reply' | 'delivered', conversationId, text? }`
  *
  * - `read`: the chat is marked read for that account, exactly as opening it
  *   would (`mark_conversation_read_as`), which also clears its notifications
  *   on every device.
  * - `reply`: a text message is sent as that account, then the chat is read.
+ * - `delivered`: the push reached this phone - the sender's grey double tick
+ *   (`mark_delivered_as`). Sent by the push receiver itself, with the app closed.
  *
  * `verify_jwt` is off: the caller has no session by design. The token and key
  * are the whole check, compared in constant time, and the account must be a
@@ -55,7 +57,7 @@ Deno.serve(async (request) => {
   const key = body.key?.trim() ?? '';
   const conversationId = body.conversationId?.trim() ?? '';
   const action = body.action;
-  if (!token || key.length < 32 || !UUID.test(conversationId) || (action !== 'read' && action !== 'reply')) {
+  if (!token || key.length < 32 || !UUID.test(conversationId) || (action !== 'read' && action !== 'reply' && action !== 'delivered')) {
     return json({ error: 'bad request' }, 400);
   }
   const text = (body.text ?? '').trim().slice(0, 4000);
@@ -97,6 +99,15 @@ Deno.serve(async (request) => {
       }
       await admin.rpc('mark_conversation_read_as', { target_user: userId, conv: conversationId });
       return json({ ok: true, messageId: (sent as { id: string }).id });
+    }
+
+    if (action === 'delivered') {
+      const { error } = await admin.rpc('mark_delivered_as', { target_user: userId, conv: conversationId });
+      if (error) {
+        console.error('[push-action] delivered', error.message);
+        return json({ error: 'could not mark delivered' }, 500);
+      }
+      return json({ ok: true });
     }
 
     const { error } = await admin.rpc('mark_conversation_read_as', { target_user: userId, conv: conversationId });

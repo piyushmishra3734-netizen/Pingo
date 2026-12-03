@@ -28,6 +28,17 @@ public class PingoMessagingService extends MessagingService {
         String type = data.get("type");
         if ("chat".equals(type)) {
             ChatNotifier.onMessage(getApplicationContext(), data);
+            /*
+             * The push reached this phone: tell the server, so the sender's
+             * single tick becomes the grey double one - with PINGO closed,
+             * exactly when WhatsApp would show it. Synchronous on purpose:
+             * this method already runs off the main thread, and Android may
+             * end the process once it returns, taking any spawned thread with it.
+             */
+            String conversationId = data.get("conversationId");
+            if (conversationId != null && !conversationId.isEmpty()) {
+                PushActions.call(getApplicationContext(), "delivered", conversationId, null);
+            }
         } else if ("clear".equals(type)) {
             ChatNotifier.clear(getApplicationContext(), data.get("conversationId"));
         }
