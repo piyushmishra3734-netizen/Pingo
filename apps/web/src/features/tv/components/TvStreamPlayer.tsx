@@ -8,6 +8,7 @@ import {
   PictureInPicture2,
   Play,
   RefreshCw,
+  Send,
   SkipForward,
   Sparkles,
   Tv,
@@ -24,6 +25,7 @@ import { pushBackHandler } from '../../native/back-stack.js';
 import { TvFindingScreen } from './TvFindingScreen.js';
 import { TvSourceMenu } from './TvSourceMenu.js';
 import { TvChatDrawer } from './TvChatDrawer.js';
+import { TvShareSheet } from './TvShareSheet.js';
 import {
   checkServers,
   crowdLikes,
@@ -548,6 +550,7 @@ export function TvStreamPlayer({
   });
 
   const [season, setSeason] = useState<number>(initialSeason);
+  const [sharing, setSharing] = useState(false);
   const [episode, setEpisode] = useState<number>(initialEpisode);
   useEffect(() => {
     onEpisodeChange?.(season, episode);
@@ -1522,6 +1525,16 @@ export function TvStreamPlayer({
               </button>
             )}
 
+            <button
+              type="button"
+              aria-label="Share"
+              title="Share with a friend"
+              onClick={() => setSharing(true)}
+              className="grid size-8 place-items-center rounded-full text-text-secondary hover:bg-white/10 hover:text-white transition-colors active:scale-95"
+            >
+              <Send className="size-4" />
+            </button>
+
             {onMinimize && (
               <button
                 type="button"
@@ -1845,6 +1858,7 @@ export function TvStreamPlayer({
           )}
         </div>
       </div>
+      {sharing && <TvShareSheet media={media} onClose={() => setSharing(false)} />}
     </div>
   );
 }

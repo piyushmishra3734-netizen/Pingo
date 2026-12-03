@@ -155,6 +155,13 @@ export function cardLine(body: string, mine: boolean): string | undefined {
     const name = q.get('n')?.trim();
     return name ? `${kind}: ${name}` : kind;
   }
+  // A movie or show from PINGO TV.
+  const tv = /https?:\/\/\S+?\/tv\/(?:title|watch)\/(movie|tv)\/\d+(?:\?(\S*))?/.exec(body);
+  if (tv) {
+    const name = new URLSearchParams(tv[2] ?? '').get('t')?.trim();
+    const kind = tv[1] === 'movie' ? 'Movie' : 'Series';
+    return name ? `${kind}: ${name}` : kind;
+  }
   const story = /https?:\/\/\S+\/story\?(\S+)/.exec(body);
   if (story) {
     const shared = new URLSearchParams(story[1]).get('k') === 'share';

@@ -48,6 +48,8 @@ import { AnimatedEmoji } from './animated-emoji/AnimatedEmoji.js';
 import { bigEmoji } from './animated-emoji/emoji.js';
 import { emojiSeen, markEmojiSeen } from './animated-emoji/seen-emoji.js';
 import { parseArcadeInvite } from '../arcade/arcade-link.js';
+import { TvShareCard } from '../tv/components/TvShareCard.js';
+import { parseTvShare, withoutTvShare } from '../tv/tv-share.js';
 import { LinkPreviewCard } from './LinkPreviewCard.js';
 import { VideoLinkCard } from './VideoLinkCard.js';
 import { SongCard } from '../music/SongCard.js';
@@ -266,6 +268,11 @@ export function MessageBubble({
     () => (message.deleted ? undefined : parseArcadeInvite(message.body)),
     [message.body, message.deleted],
   );
+  /* A movie or show shared from PINGO TV: a poster card, with whatever was said about it underneath. */
+  const tvShare = useMemo(
+    () => (message.deleted ? undefined : parseTvShare(message.body)),
+    [message.body, message.deleted],
+  );
   /*
    * Derived, not stored - see the note at the end of the `Message` type.
    *
@@ -274,8 +281,8 @@ export function MessageBubble({
    * the sender took back.
    */
   const videoLink = useMemo(
-    () => (message.deleted ? undefined : detectVideoLink(message.body)),
-    [message.body, message.deleted],
+    () => (message.deleted || tvShare ? undefined : detectVideoLink(message.body)),
+    [message.body, message.deleted, tvShare],
   );
   const nicknameEvent = useMemo(
     () => (message.deleted ? undefined : parseNickname(message.body)),
@@ -302,8 +309,8 @@ export function MessageBubble({
    * it would be the same thing twice. Copying the message still copies it.
    */
   const socialLink = useMemo(
-    () => (message.deleted || videoLink ? undefined : detectSocialLink(message.body)),
-    [message.body, message.deleted, videoLink],
+    () => (message.deleted || videoLink || tvShare ? undefined : detectSocialLink(message.body)),
+    [message.body, message.deleted, videoLink, tvShare],
   );
   const shownBody = useMemo(
     () =>
@@ -313,8 +320,10 @@ export function MessageBubble({
           ? withoutVideoLink(message.body, videoLink)
           : socialLink
             ? withoutSocialLink(message.body, socialLink)
-            : message.body,
-    [message.body, sound, videoLink, socialLink],
+            : tvShare
+              ? withoutTvShare(message.body)
+              : message.body,
+    [message.body, sound, videoLink, socialLink, tvShare],
   );
   const hasBody = !arcadeInvite && shownBody.trim().length > 0;
   /*
@@ -325,14 +334,14 @@ export function MessageBubble({
    * about.
    */
   const firstLink = useMemo(() => {
-    if (message.deleted || videoLink || socialLink || arcadeInvite) return undefined;
+    if (message.deleted || videoLink || socialLink || arcadeInvite || tvShare) return undefined;
     for (const segment of linkify(message.body)) {
       // `mailto:` is a link the same way a phone number is - there is no page
       // behind it to describe.
       if (segment.kind === 'link' && segment.href.startsWith('http')) return segment.href;
     }
     return undefined;
-  }, [message.body, message.deleted, videoLink, socialLink, arcadeInvite]);
+  }, [message.body, message.deleted, videoLink, socialLink, arcadeInvite, tvShare]);
   /** First bubble of a group cluster from someone else. Sits above the glass. */
   const nameLabel =
     !mine && authorName && (position === 'first' || position === 'single') ? (
@@ -895,6 +904,8 @@ export function MessageBubble({
           {socialLink && <SocialPostCard link={socialLink} spaced={hasBody} />}
 
           {arcadeInvite && <ArcadeInviteCard invite={arcadeInvite} mine={mine} />}
+
+          {tvShare && <TvShareCard share={tvShare} mine={mine} spaced={hasBody} />}
 
           {firstLink && <LinkPreviewCard href={firstLink} mine={mine} spaced={hasBody} />}
 

@@ -1,6 +1,6 @@
 import { TvLogo } from './TvLogo.js';
 import React, { useEffect, useState } from 'react';
-import { Bookmark, Check, Clock, Film, Loader2, Play, Star, Tv, X } from 'lucide-react';
+import { Bookmark, Check, Clock, Film, Loader2, Play, Send, Star, Tv, X } from 'lucide-react';
 import { cn } from '@pingo/ui';
 import type { MediaType, TmdbMedia, TmdbMediaDetails } from '../types.js';
 import { fetchDetails, getTmdbBackdropUrl, getTmdbPosterUrl } from '../api/tmdb.js';
@@ -8,6 +8,7 @@ import { useWatchlist } from '../hooks/useWatchlist.js';
 import { TvMediaCard } from './TvMediaCard.js';
 import { TvEpisodeBrowser } from './TvEpisodeBrowser.js';
 import { useWatchHistory } from '../hooks/useWatchHistory.js';
+import { TvShareSheet } from './TvShareSheet.js';
 
 interface TvMediaDetailsModalProps {
   media: TmdbMedia;
@@ -27,6 +28,7 @@ export function TvMediaDetailsModal({
   const [details, setDetails] = useState<TmdbMediaDetails | null>(null);
   const [loading, setLoading] = useState(true);
   const { isSaved, toggleWatchlist } = useWatchlist();
+  const [sharing, setSharing] = useState(false);
 
   const title = media.title || media.name || 'Untitled';
   const mediaType: MediaType = media.media_type || (media.title ? 'movie' : 'tv');
@@ -188,6 +190,15 @@ export function TvMediaDetailsModal({
               {saved ? <Check className="size-4" /> : <Bookmark className="size-4" />}
               <span>{saved ? 'In My List' : 'My List'}</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setSharing(true)}
+              className="flex items-center gap-1.5 rounded-md bg-white/15 px-5 py-2.5 text-sm font-semibold text-white hover:bg-white/25 active:scale-95"
+            >
+              <Send className="size-4" />
+              <span>Share</span>
+            </button>
           </div>
 
           {/* Episodes (series): the season menu and every episode, tap one to play it. */}
@@ -268,6 +279,7 @@ export function TvMediaDetailsModal({
           )}
         </div>
       </div>
+      {sharing && <TvShareSheet media={media} onClose={() => setSharing(false)} />}
     </div>
   );
 }
