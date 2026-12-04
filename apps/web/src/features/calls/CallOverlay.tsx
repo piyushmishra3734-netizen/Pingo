@@ -274,12 +274,12 @@ export function CallOverlay() {
           The iPhone call screen: always dark whatever the app theme, the
           caller's own picture blurred into the background, everything white.
         */
-        'fixed! inset-0 z-1000 flex flex-col overflow-hidden bg-black text-white',
+        'call-root fixed! inset-0 z-1000 flex flex-col overflow-hidden bg-black text-white',
         'pt-[max(3.5rem,calc(env(safe-area-inset-top)+2.25rem))] pb-[max(2.25rem,calc(env(safe-area-inset-bottom)+1.25rem))]',
         'animate-fade-in',
       )}
     >
-      {!picture ? <CallBackdrop src={roster ? undefined : known?.avatarUrl} /> : null}
+      {!picture ? <CallBackdrop /> : null}
 
       {sharedScreen ? (
         <SharedScreen
@@ -466,24 +466,15 @@ export function CallOverlay() {
 }
 
 /**
- * The background of a call with no picture: a deep graphite ground, and the
- * caller's photo blown up and blurred into it so every call has its own
- * colour - the iPhone contact-poster look. No photo, just the graphite.
+ * The background of a call with no picture: plain graphite, lit softly from
+ * the top - the classic phone-call look. No photo tint, so every call looks
+ * the same calm way whoever is ringing.
  */
-function CallBackdrop({ src }: { src?: string }) {
-  const [ok, setOk] = useState(true);
+function CallBackdrop() {
   return (
     <div aria-hidden className="pointer-events-none absolute inset-0">
-      <div className="absolute inset-0 bg-[radial-gradient(120%_80%_at_50%_0%,#3a3a3c_0%,#1c1c1e_45%,#000_100%)]" />
-      {src && ok ? (
-        <img
-          src={src}
-          alt=""
-          onError={() => setOk(false)}
-          className="absolute inset-0 size-full scale-150 object-cover opacity-60 blur-[70px] saturate-[1.4]"
-        />
-      ) : null}
-      <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-black/25 to-black/70" />
+      <div className="absolute inset-0 bg-[linear-gradient(180deg,#1c1c1f_0%,#111113_55%,#08080a_100%)]" />
+      <div className="absolute inset-x-0 top-0 h-[55%] bg-[radial-gradient(70%_60%_at_50%_0%,rgba(255,255,255,0.07),transparent_70%)]" />
     </div>
   );
 }
@@ -567,6 +558,10 @@ function useStream(stream: MediaStream | undefined) {
  * shows who is here and lets the voices do the work - which is what these calls
  * are for anyway.
  */
+/** Faces shown on a group call before the rest fold into "+N more". */
+const ROSTER_FACES = 5;
+const STATE_ORDER: Record<CallParticipant['state'], number> = { connected: 0, connecting: 1, ringing: 2, left: 3 };
+
 function CallRoster({
   participants,
   streams,
@@ -577,20 +572,32 @@ function CallRoster({
   video: boolean;
 }) {
   const { users } = useChat();
+  const [all, setAll] = useState(false);
 
-  // Two people is still a conversation with a face in it; past that it is a
-  // room, and a room is a list of who is in it.
+  // Two people is still a conversation with a face in it; past that it is a room.
   const showVideo = video && participants.length === 1;
   const few = participants.length <= 2;
+
+  /*
+   * A big group does not fill the screen with faces: the people already
+   * talking come first, then a "+N more" circle says there are others - tap it
+   * to see everyone. Six cells, two tidy rows, whatever the size of the group.
+   */
+  const ordered = [...participants].sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state]);
+  const fold = !all && ordered.length > ROSTER_FACES + 1;
+  const shown = fold ? ordered.slice(0, ROSTER_FACES) : ordered;
+  const hidden = ordered.length - shown.length;
+  const cells = shown.length + (fold ? 1 : 0);
+  const faceSize = few ? 'xl' : 'lg';
 
   return (
     <ul
       className={cn(
-        'grid w-full max-w-sm justify-items-center gap-x-4 gap-y-5',
-        participants.length <= 1 ? 'grid-cols-1' : participants.length <= 4 ? 'grid-cols-2' : 'grid-cols-3',
+        'grid w-full max-w-sm justify-items-center gap-x-4 gap-y-6',
+        cells <= 1 ? 'grid-cols-1' : cells <= 4 ? 'grid-cols-2' : 'grid-cols-3',
       )}
     >
-      {participants.map((participant, i) => {
+      {shown.map((participant, i) => {
         const person = users.find((user) => user.id === participant.userId);
         const stream = streams.get(participant.userId);
         const live = showVideo && Boolean(stream?.getVideoTracks().length);
@@ -605,24 +612,18 @@ function CallRoster({
           >
             <span
               className={cn(
-                'relative rounded-full transition-opacity duration-base ease-standard',
-                here ? 'opacity-100' : 'opacity-45',
-                !here && participant.state !== 'left' && 'call-tile-ring',
+                'call-disc transition-opacity duration-base ease-standard',
+                here ? 'opacity-100' : 'opacity-50',
+                participant.state !== 'left' && !here && 'call-tile-ring',
               )}
             >
               {live ? (
                 <RemoteVideo stream={stream} inline />
               ) : (
-                <Avatar
-                  name={person?.name ?? 'Someone'}
-                  id={participant.userId}
-                  src={person?.avatarUrl}
-                  size={few ? 'xl' : 'lg'}
-                />
+                <Avatar name={person?.name ?? 'Someone'} id={participant.userId} src={person?.avatarUrl} size={faceSize} />
               )}
             </span>
             <span className="w-full truncate text-center text-[13px] text-white/90">{person?.name ?? 'Someone'}</span>
-            {/* Words only for the two states that are not "here and talking". */}
             {!here && (
               <span className="-mt-1.5 text-[12px] text-white/45">
                 {participant.state === 'left' ? 'Left' : 'Ringing…'}
@@ -631,6 +632,23 @@ function CallRoster({
           </li>
         );
       })}
+
+      {fold ? (
+        <li
+          className="call-tile flex w-full flex-col items-center gap-2"
+          style={{ animationDelay: `${ROSTER_FACES * 40}ms` }}
+        >
+          <button
+            type="button"
+            onClick={() => setAll(true)}
+            aria-label={`${hidden} more people on this call, show everyone`}
+            className="call-disc size-[62px] place-items-center bg-white/[0.12] text-[19px] font-medium text-white transition active:scale-95 active:bg-white/20"
+          >
+            +{hidden}
+          </button>
+          <span className="text-[13px] text-white/55">more</span>
+        </li>
+      ) : null}
     </ul>
   );
 }

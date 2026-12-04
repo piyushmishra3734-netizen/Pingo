@@ -3,14 +3,33 @@
  * say a phone is ringing, and the room filling in on a group call.
  */
 
-.call-face {
+/*
+ * Avatars are inline-grid; in a plain block they sit on a text baseline and
+ * the box grows a few pixels taller than wide - which is what made the ring
+ * and the ripples come out oval. A grid box with no line height is exactly
+ * the size of the face, so everything drawn round it is a true circle.
+ */
+.call-face,
+.call-disc {
   position: relative;
+  display: grid;
+  place-items: center;
+  line-height: 0;
   border-radius: 9999px;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 20px 60px rgba(0, 0, 0, 0.45);
 }
 
-.call-face > * {
-  border-radius: 9999px;
+.call-face {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 18px 50px rgba(0, 0, 0, 0.55);
+}
+
+/*
+ * No photo: the classic contact monogram - white initials on a soft grey
+ * disc - instead of the app's pale tinted plates, which glare on black.
+ */
+.call-root .call-face span[style],
+.call-root .call-disc span[style] {
+  background-image: linear-gradient(180deg, #6e6e73 0%, #48484a 100%) !important;
+  color: #fff;
 }
 
 /* Soft white ripples while it rings, dials or connects. */
@@ -59,9 +78,9 @@
 .call-tile-ring::after {
   content: '';
   position: absolute;
-  inset: -4px;
+  inset: -5px;
   border-radius: 9999px;
-  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  border: 1.5px solid rgba(255, 255, 255, 0.6);
   animation: call-breathe 1.8s ease-in-out infinite;
 }
 
