@@ -272,9 +272,11 @@ export function CallOverlay() {
       className={cn(
         /*
           The iPhone call screen: always dark whatever the app theme, the
-          caller's own picture blurred into the background, everything white.
+          the app's own theme: light graphite-on-white, or white-on-graphite.
         */
-        'call-root fixed! inset-0 z-1000 flex flex-col overflow-hidden bg-black text-white',
+        'call-root fixed! inset-0 z-1000 flex flex-col overflow-hidden bg-[var(--cs-bg)] text-[var(--cs-fg)]',
+        // Over a picture everything is white, whatever the theme.
+        picture && 'text-white',
         'pt-[max(3.5rem,calc(env(safe-area-inset-top)+2.25rem))] pb-[max(2.25rem,calc(env(safe-area-inset-bottom)+1.25rem))]',
         'animate-fade-in',
       )}
@@ -314,22 +316,22 @@ export function CallOverlay() {
           picture && 'pointer-events-none opacity-0',
         )}
       >
-        <p className="text-[13px] font-medium tracking-wide text-white/55">
+        <p className="text-[13px] font-medium tracking-wide text-[var(--cs-fg-3)]">
           {video ? t('call.kindVideo') : t('call.kindVoice')}
         </p>
         <h1 className="mt-1 max-w-full truncate text-[34px] leading-tight font-normal tracking-[-0.02em]">
           {name}
         </h1>
-        <p className="mt-1 text-[17px] text-white/60 tabular-nums" aria-live="polite">
+        <p className="mt-1 text-[17px] text-[var(--cs-fg-2)] tabular-nums" aria-live="polite">
           <StatusLine state={call.state} direction={call.direction} connectedAt={call.connectedAt} />
           {roster ? <RosterCount participants={roster} /> : null}
         </p>
         {weakConnection ? <WeakLine /> : null}
-        {error ? <p className="mt-2 text-[13px] text-[#ff6961]">{error}</p> : null}
+        {error ? <p className="mt-2 text-[13px] text-[var(--cs-red)]">{error}</p> : null}
 
         {/* A refused capture prompt is not a broken call: say so, offer it again. */}
         {screenError && toggleScreenShare ? (
-          <p className="mt-2 flex items-center justify-center gap-2 text-[13px] text-[#ff6961]">
+          <p className="mt-2 flex items-center justify-center gap-2 text-[13px] text-[var(--cs-red)]">
             {t('call.shareFailed')}
             <button
               type="button"
@@ -473,8 +475,8 @@ export function CallOverlay() {
 function CallBackdrop() {
   return (
     <div aria-hidden className="pointer-events-none absolute inset-0">
-      <div className="absolute inset-0 bg-[linear-gradient(180deg,#1c1c1f_0%,#111113_55%,#08080a_100%)]" />
-      <div className="absolute inset-x-0 top-0 h-[55%] bg-[radial-gradient(70%_60%_at_50%_0%,rgba(255,255,255,0.07),transparent_70%)]" />
+      <div className="absolute inset-0 bg-[image:var(--cs-ground)]" />
+      <div className="absolute inset-x-0 top-0 h-[55%] bg-[image:var(--cs-glow)]" />
     </div>
   );
 }
@@ -623,9 +625,9 @@ function CallRoster({
                 <Avatar name={person?.name ?? 'Someone'} id={participant.userId} src={person?.avatarUrl} size={faceSize} />
               )}
             </span>
-            <span className="w-full truncate text-center text-[13px] text-white/90">{person?.name ?? 'Someone'}</span>
+            <span className="w-full truncate text-center text-[13px] text-[var(--cs-fg)]">{person?.name ?? 'Someone'}</span>
             {!here && (
-              <span className="-mt-1.5 text-[12px] text-white/45">
+              <span className="-mt-1.5 text-[12px] text-[var(--cs-fg-3)]">
                 {participant.state === 'left' ? 'Left' : 'Ringing…'}
               </span>
             )}
@@ -642,11 +644,11 @@ function CallRoster({
             type="button"
             onClick={() => setAll(true)}
             aria-label={`${hidden} more people on this call, show everyone`}
-            className="call-disc size-[62px] place-items-center bg-white/[0.12] text-[19px] font-medium text-white transition active:scale-95 active:bg-white/20"
+            className="call-disc size-[62px] place-items-center bg-[var(--cs-key)] text-[19px] font-medium text-[var(--cs-fg)] transition active:scale-95 active:bg-[var(--cs-key-down)]"
           >
             +{hidden}
           </button>
-          <span className="text-[13px] text-white/55">more</span>
+          <span className="text-[13px] text-[var(--cs-fg-3)]">more</span>
         </li>
       ) : null}
     </ul>
@@ -983,13 +985,18 @@ function CallAction({
           tone === 'answer' && pulse && 'call-answer-pulse',
           tone === 'end' && 'bg-[#ff3b30] text-white active:bg-[#d70015]',
           /*
-            Frosted glass, the iPhone in-call key, and turned white when the
-            switch is on - that is how "muted" announces itself.
+            The iPhone in-call key: a soft tinted disc, filled solid when the
+            switch is on - that is how "muted" announces itself. Theme
+            colours on the call screen, always white glass over a picture.
           */
           tone === 'neutral' &&
-            (pressed
-              ? 'bg-white text-black'
-              : 'bg-white/[0.16] text-white backdrop-blur-xl active:bg-white/30'),
+            (compact
+              ? pressed
+                ? 'bg-white text-black'
+                : 'bg-white/[0.16] text-white backdrop-blur-xl active:bg-white/30'
+              : pressed
+                ? 'bg-[var(--cs-fg)] text-[var(--cs-bg)]'
+                : 'bg-[var(--cs-key)] text-[var(--cs-fg)] backdrop-blur-xl active:bg-[var(--cs-key-down)]'),
         )}
       >
         {children}
@@ -1003,7 +1010,7 @@ function CallAction({
         ) : null}
       </button>
       {caption && !compact ? (
-        <span aria-hidden className="max-w-full truncate text-[13px] text-white">
+        <span aria-hidden className="max-w-full truncate text-[13px] text-[var(--cs-fg)]">
           {caption}
         </span>
       ) : null}
