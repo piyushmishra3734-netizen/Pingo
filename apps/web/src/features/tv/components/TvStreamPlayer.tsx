@@ -26,6 +26,8 @@ import { TvFindingScreen } from './TvFindingScreen.js';
 import { TvSourceMenu } from './TvSourceMenu.js';
 import { TvChatDrawer } from './TvChatDrawer.js';
 import { TvShareSheet } from './TvShareSheet.js';
+import { TvRotateHint } from './TvRotateHint.js';
+import { enterImmersive, exitImmersive, isHandheld } from '../immersive.js';
 import {
   checkServers,
   crowdLikes,
@@ -1254,6 +1256,62 @@ export function TvStreamPlayer({
   }, [settled, provider.kind, hasStarted]);
 
   /*
+   * -- Sideways is full screen, on a phone --------------------------------------
+   *
+   * Once the film is really playing on a phone held upright, a hint shows how
+   * to turn it (tapping the hint goes full screen and sideways at once). Turned
+   * sideways, the player is only the film: its bar, the panels under it and the
+   * phone's own status and back / home bars all go (immersive.ts). Back, or
+   * turning upright again, brings them back.
+   *
+   * Listened for, never polled: `(orientation: landscape)` changes once per turn.
+   */
+  const rootRef = useRef<HTMLDivElement>(null);
+  const handheld = useMemo(() => isHandheld(), []);
+  const [landscape, setLandscape] = useState<boolean>(
+    () => typeof window !== 'undefined' && (window.matchMedia?.('(orientation: landscape)').matches ?? false),
+  );
+  useEffect(() => {
+    const query = window.matchMedia?.('(orientation: landscape)');
+    if (!query) return;
+    const onTurn = () => setLandscape(query.matches);
+    query.addEventListener('change', onTurn);
+    return () => query.removeEventListener('change', onTurn);
+  }, []);
+  // Back while sideways: the bars come back without the phone having to be turned. Reset by turning upright.
+  const [stepOut, setStepOut] = useState<boolean>(false);
+  useEffect(() => {
+    if (!landscape) setStepOut(false);
+  }, [landscape]);
+  const immersive = !mini && handheld && landscape && !stepOut;
+  const immersiveRef = useRef<boolean>(false);
+  immersiveRef.current = immersive;
+  useEffect(() => {
+    if (immersive) void enterImmersive(rootRef.current, false);
+    else void exitImmersive();
+  }, [immersive]);
+  // Leaving the player always gives the phone its bars and rotation back.
+  useEffect(() => () => void exitImmersive(), []);
+
+  const [rotateHint, setRotateHint] = useState<boolean>(false);
+  const hintShownRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (mini || !handheld || landscape || !settled || !playing || hintShownRef.current) return;
+    hintShownRef.current = true;
+    setRotateHint(true);
+  }, [mini, handheld, landscape, settled, playing]);
+  // Turned sideways: the hint has done its job. (It times itself out otherwise.)
+  useEffect(() => {
+    if (landscape) setRotateHint(false);
+  }, [landscape]);
+  const closeRotateHint = useCallback(() => setRotateHint(false), []);
+  const goSideways = useCallback(() => {
+    setRotateHint(false);
+    setStepOut(false);
+    void enterImmersive(rootRef.current, true);
+  }, []);
+
+  /*
    * -- Back, the way a streaming app does it ----------------------------------
    *
    * Back used to close the film at once: one press of the Android back button,
@@ -1323,6 +1381,11 @@ export function TvStreamPlayer({
     let armedUntil = 0;
     /** One back press. True: the player stays (and the guard goes back on top). */
     const stay = (): boolean => {
+      // Sideways full screen: back gives the bars back first, the film keeps playing.
+      if (immersiveRef.current) {
+        setStepOut(true);
+        return true;
+      }
       if (document.fullscreenElement) {
         void document.exitFullscreen().catch(() => undefined);
         return true;
@@ -1388,7 +1451,7 @@ export function TvStreamPlayer({
   }, [provider.id, season, episode, reloadKey]);
 
   return (
-    <div className={cn(mini ? 'relative h-full w-full bg-black' : 'fixed inset-0 z-[230] flex bg-black animate-fadeIn')}>
+    <div ref={rootRef} className={cn(mini ? 'relative h-full w-full bg-black' : 'fixed inset-0 z-[230] flex bg-black animate-fadeIn')}>
       {/* Main Player Box */}
       <div
         className={cn(
@@ -1396,7 +1459,7 @@ export function TvStreamPlayer({
         )}
       >
         {/* Player Header Bar */}
-        <div className={cn('flex-wrap items-center gap-x-2 gap-y-2 border-b border-white/10 bg-[#12141c] px-3 py-2.5 sm:px-4', mini ? 'hidden' : 'flex')}>
+        <div className={cn('flex-wrap items-center gap-x-2 gap-y-2 border-b border-white/10 bg-[#12141c] px-3 py-2.5 sm:px-4', mini || immersive ? 'hidden' : 'flex')}>
           <div className="order-1 flex min-w-0 flex-1 items-center gap-2">
             <TvLogo markOnly className="shrink-0 [&_img]:h-7" />
             <div className="flex items-baseline gap-2 truncate">
@@ -1565,9 +1628,15 @@ export function TvStreamPlayer({
             * itself. Both used to be allowed to grow, so a tall episode list squeezed this column to
             * nothing and the frame, which has a height of its own, was painted over the list.
             */}
-          <div className={cn('flex min-h-0 min-w-0 flex-col', mini || isTheater ? 'flex-1' : 'flex-none lg:flex-1')}>
+          <div className={cn('flex min-h-0 min-w-0 flex-col', mini || isTheater || immersive ? 'flex-1' : 'flex-none lg:flex-1')}>
             {/* Video Frame */}
-            <div className={cn('relative w-full bg-black', mini ? 'aspect-video flex-1 lg:aspect-auto' : 'aspect-video flex-none lg:aspect-auto lg:flex-1')}>
+            <div
+              className={cn(
+                'relative w-full bg-black',
+                immersive ? 'h-full flex-1' : mini ? 'aspect-video flex-1 lg:aspect-auto' : 'aspect-video flex-none lg:aspect-auto lg:flex-1',
+              )}
+            >
+              {rotateHint && !mini && !immersive && <TvRotateHint onTap={goSideways} onClose={closeRotateHint} />}
               {/* Notification Toast */}
               {notification && !mini && (
                 <div className="absolute left-3 top-3 z-30 flex max-w-[calc(100%-9.5rem)] items-center gap-2 rounded-xl bg-black/85 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-md border border-white/20 shadow-xl animate-fadeIn">
@@ -1842,7 +1911,7 @@ export function TvStreamPlayer({
             </div>
           </div>
 
-          {!isTheater && !mini && (
+          {!isTheater && !mini && !immersive && (
             <TvEpisodePanel
               media={media}
               isTv={isTv}

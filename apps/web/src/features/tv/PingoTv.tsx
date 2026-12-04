@@ -432,7 +432,7 @@ export function PingoTv() {
 
               {tab === 'search' && (
                 <div className="pt-24 md:pt-20">
-                  <TvSearch onSelect={open} />
+                  <TvSearch onSelect={open} onPlay={(m) => play(m)} />
                 </div>
               )}
 
