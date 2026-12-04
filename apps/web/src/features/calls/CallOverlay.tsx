@@ -17,7 +17,6 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import '../auth/paper.css';
 import './call-screen.css';
 import { useT } from '../i18n/useT.js';
 import { CallChatPanel, useCallChatUnread, useChatWindow } from './CallChat.js';
@@ -159,6 +158,106 @@ export function CallOverlay() {
   const showingRemote =
     video && !roster && Boolean(primaryRemote?.getVideoTracks().length);
 
+  /*
+   * The face and the name step aside the moment there is a picture to show.
+   * Hidden rather than unmounted: the timer stays in the accessibility tree.
+   */
+  const picture = showingRemote || Boolean(sharedScreen);
+
+  /*
+   * Over a picture the switches shrink into one frosted bar with hang-up at
+   * its end, FaceTime-style, so they cover as little of the face as possible.
+   * On the plain call screen they are the big iPhone circles with words.
+   */
+  const compact = picture;
+
+  const switches = (
+    <>
+      <CallAction
+        label={call.muted ? t('call.unmuteMic') : t('call.muteMic')}
+        caption={call.muted ? t('call.capUnmute') : t('call.capMute')}
+        compact={compact}
+        tone="neutral"
+        pressed={call.muted}
+        onClick={toggleMute}
+      >
+        {call.muted ? <MicOffIcon size={compact ? 22 : 28} /> : <MicIcon size={compact ? 22 : 28} />}
+      </CallAction>
+
+      {video ? (
+        <CallAction
+          label={call.cameraOff ? t('call.cameraOn') : t('call.cameraOff')}
+          caption={t('call.capCamera')}
+          compact={compact}
+          tone="neutral"
+          pressed={call.cameraOff}
+          onClick={toggleCamera}
+        >
+          {call.cameraOff ? <VideoOffIcon size={compact ? 22 : 28} /> : <VideoIcon size={compact ? 22 : 28} />}
+        </CallAction>
+      ) : null}
+
+      {/* Offered from the first ring: reaching for the speaker before they pick up is normal. */}
+      {speaker && (
+        <CallAction
+          label={speaker.on ? t('call.speakerOff') : t('call.speakerOn')}
+          caption={t('call.capSpeaker')}
+          compact={compact}
+          tone="neutral"
+          pressed={speaker.on}
+          onClick={speaker.toggle}
+        >
+          <SpeakerIcon size={compact ? 22 : 28} />
+        </CallAction>
+      )}
+
+      {/* Sharing and chat wait for somebody to be on the line. */}
+      {connected &&
+      canOfferScreenShare({
+        kind: call.kind,
+        onRoom: Boolean(toggleScreenShare),
+        incoming,
+        supported: screenCaptureAvailable(),
+      }) &&
+      toggleScreenShare ? (
+        <CallAction
+          label={call.screenSharing ? t('call.stopShare') : t('call.shareScreen')}
+          caption={t('call.capShare')}
+          compact={compact}
+          tone="neutral"
+          pressed={Boolean(call.screenSharing)}
+          onClick={() => void toggleScreenShare()}
+        >
+          {call.screenSharing ? (
+            <ScreenShareOffIcon size={compact ? 22 : 28} />
+          ) : (
+            <ScreenShareIcon size={compact ? 22 : 28} />
+          )}
+        </CallAction>
+      ) : null}
+
+      {connected && sendChat ? (
+        <CallAction
+          label={t('call.chatTitle')}
+          caption={t('call.chatTitle')}
+          compact={compact}
+          tone="neutral"
+          pressed={chatOpen}
+          badge={unread}
+          onClick={() => setChatOpen((open) => !open)}
+        >
+          <ChatIcon size={compact ? 22 : 28} />
+        </CallAction>
+      ) : null}
+    </>
+  );
+
+  const hangUpButton = (
+    <CallAction label={t('call.end')} caption={t('call.end')} tone="end" compact={compact} onClick={() => void hangUp()}>
+      <PhoneIcon size={compact ? 24 : 32} className="rotate-[135deg]" />
+    </CallAction>
+  );
+
   return (
     <div
       role="dialog"
@@ -171,32 +270,26 @@ export function CallOverlay() {
           : t('call.with', { name })
       }
       className={cn(
-        // fixed! - paper.css is unlayered and sets position: relative, which would win.
-        'fixed! inset-0 z-1000 flex flex-col items-center justify-between',
         /*
-          PINGO paper, the same ground as sign-in, and opaque - the chat list
-          must never show through a ringing call.
+          The iPhone call screen: always dark whatever the app theme, the
+          caller's own picture blurred into the background, everything white.
         */
-        'paper-ground px-6 pt-[max(5.5rem,calc(env(safe-area-inset-top)+4rem))] pb-[max(3rem,calc(env(safe-area-inset-bottom)+2rem))]',
+        'fixed! inset-0 z-1000 flex flex-col overflow-hidden bg-black text-white',
+        'pt-[max(3.5rem,calc(env(safe-area-inset-top)+2.25rem))] pb-[max(2.25rem,calc(env(safe-area-inset-bottom)+1.25rem))]',
         'animate-fade-in',
       )}
     >
+      {!picture ? <CallBackdrop src={roster ? undefined : known?.avatarUrl} /> : null}
+
       {sharedScreen ? (
         <SharedScreen
           stream={sharedScreen}
           mine={Boolean(call.screenSharing)}
           /*
-            The sharer, not the connection sharing. On Android the screen
-            arrives from `<user>#screen` - a separate LiveKit participant,
-            because a phone captures its screen natively and joins twice.
-            Nobody wants to read "piyush#screen is presenting".
+            The sharer, not the connection sharing: on Android the screen comes
+            from `<user>#screen`, a second LiveKit participant.
           */
           who={users.find((u) => u.id === personBehind(sharerId ?? ''))?.name ?? name}
-          /*
-            Everybody whose face the strip can show. A group call names them
-            from the roster; a direct call has exactly one other person and
-            `peer` already is them.
-          */
           faces={(roster ?? [{ userId: call.peer.userId, state: 'connected' as const }]).map(
             (participant) => {
               const person = users.find((user) => user.id === participant.userId);
@@ -213,102 +306,66 @@ export function CallOverlay() {
         <RemoteVideo stream={primaryRemote} />
       ) : null}
 
+      {/* Name and status at the top, the way a phone call has always looked. */}
+      <header
+        className={cn(
+          'relative flex shrink-0 flex-col items-center px-8 text-center',
+          'transition-opacity duration-base ease-standard',
+          picture && 'pointer-events-none opacity-0',
+        )}
+      >
+        <p className="text-[13px] font-medium tracking-wide text-white/55">
+          {video ? t('call.kindVideo') : t('call.kindVoice')}
+        </p>
+        <h1 className="mt-1 max-w-full truncate text-[34px] leading-tight font-normal tracking-[-0.02em]">
+          {name}
+        </h1>
+        <p className="mt-1 text-[17px] text-white/60 tabular-nums" aria-live="polite">
+          <StatusLine state={call.state} direction={call.direction} connectedAt={call.connectedAt} />
+          {roster ? <RosterCount participants={roster} /> : null}
+        </p>
+        {weakConnection ? <WeakLine /> : null}
+        {error ? <p className="mt-2 text-[13px] text-[#ff6961]">{error}</p> : null}
+
+        {/* A refused capture prompt is not a broken call: say so, offer it again. */}
+        {screenError && toggleScreenShare ? (
+          <p className="mt-2 flex items-center justify-center gap-2 text-[13px] text-[#ff6961]">
+            {t('call.shareFailed')}
+            <button
+              type="button"
+              onClick={() => void toggleScreenShare()}
+              className="focus-ring rounded-full px-2 py-0.5 font-medium underline"
+            >
+              {t('call.tryAgain')}
+            </button>
+          </p>
+        ) : null}
+      </header>
+
       {/*
-        The picture and the name are for the part of a call where there is
-        nothing else.
-
-        It goes the moment there is a picture, and it stays whenever there is
-        not - a connected video call where the other person's camera is off
-        still needs to show somebody, or the screen is blank apart from the
-        controls. So the test is "are we showing a picture", not "is this a
-        video call".
-
-        Hidden rather than unmounted: the timer and status stay in the
-        accessibility tree, and nothing reflows underneath.
+        The middle: one face, or the whole room. It takes what is left and
+        scrolls inside itself, so however many people join, the buttons at the
+        bottom never get pushed off the screen.
       */}
       <div
         className={cn(
-          'relative flex flex-col items-center gap-5',
+          'call-scroll relative flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-6',
           'transition-opacity duration-base ease-standard',
-          (showingRemote || Boolean(sharedScreen)) && 'pointer-events-none opacity-0',
+          picture && 'pointer-events-none opacity-0',
         )}
       >
-        <p className="text-[11.5px] font-semibold tracking-[0.16em] text-text-tertiary uppercase">
-          {video ? t('call.kindVideo') : t('call.kindVoice')}
-        </p>
-        {roster ? (
-          <CallRoster participants={roster} streams={remoteStreams} video={video} />
-        ) : (
-          /*
-            The face in the PINGO ring, with ripples until somebody is on the
-            line - the one moving thing on a screen that is otherwise waiting.
-          */
-          <div className={cn('call-face', !connected && 'call-ripple')}>
-            <Avatar name={name} id={call.peer.userId} src={known?.avatarUrl} size="2xl" />
-          </div>
-        )}
-
-        <div className="flex flex-col items-center text-center">
-          <h1 className="text-[32px] leading-tight font-bold tracking-[-0.03em] text-ink">{name}</h1>
-          <p
-            className={cn(
-              'mt-3 inline-flex items-center gap-2 rounded-full border border-line bg-surface/80 px-3.5 py-1.5',
-              'text-caption font-medium text-text-secondary tabular-nums',
-            )}
-            aria-live="polite"
-          >
-            <span
-              aria-hidden
-              className={cn(
-                'size-2 shrink-0 rounded-full',
-                connected ? 'bg-online' : 'animate-pulse bg-brand',
-              )}
-            />
-            <StatusLine
-              state={call.state}
-              direction={call.direction}
-              connectedAt={call.connectedAt}
-            />
-          </p>
-          {weakConnection ? <WeakLine /> : null}
-          {error ? <p className="mt-2 text-caption text-brand">{error}</p> : null}
-
-          {/*
-            A refused capture prompt is not a broken call.
-
-            Somebody who opens the picker and changes their mind produces the
-            same error as a real failure, and neither is a reason to hang up.
-            The line says what happened and offers the button again; the call
-            carries on underneath it either way.
-          */}
-          {screenError && toggleScreenShare ? (
-            <p className="mt-2 flex items-center justify-center gap-2 text-caption text-brand">
-              {t('call.shareFailed')}
-              <button
-                type="button"
-                onClick={() => void toggleScreenShare()}
-                className="focus-ring rounded-full px-2 py-0.5 font-medium underline"
-              >
-                {t('call.tryAgain')}
-              </button>
-            </p>
-          ) : null}
+        <div className="my-auto flex justify-center">
+          {roster ? (
+            <CallRoster participants={roster} streams={remoteStreams} video={video} />
+          ) : (
+            <div className={cn('call-face', !connected && 'call-ripple')}>
+              <Avatar name={name} id={call.peer.userId} src={known?.avatarUrl} size="2xl" />
+            </div>
+          )}
         </div>
       </div>
 
-      {/*
-        Scrims, top and bottom, whenever something is playing behind the chrome.
-
-        The name and the control bar were relying on a drop shadow to stay
-        legible over whatever the camera happened to be pointing at, and a drop
-        shadow does nothing against a bright wall. Two short gradients fading to
-        nothing give both ends a floor to sit on without dimming the picture in
-        the middle, which is where the person actually is.
-
-        A shared screen does not get them: that stage is already dark, its own
-        labels carry their own backgrounds, and a bottom scrim would fall
-        straight across the strip of faces.
-      */}
+      {/* Over a picture: dark at the top and bottom, so the timer and the bar stay readable. */}
       {showingRemote ? (
         <>
           <div
@@ -322,32 +379,14 @@ export function CallOverlay() {
         </>
       ) : null}
 
-      {/*
-        Over video, the only thing worth saying is how long it has been.
-
-        This was the name at 24px across the top of somebody's face, plus a
-        status line under it - two pieces of chrome restating what the picture
-        already makes obvious. You know who you called. What a call screen is
-        actually asked, repeatedly, is how long you have been on it.
-
-        While it is still connecting the status is worth its place, because
-        then it is the only thing on screen that is not a guess. Once it is up,
-        the timer alone.
-      */}
+      {/* Over video the only thing worth saying is how long it has been. */}
       {showingRemote ? (
         <div className="pointer-events-none absolute inset-x-0 top-10 flex flex-col items-center gap-1">
           <span
-            className={cn(
-              'rounded-full px-2.5 py-1 text-caption font-medium tabular-nums',
-              'bg-black/45 text-white/95',
-            )}
+            className="rounded-full bg-black/45 px-2.5 py-1 text-caption font-medium text-white/95 tabular-nums"
             aria-live="polite"
           >
-            <StatusLine
-              state={call.state}
-              direction={call.direction}
-              connectedAt={call.connectedAt}
-            />
+            <StatusLine state={call.state} direction={call.direction} connectedAt={call.connectedAt} />
           </span>
           {weakConnection ? <WeakLine onVideo /> : null}
         </div>
@@ -364,191 +403,41 @@ export function CallOverlay() {
           mirrored={cameraFacing === 'user'}
           onFlip={() => void switchCamera()}
           flipLabel={t('call.switchCamera')}
+          low={compact}
         />
       ) : null}
 
-      {incoming ? (
-        <div className="relative flex w-full max-w-xs items-start justify-between">
-          <CallAction
-            label={t('call.decline')}
-            caption={t('call.decline')}
-            tone="end"
-            size="lg"
-            onClick={() => void decline()}
-          >
-            {/*
-              A handset rotated 135° - the universal hang-up glyph, and the same
-              icon as the answer button so the pair reads as one gesture.
-            */}
-            <PhoneIcon size={26} className="rotate-[135deg]" />
-          </CallAction>
-
-          <CallAction
-            label={video ? t('call.answerVideo') : t('call.answer')}
-            caption={t('call.answer')}
-            tone="answer"
-            size="lg"
-            pulse
-            onClick={() => void answer()}
-          >
-            {video ? <VideoIcon size={26} /> : <PhoneIcon size={26} />}
-          </CallAction>
-        </div>
-      ) : (
-        /*
-          Two rows: what you can switch, then the one thing you cannot undo.
-
-          No container around the switches. They were in a glass bar, and a
-          translucent slab sitting over a moving picture is the one place that
-          material does not work - it takes its colour from whatever is behind
-          it, so the bar changed shade every time the other person moved. Solid
-          circles read the same against a face, a shared spreadsheet and the
-          plain page behind a voice call.
-
-          Five switches at most, which fits one row on a narrow phone. Ending
-          the call gets its own row and its own size, because giving the hang-up
-          button exactly as much weight as "flip camera" is how people press it
-          by accident.
-        */
-        <div className="relative flex w-full max-w-sm flex-col items-center gap-6">
-          <div
-            className={cn(
-              'flex w-full items-start justify-center gap-5 px-4 py-4',
-              // A card on the paper; nothing over a picture, where it would hide the face.
-              !showingRemote && !sharedScreen && 'rounded-[28px] border border-line bg-surface/75 shadow-sm backdrop-blur-md',
-            )}
-          >
-            <CallAction
-              label={call.muted ? t('call.unmuteMic') : t('call.muteMic')}
-              caption={call.muted ? t('call.capUnmute') : t('call.capMute')}
-              onMedia={showingRemote}
-              tone="neutral"
-              pressed={call.muted}
-              onClick={toggleMute}
-            >
-              {call.muted ? <MicOffIcon size={22} /> : <MicIcon size={22} />}
+      <div className="relative mx-auto w-full max-w-[360px] shrink-0 px-6">
+        {incoming ? (
+          <div className="flex items-start justify-between px-4">
+            <CallAction label={t('call.decline')} caption={t('call.decline')} tone="end" onClick={() => void decline()}>
+              <PhoneIcon size={32} className="rotate-[135deg]" />
             </CallAction>
-
-            {video ? (
-              <CallAction
-                label={call.cameraOff ? t('call.cameraOn') : t('call.cameraOff')}
-                caption={t('call.capCamera')}
-                onMedia={showingRemote}
-                tone="neutral"
-                pressed={call.cameraOff}
-                onClick={toggleCamera}
-              >
-                {call.cameraOff ? <VideoOffIcon size={22} /> : <VideoIcon size={22} />}
-              </CallAction>
-            ) : null}
-
-          {/*
-            Offered from the moment a call starts rather than from when it
-            connects. Reaching for the speaker before the other person picks up
-            is the normal way round, and the choice is applied as soon as there
-            is sound to apply it to.
-          */}
-            {speaker && (
-              <CallAction
-                label={speaker.on ? t('call.speakerOff') : t('call.speakerOn')}
-                caption={t('call.capSpeaker')}
-                onMedia={showingRemote}
-                tone="neutral"
-                pressed={speaker.on}
-                onClick={speaker.toggle}
-              >
-                <SpeakerIcon size={22} />
-              </CallAction>
-            )}
-
-          {/*
-            Video calls only, and only when the call can actually carry one.
-            `toggleScreenShare` is undefined on the peer-to-peer fallback, where
-            there is no second video track to spare - a hidden control beats one
-            that always fails.
-          */}
-            {/*
-              Sharing and chat appear once the call is actually up.
-
-              Until somebody picks up there is nothing to share a screen with
-              and nobody to type to, and offering either while a phone is still
-              ringing is four controls where three would do. Waiting for a call
-              to connect is the moment to be given the fewest possible things to
-              look at: your microphone, your camera, and where the sound comes
-              out.
-            */}
-            {connected &&
-            canOfferScreenShare({
-              kind: call.kind,
-              onRoom: Boolean(toggleScreenShare),
-              incoming,
-              supported: screenCaptureAvailable(),
-            }) &&
-            toggleScreenShare ? (
-              <CallAction
-                label={call.screenSharing ? t('call.stopShare') : t('call.shareScreen')}
-                caption={t('call.capShare')}
-                onMedia={showingRemote}
-                /*
-                  Brand, not the "off" ink chip the other toggles use. Every
-                  other switch here turns something of yours off; this one is
-                  the only control that starts broadcasting, and it should not
-                  look like the state you are in when you are muted.
-                */
-                tone={call.screenSharing ? 'active' : 'neutral'}
-                pressed={Boolean(call.screenSharing)}
-                onClick={() => void toggleScreenShare()}
-              >
-                {call.screenSharing ? (
-                  <ScreenShareOffIcon size={22} />
-                ) : (
-                  <ScreenShareIcon size={22} />
-                )}
-              </CallAction>
-            ) : null}
-
-          {/*
-            The chat, with a count of what has been said while it was shut.
-            Offered on every call that can carry it, not only while a screen is
-            being shared - somebody spelling out an address is the other reason
-            this exists.
-          */}
-            {connected && sendChat ? (
-              <CallAction
-                label={t('call.chatTitle')}
-                caption={t('call.chatTitle')}
-                onMedia={showingRemote}
-                tone="neutral"
-                pressed={chatOpen}
-                badge={unread}
-                onClick={() => setChatOpen((open) => !open)}
-              >
-                <ChatIcon size={22} />
-              </CallAction>
-            ) : null}
-
-            {/*
-              Flipping the camera is not here. It belongs to the little picture
-              of yourself in the corner - that is the thing it changes, and a
-              control that sits on what it affects needs no label and no place
-              in a row that has none to spare. See `LocalPreview`.
-            */}
+            <CallAction
+              label={video ? t('call.answerVideo') : t('call.answer')}
+              caption={t('call.answer')}
+              tone="answer"
+              pulse
+              onClick={() => void answer()}
+            >
+              {video ? <VideoIcon size={32} /> : <PhoneIcon size={32} />}
+            </CallAction>
           </div>
+        ) : compact ? (
+          <div className="mx-auto flex w-fit items-center gap-2.5 rounded-[30px] bg-black/45 p-2.5 shadow-[0_8px_30px_rgba(0,0,0,0.35)] backdrop-blur-xl">
+            {switches}
+            {hangUpButton}
+          </div>
+        ) : (
+          <>
+            {/* Three to a row, centred, like the iPhone's in-call keys. */}
+            <div className="flex flex-wrap justify-center gap-x-[22px] gap-y-5">{switches}</div>
+            <div className="mt-9 flex justify-center">{hangUpButton}</div>
+          </>
+        )}
+      </div>
 
-          <CallAction label={t('call.end')} tone="end" size="lg" wide onClick={() => void hangUp()}>
-            <PhoneIcon size={26} className="rotate-[135deg]" />
-          </CallAction>
-        </div>
-      )}
-
-      {/*
-        Docked beside a shared screen on a wide window, a sheet everywhere else.
-
-        Presenting is the case that earns the dock: the screen is the content
-        and the chat is a margin note beside it, so neither covers the other.
-        With no share there is nothing to sit beside, and on a phone there is no
-        room to sit beside anything.
-      */}
+      {/* Docked beside a shared screen on a wide window, a sheet everywhere else. */}
       {chatOpen && sendChat && !chatWindow ? (
         <CallChatPanel
           messages={chat}
@@ -559,10 +448,7 @@ export function CallOverlay() {
         />
       ) : null}
 
-      {/*
-        The same panel, in the floating window, when there is one. Portalled
-        rather than re-implemented: one chat, rendered in a different place.
-      */}
+      {/* The same panel, in the floating window, while this device is the one sharing. */}
       {chatOpen && sendChat && chatWindow
         ? createPortal(
             <CallChatPanel
@@ -576,6 +462,40 @@ export function CallOverlay() {
           )
         : null}
     </div>
+  );
+}
+
+/**
+ * The background of a call with no picture: a deep graphite ground, and the
+ * caller's photo blown up and blurred into it so every call has its own
+ * colour - the iPhone contact-poster look. No photo, just the graphite.
+ */
+function CallBackdrop({ src }: { src?: string }) {
+  const [ok, setOk] = useState(true);
+  return (
+    <div aria-hidden className="pointer-events-none absolute inset-0">
+      <div className="absolute inset-0 bg-[radial-gradient(120%_80%_at_50%_0%,#3a3a3c_0%,#1c1c1e_45%,#000_100%)]" />
+      {src && ok ? (
+        <img
+          src={src}
+          alt=""
+          onError={() => setOk(false)}
+          className="absolute inset-0 size-full scale-150 object-cover opacity-60 blur-[70px] saturate-[1.4]"
+        />
+      ) : null}
+      <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-black/25 to-black/70" />
+    </div>
+  );
+}
+
+/** "· 3 of 5" after the status on a group call: how much of the room is here. */
+function RosterCount({ participants }: { participants: CallParticipant[] }) {
+  const here = participants.filter((p) => p.state === 'connected').length;
+  return (
+    <>
+      {' · '}
+      {here}/{participants.length}
+    </>
   );
 }
 
@@ -661,38 +581,33 @@ function CallRoster({
   // Two people is still a conversation with a face in it; past that it is a
   // room, and a room is a list of who is in it.
   const showVideo = video && participants.length === 1;
+  const few = participants.length <= 2;
 
   return (
     <ul
       className={cn(
-        'grid gap-4',
-        participants.length <= 1
-          ? 'grid-cols-1'
-          : participants.length <= 4
-            ? 'grid-cols-2'
-            : 'grid-cols-3',
+        'grid w-full max-w-sm justify-items-center gap-x-4 gap-y-5',
+        participants.length <= 1 ? 'grid-cols-1' : participants.length <= 4 ? 'grid-cols-2' : 'grid-cols-3',
       )}
     >
-      {participants.map((participant) => {
+      {participants.map((participant, i) => {
         const person = users.find((user) => user.id === participant.userId);
         const stream = streams.get(participant.userId);
         const live = showVideo && Boolean(stream?.getVideoTracks().length);
+        const here = participant.state === 'connected';
 
         return (
           <li
             key={participant.userId}
-            className="flex flex-col items-center gap-1.5"
-            /*
-             * The state is on the row, not only in the colour. "Ringing" and
-             * "connected" differ by opacity alone otherwise, which is nothing
-             * at all to a screen reader and very little in bright sun.
-             */
+            className="call-tile flex w-full min-w-0 flex-col items-center gap-2"
+            style={{ animationDelay: `${Math.min(i, 12) * 40}ms` }}
             aria-label={`${person?.name ?? 'Someone'}, ${participant.state}`}
           >
             <span
               className={cn(
-                'transition-opacity duration-base ease-standard',
-                participant.state === 'connected' ? 'opacity-100' : 'opacity-45',
+                'relative rounded-full transition-opacity duration-base ease-standard',
+                here ? 'opacity-100' : 'opacity-45',
+                !here && participant.state !== 'left' && 'call-tile-ring',
               )}
             >
               {live ? (
@@ -702,22 +617,14 @@ function CallRoster({
                   name={person?.name ?? 'Someone'}
                   id={participant.userId}
                   src={person?.avatarUrl}
-                  size={participants.length <= 2 ? 'xl' : 'lg'}
+                  size={few ? 'xl' : 'lg'}
                 />
               )}
             </span>
-
-            <span className="max-w-24 truncate text-caption text-text-secondary">
-              {person?.name ?? 'Someone'}
-            </span>
-
-            {/*
-              Said in words for the two states that are not "here and talking".
-              Everyone connected gets nothing, because a label under every face
-              saying "connected" is noise once the call is under way.
-            */}
-            {participant.state !== 'connected' && (
-              <span className="text-caption text-text-tertiary">
+            <span className="w-full truncate text-center text-[13px] text-white/90">{person?.name ?? 'Someone'}</span>
+            {/* Words only for the two states that are not "here and talking". */}
+            {!here && (
+              <span className="-mt-1.5 text-[12px] text-white/45">
                 {participant.state === 'left' ? 'Left' : 'Ringing…'}
               </span>
             )}
@@ -785,6 +692,7 @@ function LocalPreview({
   mirrored,
   onFlip,
   flipLabel,
+  low,
 }: {
   stream: MediaStream;
   cameraOff: boolean;
@@ -792,6 +700,8 @@ function LocalPreview({
   mirrored: boolean;
   onFlip: () => void;
   flipLabel: string;
+  /** Controls are the compact bar: the bottom corners can sit lower. */
+  low: boolean;
 }) {
   const ref = useStream(stream);
   const { corner, dragging, handlers } = useDraggableCorner();
@@ -801,11 +711,11 @@ function LocalPreview({
       {...handlers}
       className={cn(
         'absolute z-10 overflow-hidden rounded-2xl',
-        'h-36 w-28 border border-white/20 bg-backdrop shadow-xl',
+        'h-36 w-28 border border-white/20 bg-black shadow-xl',
         'touch-none select-none',
         // Bottom corners clear the control block: two rows ending 96px up.
-        corner === 'bottom-right' && 'right-4 bottom-60',
-        corner === 'bottom-left' && 'bottom-60 left-4',
+        corner === 'bottom-right' && (low ? 'right-4 bottom-32' : 'right-4 bottom-[21rem]'),
+        corner === 'bottom-left' && (low ? 'bottom-32 left-4' : 'bottom-[21rem] left-4'),
         corner === 'top-right' && 'top-24 right-4',
         corner === 'top-left' && 'top-24 left-4',
         // No transition while a finger is on it, or the tile lags behind.
@@ -1017,10 +927,8 @@ function CallAction({
   tone,
   pressed,
   badge,
-  size = 'md',
-  wide = false,
+  compact = false,
   pulse = false,
-  onMedia = false,
   onClick,
   children,
 }: {
@@ -1028,76 +936,56 @@ function CallAction({
   /** The word under the button. The full `label` stays for screen readers. */
   caption?: string;
   /**
-   * `neutral` is a switch, `active` is a switch that is broadcasting, and the
-   * other two are the two ways a call begins and ends. Colour here is meaning:
-   * red appears exactly once on this screen and it is the thing you cannot undo.
+   * `neutral` is a switch; the other two are how a call begins and ends.
+   * Red appears once on this screen, and it is the thing you cannot undo.
    */
-  tone: 'answer' | 'end' | 'neutral' | 'active';
+  tone: 'answer' | 'end' | 'neutral';
   pressed?: boolean;
   /** A count to show on the corner. Zero draws nothing. */
   badge?: number;
-  /** `lg` is for the buttons that start and end a call. */
-  size?: 'md' | 'lg';
-  /** Hang-up as a pill rather than a circle: the one control that is never a switch. */
-  wide?: boolean;
+  /** In the frosted bar over a picture: smaller, and no word under it. */
+  compact?: boolean;
   /** Breathes while ringing, so the answer button is found at a glance. */
   pulse?: boolean;
-  /** Sitting over a picture rather than the page. */
-  onMedia?: boolean;
   onClick: () => void;
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex shrink-0 flex-col items-center gap-2">
+    <div className={cn('flex shrink-0 flex-col items-center gap-2', !compact && 'w-[76px]')}>
       <button
         type="button"
         aria-label={badge ? `${label}, ${badge} new` : label}
-        aria-pressed={tone === 'neutral' || tone === 'active' ? pressed : undefined}
+        aria-pressed={tone === 'neutral' ? pressed : undefined}
         onClick={onClick}
         className={cn(
-          'focus-ring relative grid shrink-0 place-items-center',
-          wide ? 'h-16 w-40 rounded-full' : size === 'lg' ? 'size-[72px] rounded-full' : 'size-14 rounded-full',
-          'transition-[transform,background-color] duration-instant ease-standard active:scale-95',
-          tone === 'answer' && 'bg-online text-white shadow-md',
+          'focus-ring relative grid shrink-0 place-items-center rounded-full',
+          compact ? 'size-[50px]' : 'size-[76px]',
+          'transition-[transform,background-color,color] duration-150 ease-out active:scale-[0.92]',
+          tone === 'answer' && 'bg-[#34c759] text-white',
           tone === 'answer' && pulse && 'call-answer-pulse',
-          tone === 'end' && 'bg-danger text-white shadow-lg',
-          tone === 'active' && 'bg-brand text-white shadow-md',
+          tone === 'end' && 'bg-[#ff3b30] text-white active:bg-[#d70015]',
           /*
-            Paper on the page, dark glass over a picture - and inverted when the
-            switch is on, which is how "muted" announces itself.
+            Frosted glass, the iPhone in-call key, and turned white when the
+            switch is on - that is how "muted" announces itself.
           */
           tone === 'neutral' &&
-            (onMedia
-              ? pressed
-                ? 'bg-white text-ink shadow-md'
-                : 'bg-black/45 text-white backdrop-blur-md'
-              : pressed
-                ? 'bg-ink text-page shadow-md'
-                : 'border border-line bg-surface text-ink shadow-sm'),
+            (pressed
+              ? 'bg-white text-black'
+              : 'bg-white/[0.16] text-white backdrop-blur-xl active:bg-white/30'),
         )}
       >
         {children}
         {badge ? (
           <span
             aria-hidden
-            className={cn(
-              'absolute -top-0.5 -right-0.5 grid min-w-5 place-items-center',
-              'rounded-full bg-brand px-1.5 py-0.5',
-              'text-caption font-semibold text-white tabular-nums',
-            )}
+            className="absolute -top-0.5 -right-0.5 grid min-w-5 place-items-center rounded-full bg-[#ff3b30] px-1.5 py-0.5 text-[11px] font-semibold text-white tabular-nums"
           >
             {badge > 9 ? '9+' : badge}
           </span>
         ) : null}
       </button>
-      {caption ? (
-        <span
-          aria-hidden
-          className={cn(
-            'text-[12.5px] font-medium',
-            onMedia ? 'text-white/90 drop-shadow' : 'text-text-secondary',
-          )}
-        >
+      {caption && !compact ? (
+        <span aria-hidden className="max-w-full truncate text-[13px] text-white">
           {caption}
         </span>
       ) : null}
