@@ -34,7 +34,8 @@ import {
   type ThrottleState,
 } from '../../lib/audio/message-sounds.js';
 import { dndOn } from '../settings/privacy-flags.js';
-import { isDesktopApp, notifyDesktop, windowAway } from '../../lib/desktop.js';
+import { clearChatNotifications, isDesktopApp, notifyDesktop, windowAway } from '../../lib/desktop.js';
+import { isNative } from '../native/shell.js';
 
 /**
  * Floating in-app message banner for PINGO.
@@ -86,6 +87,39 @@ export function MessageToastProvider({ children }: { children: ReactNode }) {
   currentUserRef.current = currentUser;
   prefsRef.current = preferences.notifications;
   locationRef.current = location.pathname;
+
+  /*
+   * A chat on screen in this browser has been seen: its system notification
+   * goes, here and now (the server takes it off the other devices). Checked
+   * on opening the chat and on coming back to the window with it open.
+   */
+  useEffect(() => {
+    if (isNative()) return undefined;
+    const clearOpen = () => {
+      const match = /^\/chats\/([^/?#]+)/.exec(locationRef.current);
+      if (match && !windowAway()) clearChatNotifications(decodeURIComponent(match[1]!));
+    };
+    clearOpen();
+    window.addEventListener('focus', clearOpen);
+    document.addEventListener('visibilitychange', clearOpen);
+    return () => {
+      window.removeEventListener('focus', clearOpen);
+      document.removeEventListener('visibilitychange', clearOpen);
+    };
+  }, [location.pathname]);
+
+  // A click on a system notification while PINGO is already open: the push worker says where to go.
+  useEffect(() => {
+    if (isNative() || !('serviceWorker' in navigator)) return undefined;
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; path?: string } | null;
+      if (data?.type === 'pingo:open' && typeof data.path === 'string' && data.path.startsWith('/')) {
+        navigateRef.current(data.path);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, []);
   callRef.current = call;
   activeRef.current = active;
 
@@ -318,10 +352,10 @@ export function MessageToastProvider({ children }: { children: ReactNode }) {
        * except that the open chat counts too - open but behind another window
        * is still unseen.
        */
-      if (isDesktopApp() && windowAway() && shouldShowMessageToast({ ...gate, pathname: '/' })) {
+      if ((isDesktopApp() || !isNative()) && windowAway() && shouldShowMessageToast({ ...gate, pathname: '/' })) {
         const data = buildToastData(message, conv, sender, me.id, usersRef.current);
         notifyDesktop(
-          { conversationId: data.conversationId, title: data.title, body: data.preview, icon: data.senderAvatarUrl },
+          { conversationId: data.conversationId, messageId: message.id, title: data.title, body: data.preview, icon: data.senderAvatarUrl },
           () => navigateRef.current(`/chats/${data.conversationId}`),
         );
       }

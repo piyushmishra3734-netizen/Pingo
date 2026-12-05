@@ -44,29 +44,59 @@ const messaging = firebase.messaging();
 const CHAT_KINDS = ['message', 'voice', 'snap', 'mention', 'ai'];
 
 /*
- * Background messages.
- *
- * The payload carries a `notification` block, which the browser displays on its
- * own - so this handler exists to add the things the browser cannot infer: a
- * tag, so a burst from one person replaces itself rather than stacking, and the
- * data needed to open the right screen on click.
+ * A new version of this worker takes over at once instead of waiting for every
+ * PINGO tab to close - otherwise a fix here reaches people days late.
  */
-messaging.onBackgroundMessage((payload) => {
-  const data = payload.data || {};
-  const title = (payload.notification && payload.notification.title) || 'PINGO';
-  const body = (payload.notification && payload.notification.body) || '';
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
 
-  self.registration.showNotification(title, {
+function tagFor(data) {
+  return CHAT_KINDS.includes(data.kind) && data.subjectId
+    ? `chat:${data.subjectId}`
+    : `${data.kind || 'pingo'}:${data.actorId || 'system'}`;
+}
+
+/*
+ * Background messages: what the browser shows when no PINGO tab is in front.
+ *
+ * For a browser the server sends data only (title and text inside it), so
+ * this worker draws every notification itself - the sender's photo, one entry
+ * per chat (a burst replaces itself, as on WhatsApp), and the data the click
+ * needs. A payload still carrying a `notification` block (an older server)
+ * is read the same way.
+ *
+ * `clear`: the chat was read somewhere, so its notification comes down here
+ * too. And a message the open page has already shown (it raises its own while
+ * the window is behind others) is not shown twice.
+ */
+messaging.onBackgroundMessage(async (payload) => {
+  const data = payload.data || {};
+
+  if (data.type === 'clear') {
+    const open = await self.registration.getNotifications({ tag: `chat:${data.conversationId}` });
+    open.forEach((n) => n.close());
+    return;
+  }
+
+  const tag = tagFor(data);
+  if (data.messageId) {
+    const shown = await self.registration.getNotifications({ tag });
+    if (shown.some((n) => n.data && n.data.messageId === data.messageId)) return;
+  }
+
+  const title = data.title || (payload.notification && payload.notification.title) || 'PINGO';
+  const body = data.body || (payload.notification && payload.notification.body) || '';
+  const call = data.kind === 'call_ring';
+
+  await self.registration.showNotification(title, {
     body,
-    icon: '/pingo-icon.png',
-    badge: '/pingo-icon.png',
-    // Same collapsing rule as Android: one entry per chat (as on WhatsApp), and
-    // per sender and kind for everything else. The app closes a chat's entry
-    // when that chat is read.
-    tag: CHAT_KINDS.includes(data.kind) && data.subjectId
-      ? `chat:${data.subjectId}`
-      : `${data.kind || 'pingo'}:${data.actorId || 'system'}`,
+    icon: data.avatar || '/pingo-icon.png',
+    badge: '/pingo-favicon-32.png',
+    tag,
     renotify: true,
+    // A ringing call stays until it is answered or dismissed, like a phone's.
+    requireInteraction: call,
+    timestamp: Date.now(),
     data,
   });
 });
@@ -75,18 +105,29 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
 
   const data = event.notification.data || {};
-  const target = data.subjectId ? `/chats/${data.subjectId}` : '/chats';
+  const target = data.subjectId && CHAT_KINDS.includes(data.kind || 'message')
+    ? `/chats/${data.subjectId}`
+    : data.kind === 'call_ring' || data.kind === 'call_missed'
+      ? '/calls'
+      : data.subjectId
+        ? `/chats/${data.subjectId}`
+        : '/chats';
 
   /*
    * Focus an open tab rather than opening another one. Somebody who already has
-   * PINGO open does not want a second copy of it because they tapped a
+   * PINGO open does not want a second copy of it because they clicked a
    * notification.
    */
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
-        if (client.url.includes(self.location.origin) && 'focus' in client) {
-          client.navigate(target);
+        if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+          /*
+           * The tab is not controlled by this worker (it lives under its own
+           * scope), so it cannot be navigated from here - it is told where to
+           * go instead, and the app's router takes it there.
+           */
+          client.postMessage({ type: 'pingo:open', path: target });
           return client.focus();
         }
       }

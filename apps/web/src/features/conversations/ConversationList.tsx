@@ -3,6 +3,7 @@ import { usePullToRevealLocked } from '../lock/usePullToRevealLocked.js';
 import { PinGate } from '../lock/PinGate.js';
 import { hasPin, loadLocks, lockChats, useLockedIds } from '../lock/lock-store.js';
 import { ActivityTopPop } from '../notifications/ActivityTopPop.js';
+import { DesktopNotifyBanner } from '../notifications/DesktopNotifyBanner.js';
 import { EllipsisVertical, Search } from 'lucide-react';
 import {
   conversationFilterLabels,
@@ -800,6 +801,7 @@ export function ConversationList({
                   {...(journey.nextBadge ? { next: journey.nextBadge } : {})}
                   className="mt-1"
                 />
+                <DesktopNotifyBanner />
                 {lockedIds.size > 0 && (
                   // Height 0 until pulled open; see usePullToRevealLocked.
                   <div
