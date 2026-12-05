@@ -34,6 +34,20 @@ interface TvHlsPlayerProps {
   slot?: HTMLElement | null;
 }
 
+/** Where a stream stopped when it gave up, so the next server picks up there. */
+const resumeAt = new Map<string, number>();
+const spots = new Map<string, { at: number; when: number }>();
+function rememberSpot(title: string, at: number): void {
+  if (at > 5) spots.set(title, { at, when: Date.now() });
+}
+/** A spot left within the last few minutes, for the same title on the next server. */
+function spotFor(title: string): number | undefined {
+  const spot = spots.get(title);
+  if (!spot || Date.now() - spot.when > 5 * 60_000) return undefined;
+  spots.delete(title);
+  return spot.at;
+}
+
 interface Choice {
   id: number;
   label: string;
@@ -69,7 +83,7 @@ export function TvHlsPlayer({
   const [audioTracks, setAudioTracks] = useState<Choice[]>([]);
   const [audioId, setAudioId] = useState(0);
   const [levels, setLevels] = useState<Choice[]>([]);
-  /** -1 is "Best": the H.264 level the player pinned on its own. */
+  /** -1 is "Auto": the adaptive picker chooses, following the network. */
   const [levelId, setLevelId] = useState(-1);
   const [subLabel, setSubLabel] = useState<string | null>(null);
   const [subSrc, setSubSrc] = useState<string | null>(null);
@@ -305,8 +319,23 @@ export function TvHlsPlayer({
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         const levels = hls.levels ?? [];
         if (levels.length) {
-          const isH264 = (level: (typeof levels)[number]) =>
-            /avc1/i.test(level.codecSet ?? level.videoCodec ?? '');
+          /*
+           * Whether this browser can decode a variant. H.264 always; a playlist
+           * that names no codec at all (many plain media playlists) is taken on
+           * trust - it used to count as undecodable, so a perfectly good stream
+           * was reported failed the moment it loaded and the player jumped to
+           * another server. HEVC and the rest only where MediaSource says yes.
+           */
+          const isH264 = (level: (typeof levels)[number]) => {
+            const codec = (level.videoCodec ?? level.codecSet ?? '').trim();
+            if (!codec || /avc1|avc3/i.test(codec)) return true;
+            if (/hvc1|hev1/i.test(codec) && /Windows/i.test(navigator.userAgent)) return false;
+            try {
+              return MediaSource.isTypeSupported(`video/mp4; codecs="${codec}"`);
+            } catch {
+              return false;
+            }
+          };
 
           const playable = levels
             .map((level, index) => ({ level, index }))
@@ -319,11 +348,37 @@ export function TvHlsPlayer({
             return;
           }
 
-          hls.currentLevel = playable[0]!.index;
+          /*
+           * Auto quality, not a pinned one. The best variant used to be locked
+           * in, and on a line that could not carry it the buffer ran dry
+           * mid-film - the "it just stops, refresh and skip ahead" bug. Now the
+           * variants this browser cannot decode (HEVC on Chrome for Windows) are
+           * taken out and hls.js's adaptive picker chooses among the rest, going
+           * down a step as soon as the network slows and back up when it can.
+           */
+          let removed = false;
+          try {
+            for (let index = levels.length - 1; index >= 0; index--) {
+              if (!isH264(levels[index]!) && levels.length > 1) {
+                hls.removeLevel(index);
+                removed = true;
+              }
+            }
+          } catch {
+            removed = false;
+          }
+          if (!removed && playable.length < levels.length) {
+            // Could not take them out: cap the picker below the undecodable ones instead.
+            hls.autoLevelCapping = playable[0]!.index;
+          }
+          hls.currentLevel = -1;
 
-          // One entry per height, the sharpest of each, so the menu is a short list.
+          // The menu, from what is left: one entry per height, the sharpest of each.
+          const kept = (hls.levels ?? [])
+            .map((level, index) => ({ level, index }))
+            .filter(({ level }) => isH264(level));
           const byHeight = new Map<number, { index: number; bitrate: number }>();
-          for (const { level, index } of playable) {
+          for (const { level, index } of kept) {
             const known = byHeight.get(level.height);
             if (!known || level.bitrate > known.bitrate) byHeight.set(level.height, { index, bitrate: level.bitrate });
           }
@@ -337,15 +392,109 @@ export function TvHlsPlayer({
         startPlayback();
       });
 
-      hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (!data.fatal) return;
-        const message =
-          data.type === Hls.ErrorTypes.NETWORK_ERROR
-            ? 'This source did not load.'
-            : 'This source stopped playing.';
+      /*
+       * A film that stops halfway, and the reason it used to stay stopped.
+       *
+       * Any fatal error - a few seconds of no network, one piece that would
+       * not download - was treated as "this source is broken": the player gave
+       * up and the viewer had to reload and skip back to where they were. Once
+       * a film has been playing, a fatal error is almost always the line, not
+       * the source. So it is retried where it stopped, waiting a little longer
+       * each time (1, 2, 4, 8, 16 s); a media error gets hls.js's own repair;
+       * coming back online retries at once. Only a source that never played,
+       * or keeps failing for a minute, is handed back as failed - and even
+       * then the spot is remembered, so the next server carries on from it.
+       */
+      let started = false;
+      let attempts = 0;
+      let mediaFixes = 0;
+      let retryTimer = 0;
+      const giveUp = (message: string) => {
+        if (video.currentTime > 5) resumeAt.set(src, video.currentTime);
+        rememberSpot(title, video.currentTime);
         setError(message);
         failRef.current?.();
+      };
+      const retryLoad = () => {
+        window.clearTimeout(retryTimer);
+        if (attempts >= 6) {
+          giveUp('This source stopped playing.');
+          return;
+        }
+        const wait = Math.min(16000, 1000 * 2 ** attempts);
+        attempts++;
+        retryTimer = window.setTimeout(() => {
+          if (!navigator.onLine) return; // 'online' will call it the moment the line is back
+          hls.startLoad(video.currentTime > 0 ? video.currentTime : -1);
+        }, wait);
+      };
+      const onBackOnline = () => {
+        if (!hlsRef.current) return;
+        window.clearTimeout(retryTimer);
+        hls.startLoad(video.currentTime > 0 ? video.currentTime : -1);
+      };
+      window.addEventListener('online', onBackOnline);
+      hls.on(Hls.Events.FRAG_BUFFERED, () => {
+        // Pieces are arriving again: the next problem gets the full set of retries.
+        attempts = 0;
+        mediaFixes = 0;
       });
+      video.addEventListener('playing', () => {
+        started = true;
+      }, { once: true });
+
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (!data.fatal) return;
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaFixes < 3) {
+          mediaFixes++;
+          if (mediaFixes === 2) hls.swapAudioCodec();
+          hls.recoverMediaError();
+          return;
+        }
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && (started || attempts < 2)) {
+          retryLoad();
+          return;
+        }
+        giveUp(data.type === Hls.ErrorTypes.NETWORK_ERROR ? 'This source did not load.' : 'This source stopped playing.');
+      });
+
+      /*
+       * The quiet stall: no error at all, the picture just waits. If it has
+       * been waiting with nothing arriving for a few seconds, the loader is
+       * nudged at that spot; if it is still stuck a while later, it is asked
+       * to start over from there. Armed by 'waiting', cleared by progress - no
+       * timer runs while the film plays.
+       */
+      let stallTimer = 0;
+      const clearStall = () => window.clearTimeout(stallTimer);
+      const onWaiting = () => {
+        clearStall();
+        if (video.paused) return;
+        const at = video.currentTime;
+        stallTimer = window.setTimeout(() => {
+          if (video.paused || video.currentTime > at + 0.5) return;
+          hls.startLoad(at);
+          stallTimer = window.setTimeout(() => {
+            if (video.paused || video.currentTime > at + 0.5) return;
+            // Still nothing: drop down a quality step and reload from here.
+            if (hls.autoLevelEnabled && hls.nextAutoLevel > 0) hls.nextAutoLevel = hls.nextAutoLevel - 1;
+            hls.stopLoad();
+            hls.startLoad(at);
+          }, 10000);
+        }, 6000);
+      };
+      video.addEventListener('waiting', onWaiting);
+      video.addEventListener('playing', clearStall);
+      video.addEventListener('timeupdate', clearStall);
+
+      // Carrying on where the last server stopped (or where this title was left on a failure).
+      const resume = resumeAt.get(src) ?? spotFor(title);
+      if (resume && resume > 5) {
+        const seek = () => {
+          if (video.duration && resume < video.duration - 10) video.currentTime = resume;
+        };
+        video.addEventListener('loadedmetadata', seek, { once: true });
+      }
 
       hls.loadSource(src);
       hls.attachMedia(video);
@@ -355,6 +504,12 @@ export function TvHlsPlayer({
         video.removeEventListener('loadeddata', onCanPlay);
         video.removeEventListener('pointerdown', unmute);
         video.removeEventListener('keydown', unmute);
+        video.removeEventListener('waiting', onWaiting);
+        video.removeEventListener('playing', clearStall);
+        video.removeEventListener('timeupdate', clearStall);
+        window.removeEventListener('online', onBackOnline);
+        window.clearTimeout(retryTimer);
+        clearStall();
         hlsRef.current = null;
         hls.destroy();
       };
@@ -520,7 +675,7 @@ export function TrackMenu({
           )}
           {hasQuality && (
             <Section title="Quality">
-              <Row on={levelId === -1} label="Best" onClick={() => onLevel(levels[0]?.id ?? -1)} />
+              <Row on={levelId === -1} label="Auto" onClick={() => onLevel(-1)} />
               {levels.map((level) => (
                 <Row key={level.id} on={levelId === level.id} label={level.label} onClick={() => onLevel(level.id)} />
               ))}
