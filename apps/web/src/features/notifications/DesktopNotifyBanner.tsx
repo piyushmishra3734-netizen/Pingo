@@ -1,4 +1,4 @@
-import { BellRing, X } from 'lucide-react';
+import { BellOff, ChevronRight, X } from 'lucide-react';
 import { useState } from 'react';
 
 import { isNative } from '../native/shell.js';
@@ -46,35 +46,42 @@ export function DesktopNotifyBanner() {
 
   const blocked = push.state === 'blocked';
 
+  /*
+   * Drawn as one more row of the list - same face size, same type, the same
+   * hairline under the text - rather than a coloured card, so it reads as part
+   * of the app instead of an ad stuck on top of it.
+   */
   return (
-    <div className="mx-3 mt-2 flex items-center gap-3 rounded-2xl bg-brand/10 px-3.5 py-3 ring-1 ring-brand/20 animate-fade-in">
-      <span className="grid size-10 shrink-0 place-items-center rounded-full bg-brand text-white">
-        <BellRing className="size-5" />
+    <div className="flex w-full items-center gap-3 px-3">
+      <span className="grid size-[62px] shrink-0 place-items-center rounded-full bg-ink/[0.06] text-text-secondary">
+        <BellOff className="size-6" strokeWidth={1.75} />
       </span>
-      <div className="min-w-0 flex-1">
-        <p className="text-[14px] font-semibold text-ink">Get notified of new messages</p>
-        {blocked ? (
-          <p className="text-[12.5px] leading-snug text-text-secondary">
-            Notifications are blocked. Click the lock icon next to the address, then allow Notifications.
-          </p>
-        ) : (
-          <button
-            type="button"
-            onClick={() => void push.ask()}
-            className="mt-0.5 text-[13px] font-semibold text-brand underline-offset-2 hover:underline"
-          >
-            Turn on notifications ›
-          </button>
-        )}
+      <div className="flex min-w-0 flex-1 items-center gap-2 self-stretch border-b border-line py-3">
+        <button
+          type="button"
+          disabled={blocked}
+          onClick={() => void push.ask()}
+          className="flex min-w-0 flex-1 items-center gap-1 text-left disabled:cursor-default"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-body font-semibold text-ink">Turn on notifications</span>
+            <span className="block text-caption leading-snug text-text-secondary">
+              {blocked
+                ? 'Blocked. Allow from the lock icon in the address bar.'
+                : 'Get notified of new messages.'}
+            </span>
+          </span>
+          {!blocked && <ChevronRight className="size-4 shrink-0 text-text-tertiary" />}
+        </button>
+        <button
+          type="button"
+          aria-label="Not now"
+          onClick={later}
+          className="grid size-7 shrink-0 place-items-center rounded-full text-text-tertiary transition-colors hover:bg-surface-sunken hover:text-text-secondary"
+        >
+          <X className="size-3.5" />
+        </button>
       </div>
-      <button
-        type="button"
-        aria-label="Not now"
-        onClick={later}
-        className="grid size-8 shrink-0 place-items-center rounded-full text-text-tertiary transition hover:bg-black/5 hover:text-ink"
-      >
-        <X className="size-4" />
-      </button>
     </div>
   );
 }
