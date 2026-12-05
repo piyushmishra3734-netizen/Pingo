@@ -259,7 +259,30 @@ export function TvHlsPlayer({
      * which is who it was ever meant for.
      */
     if (Hls.isSupported()) {
-      const hls = new Hls({ enableWorker: true, lowLatencyMode: false });
+      /*
+       * Tuned to start fast and then not stop:
+       * - the first piece is fetched while the playlist is still being read;
+       * - the first guess at the speed is a decent connection rather than the
+       *   library's cautious default, so it does not start at the blurriest level
+       *   and climb; it still drops at once if the line cannot keep up;
+       * - up to a minute is buffered ahead (two at most), so a slow patch on the
+       *   network is ridden out instead of turning into the spinner;
+       * - what has already played is let go after half a minute, which keeps a
+       *   phone's memory free for the part that is coming;
+       * - a piece that fails is asked for again a few times before giving up.
+       */
+      const hls = new Hls({
+        enableWorker: true,
+        lowLatencyMode: false,
+        startFragPrefetch: true,
+        abrEwmaDefaultEstimate: 3_000_000,
+        maxBufferLength: 60,
+        maxMaxBufferLength: 120,
+        backBufferLength: 30,
+        fragLoadingMaxRetry: 6,
+        manifestLoadingMaxRetry: 4,
+        levelLoadingMaxRetry: 4,
+      });
       hlsRef.current = hls;
 
       const readAudio = () => {

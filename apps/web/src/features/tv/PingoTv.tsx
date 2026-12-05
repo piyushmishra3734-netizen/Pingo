@@ -40,6 +40,7 @@ import { TvChatDrawer } from './components/TvChatDrawer.js';
 import { TvMediaDetailsModal } from './components/TvMediaDetailsModal.js';
 import { TmdbAttribution } from './components/TmdbAttribution.js';
 import { fullscreenOnPlay } from './immersive.js';
+import { warmTvBasics } from './warm.js';
 
 // Lazy-load the heavy players for code-splitting
 const TvTrailerPlayer = React.lazy(() => import('./components/TvTrailerPlayer.js'));
@@ -71,6 +72,8 @@ export function PingoTv() {
   const shareWatching = useShareWatching();
   const watchKey = route.kind === 'watch' ? `${route.type}-${route.id}-${route.season}-${route.episode}` : '';
   useEffect(() => setEpisodeNow(null), [watchKey]);
+  // Posters and TMDB answers: their connections opened before the first row asks.
+  useEffect(() => warmTvBasics(), []);
   useEffect(() => {
     if (route.kind !== 'watch' || !overlayMedia) {
       // The mini player may be the one saying it.

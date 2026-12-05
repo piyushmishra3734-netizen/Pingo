@@ -4,7 +4,71 @@ const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.
 const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim();
 
 const memoryCache = new Map<string, { timestamp: number; data: unknown }>();
-const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour memory cache
+const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+const inFlight = new Map<string, Promise<unknown>>();
+
+/*
+ * The same hour of cache, kept across reloads: opening PINGO TV again shows
+ * the rows straight from the phone instead of waiting on the network. Stored
+ * per answer under one prefix; when storage is full the old answers go.
+ */
+const STORE_PREFIX = 'pingo.tmdb.';
+const STORE_MAX = 120;
+
+function readStored(key: string): { timestamp: number; data: unknown } | undefined {
+  try {
+    const raw = localStorage.getItem(STORE_PREFIX + key);
+    if (!raw) return undefined;
+    const entry = JSON.parse(raw) as { timestamp: number; data: unknown };
+    if (Date.now() - entry.timestamp >= CACHE_TTL_MS) {
+      localStorage.removeItem(STORE_PREFIX + key);
+      return undefined;
+    }
+    return entry;
+  } catch {
+    return undefined;
+  }
+}
+
+function storedKeys(): string[] {
+  const keys: string[] = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k?.startsWith(STORE_PREFIX)) keys.push(k);
+  }
+  return keys;
+}
+
+/** Drops the oldest answers (all expired ones, then the oldest half if still too many). */
+function pruneStored(force: boolean): void {
+  const entries = storedKeys().map((k) => {
+    try {
+      return { k, t: (JSON.parse(localStorage.getItem(k) ?? '{}') as { timestamp?: number }).timestamp ?? 0 };
+    } catch {
+      return { k, t: 0 };
+    }
+  });
+  const now = Date.now();
+  entries.filter((e) => now - e.t >= CACHE_TTL_MS).forEach((e) => localStorage.removeItem(e.k));
+  const live = entries.filter((e) => now - e.t < CACHE_TTL_MS).sort((a, b) => a.t - b.t);
+  if (force || live.length > STORE_MAX) live.slice(0, Math.ceil(live.length / 2)).forEach((e) => localStorage.removeItem(e.k));
+}
+
+let writes = 0;
+function writeStored(key: string, entry: { timestamp: number; data: unknown }): void {
+  try {
+    if (++writes % 25 === 0) pruneStored(false);
+    localStorage.setItem(STORE_PREFIX + key, JSON.stringify(entry));
+  } catch {
+    // Full: make room once and try again; if it still will not fit, memory is enough.
+    try {
+      pruneStored(true);
+      localStorage.setItem(STORE_PREFIX + key, JSON.stringify(entry));
+    } catch {
+      /* memory cache only */
+    }
+  }
+}
 
 export function getTmdbPosterUrl(path: string | null | undefined, size: 'w185' | 'w342' | 'w500' = 'w342'): string {
   if (!path) return '';
@@ -27,10 +91,24 @@ async function callProxy<T>(endpoint: string, params: Record<string, string | nu
   }
 
   const cacheKey = `${endpoint}?${query.toString()}`;
-  const cached = memoryCache.get(cacheKey);
+  const cached = memoryCache.get(cacheKey) ?? readStored(cacheKey);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+    memoryCache.set(cacheKey, cached);
     return cached.data as T;
   }
+  // The same question asked twice at once (two rows, a hero and a card) is asked once.
+  const pending = inFlight.get(cacheKey);
+  if (pending) return (await pending) as T | null;
+  const request = fetchFresh<T>(cacheKey, query);
+  inFlight.set(cacheKey, request);
+  try {
+    return await request;
+  } finally {
+    inFlight.delete(cacheKey);
+  }
+}
+
+async function fetchFresh<T>(cacheKey: string, query: URLSearchParams): Promise<T | null> {
 
   if (!SUPABASE_URL) {
     return null;
@@ -52,7 +130,9 @@ async function callProxy<T>(endpoint: string, params: Record<string, string | nu
     }
 
     const data = (await res.json()) as T;
-    memoryCache.set(cacheKey, { timestamp: Date.now(), data });
+    const entry = { timestamp: Date.now(), data };
+    memoryCache.set(cacheKey, entry);
+    writeStored(cacheKey, entry);
     return data;
   } catch {
     return null;

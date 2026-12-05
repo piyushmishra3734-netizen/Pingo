@@ -30,6 +30,7 @@ import { TvSourceMenu } from './TvSourceMenu.js';
 import { TvShareSheet } from './TvShareSheet.js';
 import { TvRotateHint } from './TvRotateHint.js';
 import { enterImmersive, exitImmersive, isHandheld } from '../immersive.js';
+import { warmOrigin } from '../warm.js';
 import {
   checkServers,
   crowdLikes,
@@ -671,6 +672,20 @@ export function TvStreamPlayer({
   );
   const provider = available[providerIndex]!;
   const nextProvider = available[providerIndex + 1] ?? null;
+
+  /*
+   * The first few servers' connections are opened as the player appears, so
+   * whichever one plays - or the one it falls back to - skips the handshake.
+   */
+  useEffect(() => {
+    for (const p of available.slice(0, 5)) {
+      try {
+        warmOrigin(p.buildUrl(mediaType, media.id, 1, 1));
+      } catch {
+        /* a builder that cannot answer without more context: no matter */
+      }
+    }
+  }, [available, mediaType, media.id]);
   const streamUrl = provider.buildUrl(mediaType, media.id, season, episode);
 
   /*
@@ -1367,26 +1382,37 @@ export function TvStreamPlayer({
     };
   }, [mini]);
 
-  /** The bar over a full-screen film: shown, then hidden after a few still seconds. */
+  /*
+   * The bar over a full-screen film, the way every player does it: the mouse
+   * moves, the bar (and the cursor) appear; the mouse rests, they go.
+   *
+   * The catch is that the film is another site's frame, and a frame keeps the
+   * mouse to itself - the page never hears it move. So while the bar is away
+   * a clear sheet lies over the film to hear the first move; it lifts the
+   * moment the bar is up, so clicks reach the film's own controls. When the
+   * bar's time is up the sheet comes back for a breath first: any movement in
+   * that moment keeps the bar, so it never blinks under a moving mouse.
+   */
   const [bar, setBar] = useState<boolean>(true);
+  const [listening, setListening] = useState<boolean>(false);
   const barTimer = useRef<number>(0);
+  const quietTimer = useRef<number>(0);
   const wakeBar = useCallback(() => {
     setBar(true);
+    setListening(false);
     window.clearTimeout(barTimer.current);
-    barTimer.current = window.setTimeout(() => setBar(false), 3200);
+    window.clearTimeout(quietTimer.current);
+    barTimer.current = window.setTimeout(() => {
+      setListening(true);
+      quietTimer.current = window.setTimeout(() => setBar(false), 350);
+    }, 2600);
   }, []);
   useEffect(() => {
     if (!cinema) return;
     wakeBar();
-    // A click into the film's frame takes the focus off the page: the bar goes soon after.
-    const onBlur = () => {
-      window.clearTimeout(barTimer.current);
-      barTimer.current = window.setTimeout(() => setBar(false), 1600);
-    };
-    window.addEventListener('blur', onBlur);
     return () => {
-      window.removeEventListener('blur', onBlur);
       window.clearTimeout(barTimer.current);
+      window.clearTimeout(quietTimer.current);
     };
   }, [cinema, wakeBar]);
   const barShown = bar || panel !== null;
@@ -1910,6 +1936,7 @@ export function TvStreamPlayer({
                   panel={panel}
                   isTv={isTv}
                   onWake={wakeBar}
+                  listening={(listening || !bar) && !panel}
                   onBack={() => leave(onClose)}
                   onPanel={togglePanel}
                   onShare={() => setSharing(true)}
@@ -2073,6 +2100,7 @@ function CinemaBar({
   panel,
   isTv,
   onWake,
+  listening,
   onBack,
   onPanel,
   onShare,
@@ -2085,6 +2113,8 @@ function CinemaBar({
   panel: PanelTab | null;
   isTv: boolean;
   onWake: () => void;
+  /** The clear sheet over the film is down, hearing the mouse. */
+  listening: boolean;
   onBack: () => void;
   onPanel: (tab: PanelTab) => void;
   onShare: () => void;
@@ -2099,8 +2129,19 @@ function CinemaBar({
   const icon = 'grid size-9 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/20 active:scale-95';
   return (
     <>
-      {/* The wake strip: the mouse over the film never reaches the page, but it reaches this. */}
-      {!shown && <div aria-hidden className="absolute inset-x-0 top-0 z-30 h-12" onMouseMove={onWake} onMouseEnter={onWake} />}
+      {/*
+        The clear sheet: hears the mouse the frame would keep to itself, and
+        hides the cursor while the film plays undisturbed.
+      */}
+      {listening && (
+        <div
+          aria-hidden
+          className={cn('absolute inset-0 z-20', !shown && 'cursor-none')}
+          onMouseMove={onWake}
+          onMouseDown={onWake}
+          onWheel={onWake}
+        />
+      )}
       <div
         onMouseMove={onWake}
         className={cn(
