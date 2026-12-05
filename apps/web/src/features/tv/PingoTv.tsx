@@ -39,6 +39,7 @@ import { TvSearch } from './components/TvSearch.js';
 import { TvChatDrawer } from './components/TvChatDrawer.js';
 import { TvMediaDetailsModal } from './components/TvMediaDetailsModal.js';
 import { TmdbAttribution } from './components/TmdbAttribution.js';
+import { fullscreenOnPlay } from './immersive.js';
 
 // Lazy-load the heavy players for code-splitting
 const TvTrailerPlayer = React.lazy(() => import('./components/TvTrailerPlayer.js'));
@@ -214,6 +215,7 @@ export function PingoTv() {
    * back to.
    */
   const play = (m: TmdbMedia, season = 1, episode = 1) => {
+    fullscreenOnPlay();
     if (route.kind !== 'title') navigate(titlePath(m), state(m));
     navigate(watchPath(m, season, episode), state(m));
   };

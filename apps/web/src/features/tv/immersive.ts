@@ -78,3 +78,19 @@ export async function exitImmersive(): Promise<void> {
     /* already out */
   }
 }
+
+/**
+ * On a computer, pressing Play goes straight to full screen - the whole page,
+ * so PINGO's own bar can sit over the film. A source's own full-screen button
+ * often does nothing inside its frame, so the film is not left relying on it.
+ *
+ * Must run inside the click: a browser only allows full screen from a gesture.
+ * Phones are left alone (they go full screen by turning sideways).
+ */
+export function fullscreenOnPlay(): void {
+  if (typeof document === 'undefined' || native() || isHandheld()) return;
+  if (!document.fullscreenEnabled || document.fullscreenElement) return;
+  void document.documentElement
+    .requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions)
+    .catch(() => undefined);
+}

@@ -3,8 +3,11 @@ import {
   AlertCircle,
   ExternalLink,
   Film,
+  ArrowLeft,
+  ListVideo,
   Maximize2,
   MessageCircle,
+  Minimize2,
   PictureInPicture2,
   Play,
   RefreshCw,
@@ -17,14 +20,13 @@ import {
 } from 'lucide-react';
 import { cn } from '@pingo/ui';
 import type { MediaType, TmdbMedia } from '../types.js';
-import { TvEpisodePanel } from './TvEpisodePanel.js';
+import { TvEpisodePanel, type PanelTab } from './TvEpisodePanel.js';
 import { TvHlsPlayer } from './TvHlsPlayer.js';
 import { TvLogo } from './TvLogo.js';
 import { setPopupGuard } from '../../native/popup-guard.js';
 import { pushBackHandler } from '../../native/back-stack.js';
 import { TvFindingScreen } from './TvFindingScreen.js';
 import { TvSourceMenu } from './TvSourceMenu.js';
-import { TvChatDrawer } from './TvChatDrawer.js';
 import { TvShareSheet } from './TvShareSheet.js';
 import { TvRotateHint } from './TvRotateHint.js';
 import { enterImmersive, exitImmersive, isHandheld } from '../immersive.js';
@@ -566,7 +568,6 @@ export function TvStreamPlayer({
   }, [isTheater]);
   /** "Not playing? Pick another server": shown every time a title starts, until it is used or times out. */
   const [hintOpen, setHintOpen] = useState<boolean>(!mini);
-  const [chatOpen, setChatOpen] = useState<boolean>(false);
   /** Where the own player's audio, subtitle and quality button is drawn. */
   const [trackSlot, setTrackSlot] = useState<HTMLElement | null>(null);
   const [autoFallback, setAutoFallback] = useState<boolean>(true);
@@ -1312,6 +1313,85 @@ export function TvStreamPlayer({
   }, []);
 
   /*
+   * -- Full screen, on a computer ---------------------------------------------
+   *
+   * Play goes straight to full screen (PingoTv asks for it inside the click),
+   * because a source's own full-screen button often does nothing inside its
+   * frame. Full screen is the whole page, not the frame, so PINGO's own bar can
+   * sit over the film: back, the title, and the side panel - episodes, chat,
+   * details - as a drawer. The bar slips away while the film plays and comes
+   * back when the mouse goes near the top.
+   */
+  const [docFull, setDocFull] = useState<boolean>(
+    () => typeof document !== 'undefined' && Boolean(document.fullscreenElement),
+  );
+  useEffect(() => {
+    const onChange = () => setDocFull(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+  const cinema = !mini && !handheld && (docFull || isTheater);
+  const [panel, setPanel] = useState<PanelTab | null>(null);
+  useEffect(() => {
+    if (!cinema) setPanel(null);
+  }, [cinema]);
+  const togglePanel = useCallback((tab: PanelTab) => setPanel((open) => (open === tab ? null : tab)), []);
+  const toggleFull = useCallback(() => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => undefined);
+      setIsTheater(false);
+      return;
+    }
+    if (document.fullscreenEnabled) {
+      void document.documentElement
+        .requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions)
+        .catch(() => setIsTheater(true));
+    } else setIsTheater((on) => !on);
+  }, []);
+  /*
+   * Leaving the film leaves full screen too (the phone's sideways mode handles
+   * its own). A beat later, and only if the player really went: React's dev
+   * double-mount unmounts and remounts at once, and must not drop full screen.
+   */
+  const aliveRef = useRef<boolean>(false);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      if (mini) return;
+      window.setTimeout(() => {
+        if (!aliveRef.current && document.fullscreenElement === document.documentElement) {
+          void document.exitFullscreen().catch(() => undefined);
+        }
+      }, 0);
+    };
+  }, [mini]);
+
+  /** The bar over a full-screen film: shown, then hidden after a few still seconds. */
+  const [bar, setBar] = useState<boolean>(true);
+  const barTimer = useRef<number>(0);
+  const wakeBar = useCallback(() => {
+    setBar(true);
+    window.clearTimeout(barTimer.current);
+    barTimer.current = window.setTimeout(() => setBar(false), 3200);
+  }, []);
+  useEffect(() => {
+    if (!cinema) return;
+    wakeBar();
+    // A click into the film's frame takes the focus off the page: the bar goes soon after.
+    const onBlur = () => {
+      window.clearTimeout(barTimer.current);
+      barTimer.current = window.setTimeout(() => setBar(false), 1600);
+    };
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('blur', onBlur);
+      window.clearTimeout(barTimer.current);
+    };
+  }, [cinema, wakeBar]);
+  const barShown = bar || panel !== null;
+
+  /*
    * -- Back, the way a streaming app does it ----------------------------------
    *
    * Back used to close the film at once: one press of the Android back button,
@@ -1459,7 +1539,7 @@ export function TvStreamPlayer({
         )}
       >
         {/* Player Header Bar */}
-        <div className={cn('flex-wrap items-center gap-x-2 gap-y-2 border-b border-white/10 bg-[#12141c] px-3 py-2.5 sm:px-4', mini || immersive ? 'hidden' : 'flex')}>
+        <div className={cn('flex-wrap items-center gap-x-2 gap-y-2 border-b border-white/10 bg-[#12141c] px-3 py-2.5 sm:px-4', mini || immersive || cinema ? 'hidden' : 'flex')}>
           <div className="order-1 flex min-w-0 flex-1 items-center gap-2">
             <TvLogo markOnly className="shrink-0 [&_img]:h-7" />
             <div className="flex items-baseline gap-2 truncate">
@@ -1612,8 +1692,9 @@ export function TvStreamPlayer({
 
             <button
               type="button"
-              aria-label="Toggle Theater Mode"
-              onClick={() => setIsTheater((prev) => !prev)}
+              aria-label="Full screen"
+              title="Full screen"
+              onClick={toggleFull}
               className="hidden size-8 place-items-center sm:grid rounded-full text-text-secondary hover:bg-white/10 hover:text-white transition-colors active:scale-95"
             >
               <Maximize2 className="size-4" />
@@ -1628,12 +1709,12 @@ export function TvStreamPlayer({
             * itself. Both used to be allowed to grow, so a tall episode list squeezed this column to
             * nothing and the frame, which has a height of its own, was painted over the list.
             */}
-          <div className={cn('flex min-h-0 min-w-0 flex-col', mini || isTheater || immersive ? 'flex-1' : 'flex-none lg:flex-1')}>
+          <div className={cn('flex min-h-0 min-w-0 flex-col', mini || isTheater || immersive || cinema ? 'flex-1' : 'flex-none lg:flex-1')}>
             {/* Video Frame */}
             <div
               className={cn(
                 'relative w-full bg-black',
-                immersive ? 'h-full flex-1' : mini ? 'aspect-video flex-1 lg:aspect-auto' : 'aspect-video flex-none lg:aspect-auto lg:flex-1',
+                immersive || cinema ? 'h-full flex-1' : mini ? 'aspect-video flex-1 lg:aspect-auto' : 'aspect-video flex-none lg:aspect-auto lg:flex-1',
               )}
             >
               {rotateHint && !mini && !immersive && <TvRotateHint onTap={goSideways} onClose={closeRotateHint} />}
@@ -1821,11 +1902,62 @@ export function TvStreamPlayer({
                 </>
               )}
 
-              {/* Full screen has no side panel, so the chat comes over the picture. */}
-              {isTheater && !mini && (
-                <>
-                  <TvChatDrawer variant="overlay" open={chatOpen} onClose={() => setChatOpen(false)} {...(alongId ? { alongId } : {})} />
-                </>
+              {cinema && (
+                <CinemaBar
+                  shown={barShown}
+                  title={title}
+                  {...(isTv ? { episodeLabel: `S${season} : E${episode}` } : {})}
+                  panel={panel}
+                  isTv={isTv}
+                  onWake={wakeBar}
+                  onBack={() => leave(onClose)}
+                  onPanel={togglePanel}
+                  onShare={() => setSharing(true)}
+                  {...(onMinimize ? { onMinimize: () => leave(() => onMinimize(season, episode)) } : {})}
+                  onExitFull={toggleFull}
+                />
+              )}
+
+              {/* The side panel, as a drawer over the full-screen film. */}
+              {cinema && (
+                <div
+                  className={cn(
+                    'absolute inset-y-0 right-0 z-40 flex w-[min(390px,100%)] flex-col border-l border-white/10 shadow-[-12px_0_40px_rgba(0,0,0,0.5)]',
+                    'transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                    panel ? 'translate-x-0' : 'pointer-events-none translate-x-full',
+                  )}
+                  aria-hidden={!panel}
+                  {...(!panel ? { inert: true } : {})}
+                >
+                  <div className="flex h-[3.75rem] shrink-0 items-center justify-between border-b border-white/10 bg-[#0d0e14] px-4">
+                    <span className="text-[15px] font-bold text-white">{title}</span>
+                    <button
+                      type="button"
+                      aria-label="Close panel"
+                      onClick={() => setPanel(null)}
+                      className="grid size-8 place-items-center rounded-full text-white/70 transition hover:bg-white/10 hover:text-white"
+                    >
+                      <X className="size-4" />
+                    </button>
+                  </div>
+                  {panel && (
+                    <TvEpisodePanel
+                      key={panel}
+                      drawer
+                      initialTab={panel}
+                      media={media}
+                      isTv={isTv}
+                      season={season}
+                      episode={episode}
+                      onPick={(s, e) => {
+                        setSeason(s);
+                        setEpisode(e);
+                      }}
+                      onOpenMedia={(m) => leave(() => onOpenMedia?.(m))}
+                      {...(alongId ? { alongId } : {})}
+                    />
+                  )}
+                </div>
               )}
 
               {/* The small window gets just the switch: icon only, a short list. */}
@@ -1854,7 +1986,7 @@ export function TvStreamPlayer({
 
               {/* "Not playing? Change the source": points at the Source menu right above it. */}
               {!mini && hintOpen && !showExternal && (
-                <div role="status" className="absolute right-3 top-[3.4rem] z-40 w-[min(17rem,calc(100%-1.5rem))] animate-fadeIn">
+                <div role="status" className={cn('absolute z-30 w-[min(17rem,calc(100%-1.5rem))] animate-fadeIn', cinema ? 'top-[7.4rem]' : 'top-[3.4rem]', cinema && panel ? 'right-[calc(min(390px,100%)+0.75rem)]' : 'right-3')}>
                   <span aria-hidden className="absolute -top-1.5 right-6 size-3 rotate-45 rounded-[2px] bg-white" />
                   <div className="relative flex items-start gap-2.5 rounded-xl bg-white px-3.5 py-3 text-[#111] shadow-2xl">
                     <RefreshCw className="mt-0.5 size-4 shrink-0 text-brand" />
@@ -1876,18 +2008,14 @@ export function TvStreamPlayer({
 
               {/* The corner of the picture: chat (full screen only), audio and subtitles (own player only), then the source. */}
               {!mini && (
-                <div className="absolute right-3 top-3 z-30 flex items-start gap-2">
-                  {isTheater && (
-                    <button
-                      type="button"
-                      aria-label="Chat"
-                      title="Chat"
-                      onClick={() => setChatOpen((open) => !open)}
-                      className="grid size-8 place-items-center rounded-lg bg-black/60 text-white shadow-lg ring-1 ring-white/15 backdrop-blur-md transition hover:bg-black/75 active:scale-95"
-                    >
-                      <MessageCircle className="size-4" />
-                    </button>
+                <div
+                  className={cn(
+                    'absolute z-30 flex items-start gap-2 transition-[opacity,right] duration-300',
+                    cinema ? 'top-[4.5rem]' : 'top-3',
+                    cinema && panel ? 'right-[calc(min(390px,100%)+0.75rem)]' : 'right-3',
+                    cinema && !barShown && 'pointer-events-none opacity-0',
                   )}
+                >
                   <div ref={setTrackSlot} className="contents" />
                 <TvSourceMenu
                   items={visibleChips.map((p) => ({
@@ -1911,7 +2039,7 @@ export function TvStreamPlayer({
             </div>
           </div>
 
-          {!isTheater && !mini && !immersive && (
+          {!isTheater && !mini && !immersive && !cinema && (
             <TvEpisodePanel
               media={media}
               isTv={isTv}
@@ -1929,6 +2057,90 @@ export function TvStreamPlayer({
       </div>
       {sharing && <TvShareSheet media={media} onClose={() => setSharing(false)} />}
     </div>
+  );
+}
+
+/**
+ * PINGO's own bar over a full-screen film, Netflix-style: back and the title on
+ * the left; episodes, chat, share, the small window and "leave full screen" on
+ * the right. It fades away while the film plays. The frame swallows the mouse,
+ * so a thin strip along the top stays ours to wake it.
+ */
+function CinemaBar({
+  shown,
+  title,
+  episodeLabel,
+  panel,
+  isTv,
+  onWake,
+  onBack,
+  onPanel,
+  onShare,
+  onMinimize,
+  onExitFull,
+}: {
+  shown: boolean;
+  title: string;
+  episodeLabel?: string;
+  panel: PanelTab | null;
+  isTv: boolean;
+  onWake: () => void;
+  onBack: () => void;
+  onPanel: (tab: PanelTab) => void;
+  onShare: () => void;
+  onMinimize?: () => void;
+  onExitFull: () => void;
+}) {
+  const key = (on: boolean) =>
+    cn(
+      'flex h-9 items-center gap-2 rounded-full px-3.5 text-[13px] font-semibold transition active:scale-95',
+      on ? 'bg-white text-black' : 'bg-white/10 text-white hover:bg-white/20',
+    );
+  const icon = 'grid size-9 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/20 active:scale-95';
+  return (
+    <>
+      {/* The wake strip: the mouse over the film never reaches the page, but it reaches this. */}
+      {!shown && <div aria-hidden className="absolute inset-x-0 top-0 z-30 h-12" onMouseMove={onWake} onMouseEnter={onWake} />}
+      <div
+        onMouseMove={onWake}
+        className={cn(
+          'absolute left-0 top-0 z-30 flex h-[3.75rem] items-center gap-3 bg-gradient-to-b from-black/85 via-black/55 to-transparent px-4',
+          'transition-[opacity,transform,right] duration-300 ease-out',
+          // Beside the drawer when it is open, so none of its buttons end up under it.
+          panel ? 'right-[min(390px,100%)]' : 'right-0',
+          shown ? 'translate-y-0 opacity-100' : 'pointer-events-none -translate-y-2 opacity-0',
+        )}
+      >
+        <button type="button" aria-label="Back" title="Back" onClick={onBack} className={icon}>
+          <ArrowLeft className="size-[18px]" />
+        </button>
+        <div className="flex min-w-0 flex-1 items-baseline gap-2">
+          <h3 className="truncate text-[15px] font-bold text-white">{title}</h3>
+          {episodeLabel && <span className="shrink-0 text-[13px] font-medium text-white/60">{episodeLabel}</span>}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <button type="button" onClick={() => onPanel(isTv ? 'episodes' : 'details')} className={key(panel === 'episodes' || panel === 'details' || panel === 'more')}>
+            <ListVideo className="size-4" />
+            <span className="hidden sm:inline">{isTv ? 'Episodes' : 'Details'}</span>
+          </button>
+          <button type="button" onClick={() => onPanel('chat')} className={key(panel === 'chat')}>
+            <MessageCircle className="size-4" />
+            <span className="hidden sm:inline">Chat</span>
+          </button>
+          <button type="button" aria-label="Share" title="Share with a friend" onClick={onShare} className={icon}>
+            <Send className="size-4" />
+          </button>
+          {onMinimize && (
+            <button type="button" aria-label="Mini player" title="Keep watching in a small window" onClick={onMinimize} className={icon}>
+              <PictureInPicture2 className="size-4" />
+            </button>
+          )}
+          <button type="button" aria-label="Leave full screen" title="Leave full screen" onClick={onExitFull} className={icon}>
+            <Minimize2 className="size-4" />
+          </button>
+        </div>
+      </div>
+    </>
   );
 }
 

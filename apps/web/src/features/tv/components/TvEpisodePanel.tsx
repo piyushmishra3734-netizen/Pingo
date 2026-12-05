@@ -6,7 +6,7 @@ import { fetchDetails, getTmdbPosterUrl } from '../api/tmdb.js';
 import { TvEpisodeBrowser } from './TvEpisodeBrowser.js';
 import { TvWatchChat } from './TvWatchChat.js';
 
-type PanelTab = 'episodes' | 'details' | 'more' | 'chat';
+export type PanelTab = 'episodes' | 'details' | 'more' | 'chat';
 
 interface Props {
   media: TmdbMedia;
@@ -17,6 +17,10 @@ interface Props {
   onOpenMedia: (media: TmdbMedia) => void;
   /** The friend being watched along with: the chat tab opens on their conversation. */
   alongId?: string;
+  /** The tab to open on (the full-screen bar's Chat button opens it on the chat). */
+  initialTab?: PanelTab;
+  /** Drawn as the drawer over a full-screen film rather than beside the player. */
+  drawer?: boolean;
 }
 
 /**
@@ -25,9 +29,11 @@ interface Props {
  * Seasons and episodes are the real ones from TMDB; if they cannot be read the
  * episode list falls back to plain numbers rather than inventing titles.
  */
-export function TvEpisodePanel({ media, isTv, season, episode, onPick, onOpenMedia, alongId }: Props) {
+export function TvEpisodePanel({ media, isTv, season, episode, onPick, onOpenMedia, alongId, initialTab, drawer = false }: Props) {
   // Watching along: the person is here to talk, so the chat is where it opens.
-  const [tab, setTab] = useState<PanelTab>(alongId ? 'chat' : isTv ? 'episodes' : 'details');
+  const [tab, setTab] = useState<PanelTab>(
+    initialTab && (initialTab !== 'episodes' || isTv) ? initialTab : alongId ? 'chat' : isTv ? 'episodes' : 'details',
+  );
   const [details, setDetails] = useState<TmdbMediaDetails | null>(null);
   const type = isTv ? 'tv' : 'movie';
 
@@ -47,7 +53,13 @@ export function TvEpisodePanel({ media, isTv, season, episode, onPick, onOpenMed
   ];
 
   return (
-    <aside aria-label="Episodes and details" className="flex min-h-0 flex-1 flex-col border-t border-white/10 bg-[#0d0e14] lg:w-[390px] lg:flex-none lg:shrink-0 lg:border-l lg:border-t-0">
+    <aside
+      aria-label="Episodes and details"
+      className={cn(
+        'flex min-h-0 flex-1 flex-col bg-[#0d0e14]',
+        drawer ? 'h-full' : 'border-t border-white/10 lg:w-[390px] lg:flex-none lg:shrink-0 lg:border-l lg:border-t-0',
+      )}
+    >
       <div role="tablist" className="flex shrink-0 items-center gap-1 border-b border-white/10 px-3">
         {tabs.map((t) => (
           <button
