@@ -17,7 +17,6 @@ import type { LiveComment, LiveGuest, LiveStream } from '../../features/live/typ
 
 import { getSupabaseClient, type PingoSupabaseClient } from './client.js';
 import type { LiveCommentRow, LiveGuestRow, LiveStreamRow, ProfileRow } from './types.js';
-import { ghostRow } from './ghost.js';
 
 /** Thrown when the live tables are not deployed yet. Caught for preview mode. */
 export class LiveUnavailableError extends Error {
@@ -71,8 +70,7 @@ export class SupabaseLiveService {
     return id;
   }
 
-  #toLive(row: LiveStreamRow, shown?: ProfileRow): LiveStream {
-    const profile = shown && ghostRow(shown);
+  #toLive(row: LiveStreamRow, profile?: ProfileRow): LiveStream {
     return {
       id: row.id,
       hostId: row.host_id,
@@ -92,8 +90,7 @@ export class SupabaseLiveService {
     };
   }
 
-  #toComment(row: LiveCommentRow, shown?: ProfileRow): LiveComment {
-    const profile = shown && ghostRow(shown);
+  #toComment(row: LiveCommentRow, profile?: ProfileRow): LiveComment {
     return {
       id: row.id,
       liveId: row.live_id,
@@ -302,8 +299,7 @@ export class SupabaseLiveService {
 
   // -- guests ---------------------------------------------------------------
 
-  #toGuest(row: LiveGuestRow, shown?: ProfileRow): LiveGuest {
-    const profile = shown && ghostRow(shown);
+  #toGuest(row: LiveGuestRow, profile?: ProfileRow): LiveGuest {
     return {
       liveId: row.live_id,
       userId: row.user_id,

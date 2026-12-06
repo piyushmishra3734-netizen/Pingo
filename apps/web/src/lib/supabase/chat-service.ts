@@ -128,7 +128,6 @@ import { imagePrompt } from '../../../../../supabase/functions/ai-chat/image-int
 import type { ConversationRow, Database, MessageRow, ProfileRow } from './types.js';
 import { hiddenByBlock } from '../../features/safety/blocks.js';
 import { storedUserId } from './stored-session.js';
-import { ghostRow } from './ghost.js';
 
 /**
  * Whether this draft carries bytes rather than only words.
@@ -190,7 +189,7 @@ const DEFAULT_SETTINGS: UserSettings = {
 /** A direct chat that could not be named: its people were not read, so it fell back to a placeholder. */
 const hasUnnamed = (list: Conversation[]): boolean => list.some((c) => c.kind === 'direct' && c.title === 'Conversation');
 
-const USER_COLUMNS = 'id,display_name,username,avatar_url,created_at,ghost_look';
+const USER_COLUMNS = 'id,display_name,username,avatar_url,created_at';
 
 /**
  * Exactly what `toUser` reads, so a caller cannot be asked for more.
@@ -200,7 +199,7 @@ const USER_COLUMNS = 'id,display_name,username,avatar_url,created_at,ghost_look'
  * fetching one. A full `ProfileRow` still satisfies this, so the screens that
  * genuinely have one pass it unchanged.
  */
-type UserRow = Pick<ProfileRow, 'id' | 'display_name' | 'username' | 'avatar_url' | 'created_at'> & { ghost_look?: boolean | null };
+type UserRow = Pick<ProfileRow, 'id' | 'display_name' | 'username' | 'avatar_url' | 'created_at'>;
 
 /**
  * The status somebody shows everyone, if it is one of the two that are not
@@ -233,8 +232,7 @@ function customPresence(custom: string): Presence {
   return Number.isFinite(at) ? { state: 'offline', lastSeenAt: at } : { state: 'offline', lastSeenAt: 0, label: custom };
 }
 
-function toUser(shown: UserRow, lastSeenAt?: number, status?: 'invisible' | 'dnd', custom?: string): User {
-  const row = ghostRow(shown);
+function toUser(row: UserRow, lastSeenAt?: number, status?: 'invisible' | 'dnd', custom?: string): User {
   return {
     id: row.id,
     name: row.display_name,
@@ -7567,9 +7565,9 @@ export class SupabaseChatService implements ChatService {
     if (actorIds.length > 0) {
       const { data: people } = await this.#client
         .from('profiles')
-        .select('id, display_name, ghost_look')
+        .select('id, display_name')
         .in('id', actorIds);
-      for (const person of people ?? []) names.set(person.id, ghostRow({ ...person, avatar_url: null }).display_name);
+      for (const person of people ?? []) names.set(person.id, person.display_name);
     }
 
     const feed = rows.map((row) => {

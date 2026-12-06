@@ -44,7 +44,6 @@ import { getSupabaseClient, type PingoSupabaseClient } from './client.js';
 import { isR2Path, r2PathFromUrl, r2Remove, r2Sign, r2Upload } from '../r2-media.js';
 import type { Database, PostCommentRow, PostRow, ProfileRow } from './types.js';
 import { storedUserId } from './stored-session.js';
-import { ghostRow, looksDeleted } from './ghost.js';
 
 type ProfileUpdate = Database['public']['Tables']['profiles']['Update'];
 
@@ -64,17 +63,7 @@ const IMAGE_URL_TTL_SECONDS = 60 * 60;
 /** A profile holds three posts. The trigger is the real rule; this is the copy. */
 const POST_LIMIT = 3;
 
-function toProfile(shown: ProfileRow): Profile {
-  const hidden = looksDeleted(shown);
-  const row = ghostRow(shown);
-  if (hidden) {
-    // The page of a deleted account: just a name and a face, nothing else.
-    row.banner_url = null;
-    row.bio = null;
-    row.work = null;
-    row.location = null;
-    row.song = null;
-  }
+function toProfile(row: ProfileRow): Profile {
   return {
     id: row.id,
     username: row.username,
@@ -90,7 +79,7 @@ function toProfile(shown: ProfileRow): Profile {
     ...(row.location?.trim() ? { location: row.location } : {}),
     ...(row.song && typeof row.song.url === 'string' && row.song.url.startsWith('https://') ? { song: row.song } : {}),
     isPremium: row.is_premium ?? false,
-    ...(shown.ghost_look ? { ghostLook: true } : {}),
+    ...(row.ghost_look ? { ghostLook: true } : {}),
     createdAt: Date.parse(row.created_at),
   };
 }
