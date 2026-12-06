@@ -45,8 +45,6 @@ export type ProfileRow = {
   location?: string | null;
   /** The profile song: what its card draws. Null means none. */
   song?: { name: string; artist: string; img: string; url: string; secs: number } | null;
-  /** A joke setting: the profile page looks like a deleted account to others. */
-  ghost_look?: boolean;
   /** Operator-granted. Not in the column grant a user holds over their row. */
   is_premium: boolean;
   /** Display-only offsets added inside profile_stats. Operator-set. */
@@ -806,7 +804,6 @@ export type Database = {
           work?: string | null;
           location?: string | null;
           song?: { name: string; artist: string; img: string; url: string; secs: number } | null;
-          ghost_look?: boolean;
         };
         Relationships: [];
       };
