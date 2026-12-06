@@ -37,6 +37,7 @@ import { getSupabaseClient, type PingoSupabaseClient } from './client.js';
 import { recordMetric } from '../net-metrics.js';
 import { isR2Path, r2Remove, r2Sign, r2Upload } from '../r2-media.js';
 import type { ProfileRow, StoryRow } from './types.js';
+import { ghostRow } from './ghost.js';
 
 const STORY_BUCKET = 'stories';
 
@@ -334,7 +335,7 @@ export class SupabaseStoryService implements StoryService {
       ]);
 
     const profileById = new Map<string, ProfileRow>(
-      (profiles ?? []).map((profile) => [profile.id, profile]),
+      (profiles ?? []).map((profile) => [profile.id, ghostRow(profile)]),
     );
     const seen = new Set((views ?? []).map((view) => view.story_id));
     const liked = new Set((likes ?? []).map((like) => like.story_id));
@@ -676,7 +677,7 @@ export class SupabaseStoryService implements StoryService {
       .from('profiles')
       .select('*')
       .in('id', [...new Set(rows.map((r) => r.user_id))]);
-    const byId = new Map((people ?? []).map((p) => [p.id, p]));
+    const byId = new Map((people ?? []).map((p) => [p.id, ghostRow(p)]));
     return rows.flatMap((row) => {
       const p = byId.get(row.user_id);
       if (!p) return [];
