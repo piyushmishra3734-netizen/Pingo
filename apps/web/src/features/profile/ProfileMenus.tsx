@@ -34,6 +34,8 @@ export function MyProfileMenu({
   onEdit,
   onShare,
   onSettings,
+  ghostLook,
+  onToggleGhost,
   onClose,
 }: {
   onNewPost: () => void;
@@ -42,6 +44,9 @@ export function MyProfileMenu({
   onEdit: () => void;
   onShare: () => void;
   onSettings: () => void;
+  /** The joke setting: others see this profile as a deleted account. */
+  ghostLook: boolean;
+  onToggleGhost: () => void;
   onClose: () => void;
 }) {
   const t = useT();
@@ -69,6 +74,12 @@ export function MyProfileMenu({
           icon={<SettingsIcon size={20} />}
           label={t('menu.settingsPrivacy')}
           onClick={onSettings}
+        />
+        <SheetItem
+          icon={<BlockIcon size={20} />}
+          label={ghostLook ? 'Look normal again' : 'Look like a deleted account'}
+          hint={ghostLook ? 'Others see you as deleted right now' : 'Just for fun. Nothing is deleted'}
+          onClick={onToggleGhost}
         />
         <SheetCancel onClick={onClose} />
       </div>

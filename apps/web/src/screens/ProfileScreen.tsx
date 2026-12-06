@@ -211,7 +211,13 @@ export function ProfileScreen() {
    * who this is and to ask to follow. Posts are also withheld by the database;
    * the rest is kept off this screen.
    */
-  const detailsHidden = !isSelf && locked !== false;
+  /*
+   * The joke setting: somebody who switched it on looks like a deleted account
+   * to everyone else - blank face, no cover, no badge, nothing counted. They
+   * still see their real profile, with a note saying what others see.
+   */
+  const ghost = !isSelf && Boolean(person?.ghostLook);
+  const detailsHidden = ghost || (!isSelf && locked !== false);
 
   useEffect(() => {
     if (!personId) return;
@@ -682,6 +688,18 @@ export function ProfileScreen() {
               <div className="flex items-end justify-between gap-3">
                 {/* `flex`, not `block`: an inline-flex child on a text baseline sits off centre. */}
                 <div className="flex">
+                  {ghost ? (
+                    <span
+                      role="img"
+                      aria-label="Deleted account"
+                      className="grid size-[104px] place-items-center rounded-full bg-ink/[0.08] text-text-tertiary ring-[3px] ring-surface"
+                    >
+                      <svg width="54" height="54" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+                        <circle cx="12" cy="8.5" r="4" />
+                        <path d="M4 20.5c0-4.2 3.6-6.5 8-6.5s8 2.3 8 6.5z" />
+                      </svg>
+                    </span>
+                  ) : (
                   <ProfileAvatar
                     name={person.displayName}
                     id={person.id}
@@ -703,6 +721,7 @@ export function ProfileScreen() {
                       })();
                     }}
                   />
+                  )}
                 </div>
 
                 {isSelf ? (
@@ -717,7 +736,7 @@ export function ProfileScreen() {
                     <EditIcon size={15} />
                     Edit profile
                   </Link>
-                ) : (
+                ) : ghost ? null : (
                   <FollowButton userId={person.id} name={person.displayName} tone="pill" className="mb-2" />
                 )}
               </div>
@@ -725,8 +744,12 @@ export function ProfileScreen() {
               {/* The page's one heading, now there is no bar above the card. */}
               <h1 className="mt-3 flex items-center gap-1.5 text-[24px] font-bold leading-tight tracking-[-0.045em] text-ink">
                 <span className="min-w-0 truncate">{person.displayName}</span>
-                <AchievementMark achievement={achievements.lead(person.id)} />
+                {!ghost && <AchievementMark achievement={achievements.lead(person.id)} />}
               </h1>
+
+              {isSelf && mine?.ghostLook && (
+                <p className="mt-1 text-[12.5px] text-text-tertiary">Others see this profile as a deleted account.</p>
+              )}
 
               {/* Two lines at most: a profile is an identity, not an information sheet. */}
               {!detailsHidden && person.bio && (
@@ -750,16 +773,16 @@ export function ProfileScreen() {
               {!detailsHidden && person.song && <ProfileSongCard song={person.song} className="mt-3" />}
 
               {locked === true ? null : (
-              <dl className={cn('mt-4 flex gap-4', detailsHidden && 'invisible')}>
-                <Stat label="Posts" value={stats?.posts} />
+              <dl className={cn('mt-4 flex gap-4', detailsHidden && !ghost && 'invisible')}>
+                <Stat label="Posts" value={ghost ? 0 : stats?.posts} />
                 <Stat
                   label="Friends"
-                  value={stats?.friends}
+                  value={ghost ? 0 : stats?.friends}
                   {...(isSelf ? { onOpen: () => setListing('friends') } : {})}
                 />
                 <Stat
                   label="Groups"
-                  value={stats?.groups}
+                  value={ghost ? 0 : stats?.groups}
                   {...(isSelf ? { onOpen: () => setListing('groups') } : {})}
                 />
               </dl>
@@ -923,6 +946,8 @@ export function ProfileScreen() {
                 Try again
               </Button>
             </div>
+          ) : ghost ? (
+            <PostsEmpty name={person.displayName} />
           ) : locked ? (
             <PrivatePosts name={person.displayName} />
           ) : !posts ? (
@@ -1000,6 +1025,11 @@ export function ProfileScreen() {
           onSettings={() => {
             setMenuOpen(false);
             navigate('/settings');
+          }}
+          ghostLook={Boolean(mine?.ghostLook)}
+          onToggleGhost={() => {
+            setMenuOpen(false);
+            void updateMine({ ghostLook: !mine?.ghostLook });
           }}
           onClose={() => setMenuOpen(false)}
         />

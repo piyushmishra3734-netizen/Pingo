@@ -79,6 +79,7 @@ function toProfile(row: ProfileRow): Profile {
     ...(row.location?.trim() ? { location: row.location } : {}),
     ...(row.song && typeof row.song.url === 'string' && row.song.url.startsWith('https://') ? { song: row.song } : {}),
     isPremium: row.is_premium ?? false,
+    ...(row.ghost_look ? { ghostLook: true } : {}),
     createdAt: Date.parse(row.created_at),
   };
 }
@@ -409,6 +410,7 @@ export class SupabaseProfileService implements ProfileService {
       const song = changes.song;
       patch.song = song ? { name: song.name.slice(0, 120), artist: song.artist.slice(0, 120), img: song.img, url: song.url, secs: Math.round(song.secs) } : null;
     }
+    if ('ghostLook' in changes) patch.ghost_look = Boolean(changes.ghostLook);
     if ('bannerOffset' in changes && changes.bannerOffset !== undefined) {
       // Clamped here as well as in the check constraint: a drag that overshoots
       // should land at the edge, not come back as a failed save.

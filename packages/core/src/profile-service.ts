@@ -60,6 +60,8 @@ export interface Profile {
    * decided yet.
    */
   isPremium: boolean;
+  /** Joke setting: others see this profile page as a deleted account. */
+  ghostLook?: boolean;
   createdAt: number;
 }
 
@@ -87,6 +89,7 @@ export interface ProfileDraft {
   location?: string;
   /** Present and undefined clears it, like the other optional fields. */
   song?: ProfileSong;
+  ghostLook?: boolean;
 }
 
 export type ProfileErrorCode =
