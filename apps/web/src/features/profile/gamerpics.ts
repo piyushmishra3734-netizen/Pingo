@@ -8,10 +8,11 @@
  *
  * Someone who chooses nothing is given `DEFAULT_PIC` when setup finishes.
  *
- * The pictures are our own art: square, at least 512 px, saved as
- * `<set>-NN.webp` (and `default.webp`) in `apps/web/public/pfp/`. A file never
- * changes under its name, because people's profiles point at it; a new
- * picture gets a new name.
+ * Art: DiceBear styles (dicebear.com) on PINGO gradients. Bots by Pablo
+ * Stanley (free for commercial use); Crew by Ashley Seo, Heroes by Lisa
+ * Wischofsky and Mood by Davis Uche (CC BY 4.0, credited under the picker);
+ * Sketch by Zoish (CC0). Files are `<set>-NN.webp` in `apps/web/public/pfp/`.
+ * A file never changes under its name, because profiles point at it.
  */
 
 const ORIGIN = 'https://pingochat.xyz';
@@ -37,7 +38,7 @@ export const PIC_SETS: PicSet[] = [
 ];
 
 /** A credit line under the picker, if the art ever needs one. */
-export const PIC_CREDIT = '';
+export const PIC_CREDIT = 'Art from DiceBear by Pablo Stanley, Ashley Seo, Lisa Wischofsky, Zoish and Davis Uche (CC BY 4.0 where noted).';
 
 /** Whether a profile picture is one of these rather than an uploaded photo. */
 export function isPresetPic(url: string | undefined): boolean {
