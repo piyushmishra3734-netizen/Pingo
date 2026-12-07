@@ -12,7 +12,8 @@
  *
  * The art is PINGO's own. A file never changes under its name, because
  * profiles point at it: a new picture gets a new name, and a new set of them
- * a new folder. The first set (the files straight under `/pfp/`) is no longer
+ * a new folder. (`crew-01` is not used: an edge cache once kept the wrong
+ * answer under that name, so the picture is `crew-12` instead.) The first set (the files straight under `/pfp/`) is no longer
  * offered but stays served, so anyone who chose one keeps it.
  */
 
@@ -20,7 +21,7 @@ const ORIGIN = 'https://pingochat.xyz';
 
 export const picUrl = (name: string) => `${ORIGIN}/pfp/2/${name}.webp`;
 
-const many = (set: string, n: number) => Array.from({ length: n }, (_, i) => picUrl(`${set}-${String(i + 1).padStart(2, '0')}`));
+const many = (set: string, n: number, from = 1) => Array.from({ length: n }, (_, i) => picUrl(`${set}-${String(i + from).padStart(2, '0')}`));
 
 /**
  * Every picture, as one reel. The files keep their set in their name, but the
@@ -33,7 +34,7 @@ function deal(...groups: string[][]): string[] {
   return out;
 }
 
-export const PICS: string[] = deal([picUrl('default'), ...many('crew', 11)], many('vibes', 8), many('animals', 5), many('fantasy', 5));
+export const PICS: string[] = deal([picUrl('default'), ...many('crew', 11, 2)], many('vibes', 8), many('animals', 5), many('fantasy', 5));
 
 /** Any one of them, for someone who has not chosen. */
 export function randomPic(): string {
