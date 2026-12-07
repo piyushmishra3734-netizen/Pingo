@@ -1366,3 +1366,21 @@ video {
 .lock-shake { animation: lock-shake 380ms ease-in-out; }
 @media (prefers-reduced-motion: reduce) { .lock-shake { animation: none; } }
 
+
+/* Profile picture reel: the room's colour fades to the middle picture, its set name rises in. */
+.pic-glow {
+  animation: pic-glow 420ms ease-out both;
+  opacity: 0.55;
+}
+@keyframes pic-glow {
+  from { opacity: 0; }
+}
+.pic-label {
+  animation: pic-label 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes pic-label {
+  from { opacity: 0; transform: translateY(6px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pic-glow, .pic-label { animation: none; }
+}

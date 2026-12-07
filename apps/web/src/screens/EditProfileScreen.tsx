@@ -5,15 +5,15 @@ import { Sheet } from '../components/Sheet.js';
 import { ChatMusicPicker } from '../features/music/ChatMusicPicker.js';
 import { ProfileSongCard } from '../features/music/ProfileSongCard.js';
 import { Avatar, Button, CameraIcon, TextField, TrashIcon, cn } from '@pingo/ui';
-import { AtSign, Briefcase, ImagePlus, MapPin } from 'lucide-react';
+import { AtSign, Briefcase, MapPin } from 'lucide-react';
 import { useMemo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { ScreenHeader } from '../components/ScreenHeader.js';
 import { useT } from '../features/i18n/useT.js';
 import { AvatarPhotoEditor } from '../features/profile/AvatarPhotoEditor.js';
-import { DEFAULT_PIC } from '../features/profile/gamerpics.js';
-import { PicPicker } from '../features/profile/PicPicker.js';
+import { DEFAULT_PIC, isPresetPic } from '../features/profile/gamerpics.js';
+import { PicCarousel } from '../features/profile/PicCarousel.js';
 import { ProfileCover } from '../features/profile/ProfileCover.js';
 import { CoverEditor } from '../features/profile/CoverEditor.js';
 import { prepareCover } from '../features/profile/cover-gif.js';
@@ -619,26 +619,26 @@ export function EditProfileScreen() {
 
         {picSheet && (
           <Sheet title="Profile picture" onClose={() => setPicSheet(false)}>
-            <div className="flex flex-col gap-4 pt-2">
-              <button
-                type="button"
-                onClick={() => {
+            <div className="flex flex-col gap-4 overflow-hidden pt-1">
+              <PicCarousel
+                value={shownAvatar}
+                ownPhoto={(preview ?? (profile.avatarUrl && !isPresetPic(profile.avatarUrl) ? profile.avatarUrl : undefined))}
+                onUpload={() => {
                   setPicSheet(false);
                   fileRef.current?.click();
                 }}
-                className="focus-ring flex h-12 items-center justify-center gap-2 rounded-full bg-sunken text-body font-semibold text-ink active:scale-[0.99]"
-              >
-                <ImagePlus size={18} aria-hidden /> Upload your own photo
-              </button>
-              <PicPicker
-                value={shownAvatar}
                 onPick={(url) => {
-                  setPreset(url);
-                  setPhoto(undefined);
+                  if (url === preview || url === profile.avatarUrl) {
+                    setPreset(undefined);
+                  } else {
+                    setPreset(url);
+                  }
                   setRemovePhoto(false);
-                  setPicSheet(false);
                 }}
               />
+              <Button variant="primary" className="h-12 w-full rounded-full" onClick={() => setPicSheet(false)}>
+                Done
+              </Button>
             </div>
           </Sheet>
         )}

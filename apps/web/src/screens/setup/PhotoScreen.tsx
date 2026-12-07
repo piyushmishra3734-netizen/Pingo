@@ -1,13 +1,14 @@
 import { useProfile } from '@pingo/core';
-import { Avatar, Button, PingoDot } from '@pingo/ui';
+import { Button } from '@pingo/ui';
+import { Camera } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { AuthMessage, AuthScreen } from '../../features/auth/AuthScreen.js';
 import { useT } from '../../features/i18n/useT.js';
 import { AvatarPhotoEditor } from '../../features/profile/AvatarPhotoEditor.js';
-import { DEFAULT_PIC } from '../../features/profile/gamerpics.js';
-import { PicPicker } from '../../features/profile/PicPicker.js';
+import { DEFAULT_PIC, isPresetPic } from '../../features/profile/gamerpics.js';
+import { PicCarousel } from '../../features/profile/PicCarousel.js';
 import { SETUP_PROGRESS } from './progress.js';
 import { canEditGif, isGif, prepareAvatarGif } from '../../features/profile/avatar-gif.js';
 
@@ -174,46 +175,27 @@ export function PhotoScreen() {
         }
       >
         <div className="flex flex-col items-center">
-          <div className="relative">
-            <Avatar
-              name={profile?.displayName ?? 'PINGO'}
-              id={profile?.id}
-              src={preview}
-              size="2xl"
-            />
-            {uploading && (
-              <span className="absolute inset-0 grid place-items-center rounded-full bg-surface/70">
-                <PingoDot state="loading" size={7} label="Uploading" />
-              </span>
-            )}
-          </div>
-
-          <p className="mt-6 max-w-[19rem] text-center text-body text-text-secondary">
-            Pick a picture, or add your own photo.
+          <p className="max-w-[19rem] text-center text-body text-text-secondary">
+            Swipe to choose your look, or add your own photo.
           </p>
 
-          <PicPicker value={preview} onPick={(url) => void pickPreset(url)} className="mt-6" />
+          <PicCarousel
+            value={preview}
+            onPick={(url) => void pickPreset(url)}
+            ownPhoto={preview && !isPresetPic(preview) ? preview : undefined}
+            onUpload={() => galleryRef.current?.click()}
+            busy={uploading}
+            className="mt-4"
+          />
 
-          <div className="mt-6 flex w-full flex-col gap-3">
-            <Button
-              variant="secondary"
-              size="lg"
-              block
-              disabled={uploading}
-              onClick={() => cameraRef.current?.click()}
-            >
-              Take Photo
-            </Button>
-            <Button
-              variant="secondary"
-              size="lg"
-              block
-              disabled={uploading}
-              onClick={() => galleryRef.current?.click()}
-            >
-              Upload your own
-            </Button>
-          </div>
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => cameraRef.current?.click()}
+            className="focus-ring mt-4 flex h-10 items-center gap-2 rounded-full bg-sunken px-4 text-[14px] font-semibold text-ink active:scale-[0.98] disabled:opacity-50"
+          >
+            <Camera size={16} aria-hidden /> Take a photo
+          </button>
 
           <input
             ref={cameraRef}
