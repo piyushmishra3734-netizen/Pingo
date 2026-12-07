@@ -5,13 +5,15 @@ import { Sheet } from '../components/Sheet.js';
 import { ChatMusicPicker } from '../features/music/ChatMusicPicker.js';
 import { ProfileSongCard } from '../features/music/ProfileSongCard.js';
 import { Avatar, Button, CameraIcon, TextField, TrashIcon, cn } from '@pingo/ui';
-import { AtSign, Briefcase, MapPin } from 'lucide-react';
+import { AtSign, Briefcase, ImagePlus, MapPin } from 'lucide-react';
 import { useMemo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { ScreenHeader } from '../components/ScreenHeader.js';
 import { useT } from '../features/i18n/useT.js';
 import { AvatarPhotoEditor } from '../features/profile/AvatarPhotoEditor.js';
+import { DEFAULT_PIC } from '../features/profile/gamerpics.js';
+import { PicPicker } from '../features/profile/PicPicker.js';
 import { ProfileCover } from '../features/profile/ProfileCover.js';
 import { CoverEditor } from '../features/profile/CoverEditor.js';
 import { prepareCover } from '../features/profile/cover-gif.js';
@@ -68,6 +70,9 @@ export function EditProfileScreen() {
   /** Cropped file from the editor, held until form Save so nothing uploads early. */
   const [photo, setPhoto] = useState<File>();
   const [removePhoto, setRemovePhoto] = useState(false);
+  /** A preset picture, staged like a photo. */
+  const [preset, setPreset] = useState<string>();
+  const [picSheet, setPicSheet] = useState(false);
   /** Object URL for the file currently open in the crop editor. */
   const [editorSrc, setEditorSrc] = useState<string>();
   // The GIF being framed in the editor, when the picked photo is one.
@@ -212,7 +217,9 @@ export function EditProfileScreen() {
 
     try {
       let avatarUrl: string | null | undefined;
-      if (removePhoto) avatarUrl = null;
+      // Removing a photo puts the default picture back: nobody is left without a face.
+      if (removePhoto) avatarUrl = DEFAULT_PIC;
+      else if (preset) avatarUrl = preset;
       else if (photo) avatarUrl = await service.uploadAvatar(photo);
 
       let bannerUrl: string | undefined;
@@ -257,8 +264,8 @@ export function EditProfileScreen() {
     );
   }
 
-  const shownAvatar = removePhoto ? undefined : (preview ?? profile.avatarUrl);
-  const hasPhoto = Boolean(shownAvatar);
+  const shownAvatar = removePhoto ? DEFAULT_PIC : (preset ?? preview ?? profile.avatarUrl);
+  const hasPhoto = Boolean(shownAvatar) && shownAvatar !== DEFAULT_PIC;
   const shownName = displayName.trim() || 'Your name';
 
   return (
@@ -272,12 +279,14 @@ export function EditProfileScreen() {
           onSave={(file) => {
             // Editor flashes a tick then calls onCancel to unmount.
             setPhoto(file);
+            setPreset(undefined);
             setRemovePhoto(false);
           }}
           {...(profile.avatarUrl || photo
             ? {
                 onRemove: () => {
                   setPhoto(undefined);
+                  setPreset(undefined);
                   setRemovePhoto(true);
                 },
               }
@@ -328,8 +337,8 @@ export function EditProfileScreen() {
               <div className="flex items-end justify-between gap-3">
                 <button
                   type="button"
-                  onClick={() => fileRef.current?.click()}
-                  aria-label={hasPhoto ? 'Change photo' : 'Add photo'}
+                  onClick={() => setPicSheet(true)}
+                  aria-label="Change picture"
                   className="focus-ring relative inline-flex rounded-full ring-[3px] ring-surface transition-transform duration-instant active:scale-[0.97]"
                 >
                   <Avatar name={shownName} id={profile.id} src={shownAvatar} size="hero" />
@@ -343,6 +352,7 @@ export function EditProfileScreen() {
                     type="button"
                     onClick={() => {
                       setPhoto(undefined);
+                      setPreset(undefined);
                       setRemovePhoto(true);
                     }}
                     className={cn(
@@ -352,7 +362,7 @@ export function EditProfileScreen() {
                     )}
                   >
                     <TrashIcon size={14} />
-                    Remove photo
+                    Remove picture
                   </button>
                 )}
               </div>
@@ -606,6 +616,32 @@ export function EditProfileScreen() {
             </button>
           )}
         </section>
+
+        {picSheet && (
+          <Sheet title="Profile picture" onClose={() => setPicSheet(false)}>
+            <div className="flex flex-col gap-4 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPicSheet(false);
+                  fileRef.current?.click();
+                }}
+                className="focus-ring flex h-12 items-center justify-center gap-2 rounded-full bg-sunken text-body font-semibold text-ink active:scale-[0.99]"
+              >
+                <ImagePlus size={18} aria-hidden /> Upload your own photo
+              </button>
+              <PicPicker
+                value={shownAvatar}
+                onPick={(url) => {
+                  setPreset(url);
+                  setPhoto(undefined);
+                  setRemovePhoto(false);
+                  setPicSheet(false);
+                }}
+              />
+            </div>
+          </Sheet>
+        )}
 
         {songPicker && (
           <Sheet title="Profile song" onClose={() => setSongPicker(false)}>

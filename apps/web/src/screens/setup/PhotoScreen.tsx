@@ -6,6 +6,8 @@ import { useNavigate } from 'react-router-dom';
 import { AuthMessage, AuthScreen } from '../../features/auth/AuthScreen.js';
 import { useT } from '../../features/i18n/useT.js';
 import { AvatarPhotoEditor } from '../../features/profile/AvatarPhotoEditor.js';
+import { DEFAULT_PIC } from '../../features/profile/gamerpics.js';
+import { PicPicker } from '../../features/profile/PicPicker.js';
 import { SETUP_PROGRESS } from './progress.js';
 import { canEditGif, isGif, prepareAvatarGif } from '../../features/profile/avatar-gif.js';
 
@@ -101,7 +103,28 @@ export function PhotoScreen() {
     }
   };
 
-  const next = () => navigate('/setup/permissions', { replace: true });
+  /** A preset is only an address: it is saved on the tap, nothing goes up. */
+  const pickPreset = async (url: string) => {
+    const before = preview;
+    setPreview(url);
+    setError(undefined);
+    try {
+      await update({ avatarUrl: url });
+    } catch {
+      setPreview(before);
+      setError("Couldn't save that picture. Try again.");
+    }
+  };
+
+  /** Nobody leaves setup without a face: no choice means the default picture. */
+  const next = async () => {
+    if (!preview && !profile?.avatarUrl) {
+      setUploading(true);
+      await update({ avatarUrl: DEFAULT_PIC }).catch(() => undefined);
+      setUploading(false);
+    }
+    navigate('/setup/permissions', { replace: true });
+  };
 
   return (
     <>
@@ -141,10 +164,10 @@ export function PhotoScreen() {
         message={error && <AuthMessage>{error}</AuthMessage>}
         footer={
           <div className="flex flex-col gap-3">
-            <Button variant="primary" size="lg" block onClick={next} disabled={uploading}>
+            <Button variant="primary" size="lg" block onClick={() => void next()} disabled={uploading}>
               Continue
             </Button>
-            <Button variant="text" size="lg" block onClick={next} disabled={uploading}>
+            <Button variant="text" size="lg" block onClick={() => void next()} disabled={uploading}>
               Skip
             </Button>
           </div>
@@ -166,10 +189,12 @@ export function PhotoScreen() {
           </div>
 
           <p className="mt-6 max-w-[19rem] text-center text-body text-text-secondary">
-            Add a photo, or keep your monogram. It looks good.
+            Pick a picture, or add your own photo.
           </p>
 
-          <div className="mt-7 flex w-full flex-col gap-3">
+          <PicPicker value={preview} onPick={(url) => void pickPreset(url)} className="mt-6" />
+
+          <div className="mt-6 flex w-full flex-col gap-3">
             <Button
               variant="secondary"
               size="lg"
@@ -186,7 +211,7 @@ export function PhotoScreen() {
               disabled={uploading}
               onClick={() => galleryRef.current?.click()}
             >
-              Choose Gallery
+              Upload your own
             </Button>
           </div>
 
