@@ -12,8 +12,14 @@
  *
  * The art is PINGO's own. A file never changes under its name, because
  * profiles point at it: a new picture gets a new name, and a new set of them
- * a new folder. (`crew-01` is not used: an edge cache once kept the wrong
- * answer under that name, so the picture is `crew-12` instead.) The first set (the files straight under `/pfp/`) is no longer
+ * a new folder.
+ *
+ * `crew-01` and `crew-12` are never used: each was asked for on the live
+ * domain before its deploy reached it, and the edge kept the page it got
+ * instead (the year-long cache below applies to whatever answers). The
+ * picture lives on as `crew-13`. Check a new file on the deploy's preview
+ * address, or with a `?v=` on the live one, never the bare live address.
+ * The first set (the files straight under `/pfp/`) is no longer
  * offered but stays served, so anyone who chose one keeps it.
  */
 
@@ -34,7 +40,7 @@ function deal(...groups: string[][]): string[] {
   return out;
 }
 
-export const PICS: string[] = deal([picUrl('default'), ...many('crew', 11, 2)], many('vibes', 8), many('animals', 5), many('fantasy', 5));
+export const PICS: string[] = deal([picUrl('default'), ...many('crew', 10, 2), picUrl('crew-13')], many('vibes', 8), many('animals', 5), many('fantasy', 5));
 
 /** Any one of them, for someone who has not chosen. */
 export function randomPic(): string {
