@@ -176,7 +176,7 @@ export function PhotoScreen() {
       >
         <div className="flex flex-col items-center">
           <p className="max-w-[19rem] text-center text-body text-text-secondary">
-            Swipe to choose your look, or add your own photo.
+            Pick one. You can change it later.
           </p>
 
           <PicCarousel

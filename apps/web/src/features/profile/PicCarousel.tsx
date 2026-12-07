@@ -1,5 +1,5 @@
 import { cn } from '@pingo/ui';
-import { ChevronLeft, ChevronRight, ImagePlus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { PICS } from './gamerpics.js';
@@ -7,9 +7,8 @@ import { PICS } from './gamerpics.js';
 /**
  * The picture chooser: one long reel, the picture in the middle is the one you
  * wear. Scroll (or swipe, or the arrows, or the keyboard) and the reel snaps;
- * the middle picture grows, the rest shrink and fade along a shallow arc, and
- * a faint wash of the middle picture's colour sits behind it. No sets, no
- * names, no counters: just the pictures.
+ * the middle picture grows and the rest shrink and fade. No sets, no names,
+ * no counters, no effects: just the pictures.
  *
  * ## Why the transforms are written by hand
  *
@@ -89,8 +88,7 @@ export function PicCarousel({
       const near = Math.min(d, 1);
       const far = Math.max(0, d - 1);
       const scale = BIG - (BIG - 0.94) * near - 0.14 * far;
-      const lift = d * d * 7;
-      node.style.transform = `translate3d(0, ${lift}px, 0) scale(${scale})`;
+      node.style.transform = `scale(${scale})`;
       node.style.opacity = String(Math.max(0, 1 - 0.38 * near - 0.22 * far));
       node.style.zIndex = String(100 - Math.round(d * 10));
     });
@@ -147,26 +145,9 @@ export function PicCarousel({
   }, []);
 
   const current = slots[center];
-  const glow = current?.url;
 
   return (
     <div className={cn('relative flex w-full flex-col items-center', className)}>
-      {/* The room takes the middle picture's colour. */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-x-[-16px] -top-6 h-[280px] overflow-hidden"
-        style={{ maskImage: 'radial-gradient(closest-side, #000 55%, transparent)', WebkitMaskImage: 'radial-gradient(closest-side, #000 55%, transparent)' }}
-      >
-        {glow && (
-          <img
-            key={glow}
-            src={glow}
-            alt=""
-            className="pic-glow absolute left-1/2 top-1/2 size-[240px] -translate-x-1/2 -translate-y-1/2 rounded-full object-cover blur-[64px]"
-          />
-        )}
-      </div>
-
       <div className="relative w-full">
         <div
           ref={reel}
@@ -184,7 +165,7 @@ export function PicCarousel({
               goTo(centerRef.current - 1);
             }
           }}
-          className="flex h-[230px] snap-x outline-none snap-mandatory items-center overflow-x-auto overscroll-x-contain rounded-[28px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="flex h-[170px] snap-x outline-none snap-mandatory items-center overflow-x-auto overscroll-x-contain rounded-[28px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           style={{ gap: GAP, paddingInline: `calc(50% - ${ITEM / 2}px)` }}
         >
           {slots.map((slot, i) => {
@@ -204,12 +185,12 @@ export function PicCarousel({
                   if (slot.kind === 'upload' && on) onUpload?.();
                   else if (!on) goTo(i);
                 }}
-                className="relative shrink-0 snap-center rounded-full outline-none will-change-transform [transition:box-shadow_200ms]"
+                className="relative shrink-0 snap-center rounded-full outline-none will-change-transform"
                 style={{ width: ITEM, height: ITEM }}
               >
                 {slot.kind === 'upload' ? (
-                  <span className="grid size-full place-items-center rounded-full border-2 border-dashed border-line-strong bg-surface text-text-secondary">
-                    <ImagePlus size={30} strokeWidth={1.75} aria-hidden />
+                  <span className="grid size-full place-items-center rounded-full bg-sunken text-text-secondary">
+                    <Plus size={28} strokeWidth={2} aria-hidden />
                   </span>
                 ) : (
                   <img
@@ -221,14 +202,6 @@ export function PicCarousel({
                     className="size-full rounded-full bg-sunken object-cover"
                   />
                 )}
-                <span
-                  aria-hidden
-                  className={cn(
-                    'pointer-events-none absolute -inset-[3px] rounded-full ring-[2.5px] ring-white/90 transition-opacity duration-200',
-                    'shadow-[0_10px_28px_rgba(16,17,20,0.28)]',
-                    on && slot.kind !== 'upload' ? 'opacity-100' : 'opacity-0',
-                  )}
-                />
                 {busy && on && slot.kind === 'own' && (
                   <span className="absolute inset-0 grid place-items-center rounded-full bg-black/35">
                     <span className="size-6 animate-spin rounded-full border-[2.5px] border-white/80 border-t-transparent" />
@@ -244,7 +217,7 @@ export function PicCarousel({
           aria-label="Previous picture"
           onClick={() => goTo(centerRef.current - 1)}
           disabled={center === 0}
-          className="focus-ring absolute left-1 top-1/2 [@media(pointer:coarse)]:hidden grid size-10 -translate-y-1/2 place-items-center rounded-full bg-surface/80 text-ink shadow-sm ring-1 ring-line backdrop-blur-md transition-opacity active:scale-95 disabled:opacity-0"
+          className="focus-ring absolute left-1 top-1/2 [@media(pointer:coarse)]:hidden grid size-10 -translate-y-1/2 place-items-center rounded-full bg-sunken text-ink transition-opacity active:scale-95 disabled:opacity-0"
         >
           <ChevronLeft size={20} aria-hidden />
         </button>
@@ -253,14 +226,12 @@ export function PicCarousel({
           aria-label="Next picture"
           onClick={() => goTo(centerRef.current + 1)}
           disabled={center === slots.length - 1}
-          className="focus-ring absolute right-1 top-1/2 [@media(pointer:coarse)]:hidden grid size-10 -translate-y-1/2 place-items-center rounded-full bg-surface/80 text-ink shadow-sm ring-1 ring-line backdrop-blur-md transition-opacity active:scale-95 disabled:opacity-0"
+          className="focus-ring absolute right-1 top-1/2 [@media(pointer:coarse)]:hidden grid size-10 -translate-y-1/2 place-items-center rounded-full bg-sunken text-ink transition-opacity active:scale-95 disabled:opacity-0"
         >
           <ChevronRight size={20} aria-hidden />
         </button>
       </div>
 
-      {/* Only the upload tile needs a word; every picture speaks for itself. */}
-      <p className="h-5 text-[13px] font-medium text-text-tertiary">{current?.kind === 'upload' ? 'Tap to add your photo' : ''}</p>
     </div>
   );
 }

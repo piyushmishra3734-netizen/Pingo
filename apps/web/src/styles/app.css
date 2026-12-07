@@ -1094,7 +1094,7 @@ video {
   vertical-align: -2px;
   border-radius: 2px;
   background: currentColor;
-  opacity: 0.32;
+  opacity: 0.55;
   animation: ai-caret 0.9s steps(2, start) infinite;
 }
 @keyframes ai-caret {
@@ -1366,15 +1366,3 @@ video {
 .lock-shake { animation: lock-shake 380ms ease-in-out; }
 @media (prefers-reduced-motion: reduce) { .lock-shake { animation: none; } }
 
-
-/* Profile picture reel: a faint wash of the middle picture's colour fades in behind it. */
-.pic-glow {
-  animation: pic-glow 420ms ease-out both;
-  opacity: 0.32;
-}
-@keyframes pic-glow {
-  from { opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .pic-glow { animation: none; }
-}
