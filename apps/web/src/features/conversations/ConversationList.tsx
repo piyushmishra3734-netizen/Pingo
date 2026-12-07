@@ -1,9 +1,10 @@
 import { LockedChatsRow } from '../lock/LockedChatsRow.js';
-import { usePullToOpenLocked } from '../lock/usePullToOpenLocked.js';
+import { usePullToRevealLocked } from '../lock/usePullToRevealLocked.js';
 import { PinGate } from '../lock/PinGate.js';
 import { hasPin, loadLocks, lockChats, useLockedIds } from '../lock/lock-store.js';
 import { ActivityTopPop } from '../notifications/ActivityTopPop.js';
-import { EllipsisVertical, Gamepad2, Lock, Search } from 'lucide-react';
+import { DesktopNotifyBanner } from '../notifications/DesktopNotifyBanner.js';
+import { EllipsisVertical, Search } from 'lucide-react';
 import {
   conversationFilterLabels,
   conversationFilters,
@@ -48,6 +49,7 @@ import { ChatListBody, ChatListEmpty } from './ChatListBody.js';
 import { ChatListsSheet } from './ChatListsSheet.js';
 import { DeleteChatSheet } from './DeleteChatSheet.js';
 import { MuteSheet } from './MuteSheet.js';
+import { isInbuiltAi } from './inbuilt-chat.js';
 import { NewChatMenu } from './NewChatMenu.js';
 import { SelectionBar, SelectionMenuItem } from './SelectionBar.js';
 import { useConversationActions } from './useConversationActions.js';
@@ -114,8 +116,11 @@ export function ConversationList({
   const { groups: storyGroups, uploading: storyUploading } = useStories();
   const navigate = useNavigate();
   const scrollerRef = useRef<HTMLDivElement>(null);
-  // Pull the list down from the top to open Locked chats (only while something is locked).
-  const { pull, armed } = usePullToOpenLocked(scrollerRef, lockedIds.size > 0, () => navigate('/chats/locked'));
+  /*
+   * Locked chats are hidden: pulling the list down from its top reveals their
+   * row, WhatsApp's way (only while something is locked).
+   */
+  const lockedReveal = usePullToRevealLocked(scrollerRef, lockedIds.size > 0);
   const searchRef = useRef<HTMLInputElement>(null);
   // Search is the header's icon now; the field shows while it is open or holds a query.
   const [searchOpen, setSearchOpen] = useState(false);
@@ -394,18 +399,6 @@ export function ConversationList({
           setFolded(rail > 0 && event.currentTarget.scrollTop > rail * 0.55);
         }}
       >
-      {pull > 0 && (
-        // The gap the finger opens, with the lock in it. It says what letting go does, nothing else:
-        // not how many chats, not whose.
-        <div
-          aria-hidden
-          style={{ height: pull }}
-          className="flex shrink-0 items-end justify-center gap-2 overflow-hidden pb-2 text-[13px] font-medium text-text-secondary"
-        >
-          <Lock size={16} strokeWidth={2} className={cn('transition-transform duration-instant ease-standard', armed && 'scale-110 text-brand')} />
-          <span className={cn(armed && 'text-brand')}>{armed ? 'Release for Locked chats' : 'Pull for Locked chats'}</span>
-        </div>
-      )}
       <header
         ref={headerRef}
         className={cn(
@@ -448,21 +441,24 @@ export function ConversationList({
                   label={t('select.addList')}
                   onSelect={() => setListsFor(selected.map((c) => c.id))}
                 />
-                <SelectionMenuItem
-                  label={allMuted ? t('select.unmute') : t('select.mute')}
-                  onSelect={() => {
-                    if (!allMuted) {
-                      // Muting asks *how long* rather than whether, which is a
-                      // sheet of its own.
-                      setMuting(selected);
-                      return;
-                    }
-                    void (async () => {
-                      const go = await confirmUnmute(selected.length, only?.title);
-                      if (go) andClose(actions.mute(selected.map((c) => c.id), null));
-                    })();
-                  }}
-                />
+                {/* PINGO AI is a built-in tool: a selection that includes it cannot be muted. */}
+                {(allMuted || !selected.some((c) => !c.muted && isInbuiltAi(c))) && (
+                  <SelectionMenuItem
+                    label={allMuted ? t('select.unmute') : t('select.mute')}
+                    onSelect={() => {
+                      if (!allMuted) {
+                        // Muting asks *how long* rather than whether, which is a
+                        // sheet of its own.
+                        setMuting(selected);
+                        return;
+                      }
+                      void (async () => {
+                        const go = await confirmUnmute(selected.length, only?.title);
+                        if (go) andClose(actions.mute(selected.map((c) => c.id), null));
+                      })();
+                    }}
+                  />
+                )}
                 <SelectionMenuItem
                   label="Lock chat"
                   onSelect={() => {
@@ -675,7 +671,7 @@ export function ConversationList({
                       onCreate={() => setCreating(true)}
                       onManageMine={() => setManagingStory(true)}
                       uploading={storyUploading > 0}
-                      extra={<ArcadeCircle onOpen={() => navigate('/arcade')} />}
+                      extra={<ComingSoonCircle />}
                       notes={notes}
                       onNoteMine={() => setWritingNote(true)}
                       onNoteOther={setViewingNote}
@@ -805,8 +801,25 @@ export function ConversationList({
                   {...(journey.nextBadge ? { next: journey.nextBadge } : {})}
                   className="mt-1"
                 />
+                <DesktopNotifyBanner />
                 {lockedIds.size > 0 && (
-                  <LockedChatsRow count={lockedIds.size} onOpen={() => navigate('/chats/locked')} />
+                  // Height 0 until pulled open; see usePullToRevealLocked.
+                  <div
+                    ref={lockedReveal.boxRef}
+                    className="h-0 overflow-hidden"
+                    aria-hidden={!lockedReveal.revealed}
+                    inert={!lockedReveal.revealed}
+                  >
+                    <div ref={lockedReveal.rowRef} className="origin-top opacity-0 will-change-transform">
+                      <LockedChatsRow
+                        count={lockedIds.size}
+                        onOpen={() => {
+                          lockedReveal.hide();
+                          navigate('/chats/locked');
+                        }}
+                      />
+                    </div>
+                  </div>
                 )}
               </div>
             ) : undefined
@@ -1032,36 +1045,48 @@ function FolderTab({
   );
 }
 
+/** The phone test build of the game (iPhone Safari testers; Android testers get the app). */
+// ?mobile=1: the phone asset set even where the device check is unsure (iPadOS reports itself as a Mac)
+const LAST_STITCH_URL = 'https://last-stitch.dubesminecraft.workers.dev/game/?mobile=1';
+
+/** iPhone / iPad, including iPadOS that reports itself as a Mac. */
+function isAppleMobile(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
 /**
- * The Arcade, in the seat beside your own story.
- *
- * Shaped like a story circle so the rail reads as one row, with a small note
- * on top where a note would sit. It says "Play" rather than a count: nothing
- * yet tells the app how many friends are in the Arcade, and a number it made
- * up would be the first thing somebody noticed was wrong.
+ * The seat beside your own story, where the Arcade used to be: "The Last
+ * Stitch". On iPhone and iPad it is the door to the test build (opens the game
+ * in Safari); everywhere else it is still a "coming soon" teaser. The Arcade
+ * itself stays closed (see `/arcade` in App.tsx).
  */
-function ArcadeCircle({ onOpen }: { onOpen: () => void }) {
+function ComingSoonCircle() {
+  const playable = isAppleMobile();
+  const Tag = playable ? 'a' : 'div';
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      aria-label="PINGO Arcade"
-      className={cn(
-        'relative flex w-[74px] shrink-0 flex-col items-center gap-[5px] rounded-xl',
-        'focus-ring transition-transform duration-[160ms] ease-standard active:scale-[0.96]',
-      )}
+    <Tag
+      {...(playable
+        ? { href: LAST_STITCH_URL, target: '_blank', rel: 'noopener', 'aria-label': 'Play The Last Stitch (test)' }
+        : { role: 'img', 'aria-label': 'The Last Stitch, coming soon' })}
+      className="focus-ring relative flex w-[74px] shrink-0 select-none flex-col items-center gap-[5px] rounded-xl"
     >
-      <span className="absolute top-0 left-1/2 z-[1] -translate-x-1/2 -translate-y-1.5 rounded-full bg-surface px-2 py-0.5 text-[10px] font-bold text-ink shadow-md">
-        Play
+      <span className="absolute top-0 left-1/2 z-[1] -translate-x-1/2 -translate-y-1.5 whitespace-nowrap rounded-full bg-surface px-2 py-0.5 text-[10px] font-bold text-ink shadow-md">
+        {playable ? 'Play' : 'Soon'}
       </span>
-      <span className="bg-sweep-ring grid size-[70px] place-items-center rounded-full p-[3px]">
-        <span className="bg-sweep grid size-full place-items-center rounded-full border-[3px] border-page text-white">
-          <Gamepad2 size={26} strokeWidth={1.9} aria-hidden />
-        </span>
+      <span className="grid size-[70px] place-items-center rounded-full bg-[linear-gradient(135deg,#7a0d12,#2a0507)] p-[3px]">
+        <img
+          src="/coming-soon/the-last-stitch.webp"
+          alt=""
+          width={64}
+          height={64}
+          draggable={false}
+          className="size-full rounded-full border-[3px] border-page bg-black object-cover"
+        />
       </span>
       <span className="w-full truncate text-center text-[12px] text-ink">
-        Arcade
+        {playable ? 'Last Stitch' : 'Coming soon'}
       </span>
-    </button>
+    </Tag>
   );
 }

@@ -44,7 +44,7 @@ import type { PingoSupabaseClient } from './client.js';
  */
 export type { ChatActivity } from '@pingo/core';
 import { customLastSeen } from '../../features/presence/status.js';
-import type { ChatActivity } from '@pingo/core';
+import type { ChatActivity, LiveDrawLink, LiveDrawPacket } from '@pingo/core';
 
 /**
  * How long a typing signal stands before it is assumed stale.
@@ -82,9 +82,10 @@ export class PresenceHub {
 
   /** Per conversation: who is doing what, and when their signal expires. */
   #typists = new Map<string, Map<UserId, { until: number; kind: ChatActivity }>>();
-  #sweeper: ReturnType<typeof setInterval> | undefined;
-  /** The last tick of the sweeper: it stops when the app is suspended, which is how a long absence shows. */
-  #lastTick = Date.now();
+  /** One timer, set for the next signal to expire - none at all while nobody is typing. */
+  #sweeper: ReturnType<typeof setTimeout> | undefined;
+  /** When the app last went to the back (hidden, or the Android app paused); cleared on resume. */
+  #awayAt: number | undefined;
   #lastSent = new Map<string, number>();
   /** Per conversation and kind: a "still typing" waiting for the throttle to open. */
   #trailing = new Map<string, ReturnType<typeof setTimeout>>();
@@ -175,7 +176,6 @@ export class PresenceHub {
     });
 
     this.#presence = channel;
-    this.#startSweeper();
 
     /*
      * The switch can be thrown while this is running.
@@ -215,6 +215,7 @@ export class PresenceHub {
   };
 
   #onAway = (): void => {
+    this.#awayAt ??= Date.now();
     void this.#presence?.untrack();
   };
 
@@ -299,6 +300,12 @@ export class PresenceHub {
         }
         this.#typists.set(conversationId, map);
         this.#publish(conversationId);
+        this.#scheduleSweep();
+      })
+      .on('broadcast', { event: 'draw' }, ({ payload }) => {
+        const packet = payload as LiveDrawPacket | undefined;
+        if (!packet || packet.u === this.#userId) return;
+        for (const listener of this.#drawListeners.get(conversationId) ?? []) listener(packet);
       })
       .on('broadcast', { event: 'read' }, ({ payload }) => {
         const { userId, upTo } = payload as { userId: UserId; upTo?: number };
@@ -372,6 +379,38 @@ export class PresenceHub {
     });
   }
 
+  #drawListeners = new Map<string, Set<(packet: LiveDrawPacket) => void>>();
+
+  /**
+   * Live drawing rides the thread's existing channel: a second socket is the
+   * most expensive thing to open on a slow connection.
+   */
+  liveDraw(conversationId: string): LiveDrawLink {
+    this.watchTyping(conversationId);
+    const hub = this;
+    return {
+      // Read when asked: the link can be made before sign-in has finished.
+      get me() {
+        return hub.#userId ?? '';
+      },
+      send: async (packet) => {
+        const channel = this.#typing.get(conversationId);
+        if (!channel || !this.#userId) return;
+        try {
+          await channel.send({ type: 'broadcast', event: 'draw', payload: { ...packet, u: this.#userId } });
+        } catch {
+          // A lost packet is a gap in a preview; the picture sent on Done is what counts.
+        }
+      },
+      listen: (handler) => {
+        const set = this.#drawListeners.get(conversationId) ?? new Set();
+        set.add(handler);
+        this.#drawListeners.set(conversationId, set);
+        return () => set.delete(handler);
+      },
+    };
+  }
+
   /**
    * "I have read this thread", to whoever has it open, at once.
    *
@@ -395,11 +434,22 @@ export class PresenceHub {
    * A client that closes mid-sentence never sends the stopping signal, so the
    * indicator would stay up forever. Every signal carries an expiry and this
    * sweeps past them - the timeout is the correctness mechanism, not a fallback.
+   *
+   * A single timer for the soonest expiry, re-aimed whenever a signal arrives,
+   * rather than a check every second for the life of the app: with nobody
+   * typing anywhere, nothing runs.
    */
-  #startSweeper(): void {
-    this.#sweeper ??= setInterval(() => {
+  #scheduleSweep(): void {
+    if (this.#sweeper) clearTimeout(this.#sweeper);
+    this.#sweeper = undefined;
+    let soonest = Infinity;
+    for (const map of this.#typists.values()) {
+      for (const entry of map.values()) soonest = Math.min(soonest, entry.until);
+    }
+    if (!Number.isFinite(soonest)) return;
+    this.#sweeper = setTimeout(() => {
+      this.#sweeper = undefined;
       const now = Date.now();
-      this.#lastTick = now;
       for (const [conversationId, map] of this.#typists) {
         let changed = false;
         for (const [userId, entry] of map) {
@@ -408,9 +458,11 @@ export class PresenceHub {
             changed = true;
           }
         }
+        if (map.size === 0) this.#typists.delete(conversationId);
         if (changed) this.#publish(conversationId);
       }
-    }, 1_000);
+      this.#scheduleSweep();
+    }, Math.max(50, soonest - Date.now() + 50));
   }
 
   #publish(conversationId: string): void {
@@ -458,7 +510,8 @@ export class PresenceHub {
       return;
     }
 
-    const suspended = Date.now() - this.#lastTick > SUSPENDED_AFTER_MS;
+    // Away long enough that the OS may have frozen the socket while it still says "joined".
+    const suspended = this.#awayAt !== undefined && Date.now() - this.#awayAt > SUSPENDED_AFTER_MS;
     const alive = (channel: { state: string }): boolean =>
       !suspended && this.#client.realtime.isConnected() && channel.state === 'joined';
 
@@ -486,7 +539,7 @@ export class PresenceHub {
         () => this.watchTyping(conversationId),
       );
     }
-    this.#lastTick = Date.now();
+    this.#awayAt = undefined;
   }
 
   /** The presence half of `stop()`, which leaves what was known about who is online. */
@@ -513,7 +566,7 @@ export class PresenceHub {
     this.#typists.clear();
     this.#lastOnline.clear();
 
-    if (this.#sweeper) clearInterval(this.#sweeper);
+    if (this.#sweeper) clearTimeout(this.#sweeper);
     this.#sweeper = undefined;
     this.#userId = undefined;
   }

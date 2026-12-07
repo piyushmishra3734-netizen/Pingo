@@ -64,6 +64,8 @@ function storyGroups(): StoryGroup[] {
 
 /** A method nobody implemented answers the way an empty account would. */
 function empty(name: string): unknown {
+  // Live drawing is optional and synchronous: no link at all, not a promise of none.
+  if (name === 'liveDraw') return () => undefined;
   if (/^(on|subscribe|watch|listen)[A-Z]/.test(name)) return () => () => undefined;
   if (/^(list|search|suggest)/.test(name)) return async () => [];
   return async () => null;

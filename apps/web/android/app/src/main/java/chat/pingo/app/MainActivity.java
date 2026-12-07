@@ -1,6 +1,9 @@
 package chat.pingo.app;
 
 import android.content.ClipDescription;
+import android.content.pm.ActivityInfo;
+import android.view.View;
+import android.webkit.WebChromeClient;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -25,6 +28,9 @@ import androidx.core.content.ContextCompat;
 import androidx.core.view.ContentInfoCompat;
 import androidx.core.view.OnReceiveContentListener;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
@@ -191,6 +197,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(PushActions.class);
         registerPlugin(MediaControlsPlugin.class);
         registerPlugin(PopupGuardPlugin.class);
+        registerPlugin(AppUpdatePlugin.class);
+        registerPlugin(ImmersivePlugin.class);
 
         super.onCreate(savedInstanceState);
 
@@ -298,6 +306,32 @@ public class MainActivity extends BridgeActivity {
              * player looks like while it loads, and the app's own spinner and
              * controls sit on top of it.
              */
+            /*
+             * A player's own full-screen button (a film's, inside its frame).
+             *
+             * Capacitor puts the video over the app; on its own that stayed
+             * upright with the phone's bars around it - a small picture in a
+             * black box. A film made full screen is meant to be watched
+             * sideways and edge to edge, so: sideways (either way round, by
+             * the sensor), status and back / home bars hidden until a swipe.
+             * Leaving full screen hands both back.
+             */
+            @Override
+            public void onShowCustomView(View view, WebChromeClient.CustomViewCallback callback) {
+                super.onShowCustomView(view, callback);
+                WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+                bars.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                bars.hide(WindowInsetsCompat.Type.systemBars());
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            }
+
+            @Override
+            public void onHideCustomView() {
+                super.onHideCustomView();
+                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).show(WindowInsetsCompat.Type.systemBars());
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+            }
+
             @Override
             public Bitmap getDefaultVideoPoster() {
                 Bitmap poster = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);

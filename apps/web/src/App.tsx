@@ -13,6 +13,7 @@ import { ConfirmProvider } from './components/ConfirmProvider.js';
 import { CallProvider } from './features/calls/CallProvider.js';
 import { CallLayer } from './features/calls/CallLayer.js';
 import { MessageToastProvider } from './features/notifications/MessageToastProvider.js';
+import { LiveUpdate } from './features/updates/LiveUpdate.js';
 import { MediaOutboxRunner } from './features/chat/MediaOutboxRunner.js';
 import { NotificationProvider } from './features/notifications/NotificationContext.js';
 import { ProfileSetupFlow } from './features/profile/ProfileSetupFlow.js';
@@ -88,7 +89,6 @@ const AchievementsScreen = lazyScreen(
   'AchievementsScreen',
 );
 const InviteScreen = lazyScreen(() => import('./screens/InviteScreen.js'), 'InviteScreen');
-const ArcadeScreen = lazyScreen(() => import('./screens/ArcadeScreen.js'), 'ArcadeScreen');
 const MythicMissionScreen = lazyScreen(
   () => import('./screens/MythicMissionScreen.js'),
   'MythicMissionScreen',
@@ -128,14 +128,10 @@ const StoryLab = lazyScreen(() => import('./screens/dev/StoryLab.js'), 'StoryLab
 const CameraLab = lazyScreen(() => import('./screens/dev/CameraLab.js'), 'CameraLab');
 const ToastFeelLab = lazyScreen(() => import('./screens/dev/ToastFeelLab.js'), 'ToastFeelLab');const RecoverCodeScreen = lazyScreen(() => import('./screens/auth/RecoverScreens.js'), 'RecoverCodeScreen');
 const ResetPasswordScreen = lazyScreen(() => import('./screens/auth/RecoverScreens.js'), 'ResetPasswordScreen');
-const CreatePasswordScreen = lazyScreen(() => import('./screens/auth/CreatePasswordScreen.js'), 'CreatePasswordScreen');
 const GoogleConnectingScreen = lazyScreen(() => import('./screens/auth/GoogleConnectingScreen.js'), 'GoogleConnectingScreen');
 const LoginMethodScreen = lazyScreen(() => import('./screens/auth/LoginMethodScreen.js'), 'LoginMethodScreen');
 const LoginPasswordScreen = lazyScreen(() => import('./screens/auth/LoginPasswordScreen.js'), 'LoginPasswordScreen');
-const LoginPhoneScreen = lazyScreen(() => import('./screens/auth/LoginPhoneScreen.js'), 'LoginPhoneScreen');
 const LoginUsernameScreen = lazyScreen(() => import('./screens/auth/LoginUsernameScreen.js'), 'LoginUsernameScreen');
-const SignUpPhoneScreen = lazyScreen(() => import('./screens/auth/SignUpPhoneScreen.js'), 'SignUpPhoneScreen');
-const SignUpPhoneCodeScreen = lazyScreen(() => import('./screens/auth/SignUpPhoneCodeScreen.js'), 'SignUpPhoneCodeScreen');
 const LiveSetupScreen = lazyScreen(() => import('./features/live/LiveSetupScreen.js'), 'LiveSetupScreen');
 const LiveHostScreen = lazyScreen(() => import('./features/live/LiveHostScreen.js'), 'LiveHostScreen');
 const LiveGuestScreen = lazyScreen(() => import('./features/live/LiveGuestScreen.js'), 'LiveGuestScreen');
@@ -318,6 +314,8 @@ export function App() {
       telling.
     */}
     <UpdateNotice />
+    {/* A newer web build is live: move to it (see LiveUpdate). */}
+    <LiveUpdate />
     <AuthProvider
       service={services.auth}
       /*
@@ -472,38 +470,25 @@ export function App() {
                 links and anything still in somebody's history land there
                 rather than on a dead route.
               */}
+              {/*
+                Phone sign-up and phone sign-in are gone (2026-11-14): Google is the only way to make an account. Old links
+                and history entries land on Welcome; an account made with a phone number comes back by username and
+                password (`username-login` falls back to the number for the accounts that have no email).
+              */}
+              <Route path="/signup/*" element={<Navigate to="/welcome" replace />} />
               <Route path="/signup" element={<Navigate to="/welcome" replace />} />
               <Route path="/login" element={<LoginMethodScreen />} />
-
-              <Route
-                path="/signup"
-                element={
-                  <IdentityFlow
-                    entryPaths={['/signup/phone']}
-                    fallback="/welcome"
-                  />
-                }
-              >
-                <Route path="phone" element={<SignUpPhoneScreen />} />
-                {/*
-                  § 6.2's verification step. Not an entry path: reaching it
-                  means a code has already been sent, and `IdentityFlow` sends
-                  anybody who arrives without an identity back to the start.
-                */}
-                <Route path="code" element={<SignUpPhoneCodeScreen />} />
-                <Route path="password" element={<CreatePasswordScreen />} />
-              </Route>
+              <Route path="/login/phone" element={<Navigate to="/login/username" replace />} />
 
               <Route
                 path="/login"
                 element={
                   <IdentityFlow
-                    entryPaths={['/login/phone', '/login/username']}
+                    entryPaths={['/login/username']}
                     fallback="/login"
                   />
                 }
               >
-                <Route path="phone" element={<LoginPhoneScreen />} />
                 <Route path="username" element={<LoginUsernameScreen />} />
                 <Route path="password" element={<LoginPasswordScreen />} />
               </Route>
@@ -543,8 +528,12 @@ export function App() {
                   would make it read as a page you wandered onto.
                 */}
                 <Route path="/invite" element={<InviteScreen />} />
-                {/* The arcade: full screen, outside the shell, like live. */}
-                <Route path="/arcade" element={<ArcadeScreen />} />
+                {/*
+                  The arcade is closed for now ("The Last Stitch" is coming in
+                  its place). Old invite links and saved URLs land on Chats
+                  instead of opening a game.
+                */}
+                <Route path="/arcade" element={<Navigate to="/" replace />} />
                 {/*
                   Live: fullscreen, outside the shell like the camera's gate.
                   `/live/setup` and `/live/host/:liveId` sit before the dynamic

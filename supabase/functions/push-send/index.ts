@@ -208,6 +208,8 @@ function messageLine(request: PushRequest): string {
   const text = request.text?.replace(/\s+/g, ' ').trim();
   if (text && request.messageKind !== 'snap') return text.slice(0, 300);
   switch (request.messageKind) {
+    case 'drawing':
+      return 'Drawing';
     case 'photo':
     case 'image':
       return 'Photo';
@@ -437,11 +439,19 @@ Deno.serve(async (request) => {
      * nothing at all for a data-only push, so it keeps getting the plain one.
      */
     const drawsChats = new Set<string>();
+    /*
+     * Browsers. They get data only, and the push worker draws the notification
+     * itself (firebase-messaging-sw.js): with a `notification` block the
+     * browser showed one of its own as well, so a message could appear twice.
+     * (Reading a chat takes its notification down from the page itself.)
+     */
+    const webTokens = new Set<string>();
     for (const row of (tokenRows ?? []) as { token: string; user_id: string; platform: string | null; action_key_hash: string | null }[]) {
       const list = devicesFor.get(row.user_id) ?? [];
       list.push(row.token);
       devicesFor.set(row.user_id, list);
       if (row.platform === 'android' && row.action_key_hash) drawsChats.add(row.token);
+      if (row.platform === 'web') webTokens.add(row.token);
     }
 
     /*
@@ -513,13 +523,41 @@ Deno.serve(async (request) => {
                 ? chatData(target)
                 : undefined;
 
+          const web = webTokens.has(deviceToken);
+          // (Never a 'clear' for a browser: see the filter above. The page takes its own down.)
+          const webData: Record<string, string> | undefined = web
+            ? {
+                  ...(CHAT_KINDS.has(target.kind) ? chatData(target) : {}),
+                  type: CHAT_KINDS.has(target.kind) ? 'chat' : 'note',
+                  kind: target.kind,
+                  title,
+                  body,
+                  ...(target.subjectId ? { subjectId: target.subjectId } : {}),
+                  ...(target.actorId ? { actorId: target.actorId } : {}),
+                  ...(target.messageId ? { messageId: target.messageId } : {}),
+                  ...(target.actorAvatar ? { avatar: target.actorAvatar } : {}),
+              }
+            : undefined;
+
           const response = await fetch(endpoint, {
             method: 'POST',
             headers: {
               Authorization: `Bearer ${token}`,
               'Content-Type': 'application/json',
             },
-            body: JSON.stringify(silent ? {
+            body: JSON.stringify(webData ? {
+              message: {
+                token: deviceToken,
+                data: webData,
+                webpush: {
+                  headers: {
+                    Urgency: 'high',
+                    // A ring is only worth delivering while it rings.
+                    TTL: target.kind === 'call_ring' ? '45' : '86400',
+                  },
+                },
+              },
+            } : silent ? {
               message: {
                 token: deviceToken,
                 data: silent,

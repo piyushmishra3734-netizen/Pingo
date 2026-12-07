@@ -1,0 +1,16 @@
+# Animated emoji for PINGO: Google's Noto animations (CC BY 4.0), served from
+# R2 instead of from Google, so a big emoji in a chat does not tell Google who
+# is reading it. Read-only - nothing here writes to the bucket.
+#
+# The files are uploaded by hand, once, under `emoji/noto/` in the same bucket
+# as the APK and the songs (see src/index.ts for the layout). No secrets.
+name = "pingo-emoji"
+main = "src/index.ts"
+compatibility_date = "2026-07-01"
+
+[[r2_buckets]]
+binding = "EMOJI"
+bucket_name = "pingo"
+
+[observability]
+enabled = true

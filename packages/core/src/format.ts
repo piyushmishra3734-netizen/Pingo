@@ -146,11 +146,20 @@ export function cardLine(body: string, mine: boolean): string | undefined {
     const name = new URLSearchParams(song[1]).get('n')?.trim();
     return name ? `Song: ${name}` : 'Song';
   }
+  if (/https?:\/\/\S+\/clip\?(\S+)/.test(body)) return 'Clip';
+  if (/https?:\/\/\S+\/sound\?(\S+)/.test(body)) return 'Sound';
   const music = /https?:\/\/\S+\/music\?(\S+)/.exec(body);
   if (music) {
     const q = new URLSearchParams(music[1]);
     const kind = q.get('k') === 'album' ? 'Album' : q.get('k') === 'artist' ? 'Artist' : 'Playlist';
     const name = q.get('n')?.trim();
+    return name ? `${kind}: ${name}` : kind;
+  }
+  // A movie or show from PINGO TV.
+  const tv = /https?:\/\/\S+?\/tv\/(?:title|watch)\/(movie|tv)\/\d+(?:\?(\S*))?/.exec(body);
+  if (tv) {
+    const name = new URLSearchParams(tv[2] ?? '').get('t')?.trim();
+    const kind = tv[1] === 'movie' ? 'Movie' : 'Series';
     return name ? `${kind}: ${name}` : kind;
   }
   const story = /https?:\/\/\S+\/story\?(\S+)/.exec(body);
@@ -195,7 +204,7 @@ export function messagePreview(
   if (card) return card;
   if (/\/nick\?u=/.test(text)) return text.split('\n')[0] ?? 'Nickname changed';
   // Attachment kinds carry no body, so each says what it is.
-  if (!text && message.photo) text = 'Photo';
+  if (!text && message.photo) text = message.photo.drawing ? 'Drawing' : 'Photo';
   if (!text && message.location) text = message.location.label ?? 'Location';
   if (!text && message.contact) text = message.contact.name;
   if (!text && message.event) text = message.event.title;

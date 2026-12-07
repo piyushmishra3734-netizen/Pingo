@@ -3,11 +3,15 @@ import {
   AlertCircle,
   ExternalLink,
   Film,
+  ArrowLeft,
+  ListVideo,
   Maximize2,
   MessageCircle,
+  Minimize2,
   PictureInPicture2,
   Play,
   RefreshCw,
+  Send,
   SkipForward,
   Sparkles,
   Tv,
@@ -16,13 +20,26 @@ import {
 } from 'lucide-react';
 import { cn } from '@pingo/ui';
 import type { MediaType, TmdbMedia } from '../types.js';
-import { TvEpisodePanel } from './TvEpisodePanel.js';
+import { TvEpisodePanel, type PanelTab } from './TvEpisodePanel.js';
 import { TvHlsPlayer } from './TvHlsPlayer.js';
 import { TvLogo } from './TvLogo.js';
 import { setPopupGuard } from '../../native/popup-guard.js';
+import { pushBackHandler } from '../../native/back-stack.js';
 import { TvFindingScreen } from './TvFindingScreen.js';
 import { TvSourceMenu } from './TvSourceMenu.js';
-import { TvChatDrawer } from './TvChatDrawer.js';
+import { TvShareSheet } from './TvShareSheet.js';
+import { TvRotateHint } from './TvRotateHint.js';
+import { enterImmersive, exitImmersive, isHandheld } from '../immersive.js';
+import { warmOrigin } from '../warm.js';
+import {
+  checkServers,
+  crowdLikes,
+  crowdRejects,
+  fetchCrowdScores,
+  voteSource,
+  type CheckAnswer,
+  type CrowdScore,
+} from '../source-intel.js';
 import {
   probeIframe,
   probeResolver,
@@ -154,6 +171,7 @@ export const STREAM_PROVIDERS: StreamProvider[] = [
     name: 'EmbedWave',
     // Its page opens on "Multi HD" unless told otherwise, and that server mostly fails (JAV especially).
     // `?server=` takes a server id; Cinesrc is the one that plays.
+    // It has the most titles of any source here and the least Hindi, so it is the last resort (see LAST_RESORT).
     badge: 'No ads',
     buildUrl: (type, id, s, e) =>
       type === 'movie'
@@ -283,7 +301,6 @@ const SOURCE_ORDER: Record<MediaType, readonly string[]> = {
     'vidfast',
     'nontongo',
     'embedmaster',
-    'embedwave',
     'autoembed',
     'vidrock',
     'fx-super',
@@ -294,6 +311,8 @@ const SOURCE_ORDER: Record<MediaType, readonly string[]> = {
     'fx-valkyrie',
     'fx-hogrider',
     'fx-lavahound',
+    // Last resort (owner, 2026-11-14): only when nothing above it will play. See LAST_RESORT.
+    'embedwave',
   ],
   /*
    * Shows lead with the iframes, which is the opposite of films, and the reason
@@ -313,7 +332,6 @@ const SOURCE_ORDER: Record<MediaType, readonly string[]> = {
    */
   tv: [
     'embedmaster',
-    'embedwave',
     'nontongo',
     'autoembed',
     'vidfast',
@@ -326,8 +344,66 @@ const SOURCE_ORDER: Record<MediaType, readonly string[]> = {
     'fx-valkyrie',
     'fx-hogrider',
     'fx-lavahound',
+    'embedwave',
   ],
 };
+
+/**
+ * Sources used only when nothing else can play (owner, 2026-11-14: EmbedWave).
+ *
+ * Being last in SOURCE_ORDER is not enough on its own: the ranking puts status,
+ * language, quality and speed before list position, so a last-resort source
+ * that answers quickly would still win. Here it does not take part at all while
+ * any other source is usable; once every other one has failed, it is the answer.
+ */
+const LAST_RESORT = new Set(['embedwave']);
+
+/**
+ * Auto (Best): the order the player tries sources in.
+ *
+ * On top of `rankProbes` (status, audio, quality, speed, SOURCE_ORDER), what
+ * other viewers found decides (see `source-intel.ts`). Best first:
+ *
+ *   1. usable at all (a playlist, or a page that answered)
+ *   2. not rejected by viewers (two or more left it quickly, nobody stayed)
+ *   3. Hindi audio confirmed in the stream, when Hindi is the preference
+ *   4. viewers kept watching this title on it
+ *   5. confirmed: a playlist in hand, or the server said it has the title
+ *
+ * Then LAST_RESORT (EmbedWave) only when nothing else is left that could play.
+ */
+function rankSources(
+  probes: SourceProbe[],
+  order: readonly string[],
+  preference: AudioPreference,
+  /** True while some other source has not answered yet: it may still be the one. */
+  othersPending = false,
+  crowd: Record<string, CrowdScore> = {},
+): SourceProbe[] {
+  const usable = (p: SourceProbe) => p.status === 'ready' || p.status === 'reachable';
+  const hindi = (p: SourceProbe) => (p.audio ?? []).some((label) => /hindi|hin\b/i.test(label));
+  const key = (p: SourceProbe) => [
+    usable(p) ? 1 : 0,
+    crowdRejects(crowd[p.id]) ? 0 : 1,
+    preference === 'hi' && hindi(p) ? 1 : 0,
+    crowdLikes(crowd[p.id]) ? 1 : 0,
+    p.status === 'ready' ? 1 : 0,
+  ];
+  // A stable sort, so rankProbes' order decides between equals.
+  const ranked = rankProbes(probes, order, preference).sort((a, b) => {
+    const ka = key(a);
+    const kb = key(b);
+    for (let i = 0; i < ka.length; i++) if (kb[i]! !== ka[i]!) return kb[i]! - ka[i]!;
+    return 0;
+  });
+  const othersUsable =
+    othersPending || ranked.some((p) => usable(p) && !LAST_RESORT.has(p.id) && !crowdRejects(crowd[p.id]));
+  return [
+    ...ranked.filter((p) => !LAST_RESORT.has(p.id)),
+    // Behind everything, and only offered at all once nothing else can play.
+    ...(othersUsable ? [] : ranked.filter((p) => LAST_RESORT.has(p.id))),
+  ];
+}
 
 const LAST_SOURCE_KEY = 'pingo:lastSource';
 
@@ -479,6 +555,7 @@ export function TvStreamPlayer({
   });
 
   const [season, setSeason] = useState<number>(initialSeason);
+  const [sharing, setSharing] = useState(false);
   const [episode, setEpisode] = useState<number>(initialEpisode);
   useEffect(() => {
     onEpisodeChange?.(season, episode);
@@ -486,7 +563,12 @@ export function TvStreamPlayer({
   }, [season, episode]);
 
   const [isTheater, setIsTheater] = useState<boolean>(false);
-  const [chatOpen, setChatOpen] = useState<boolean>(false);
+  const theaterRef = useRef<boolean>(false);
+  useEffect(() => {
+    theaterRef.current = isTheater;
+  }, [isTheater]);
+  /** "Not playing? Pick another server": shown every time a title starts, until it is used or times out. */
+  const [hintOpen, setHintOpen] = useState<boolean>(!mini);
   /** Where the own player's audio, subtitle and quality button is drawn. */
   const [trackSlot, setTrackSlot] = useState<HTMLElement | null>(null);
   const [autoFallback, setAutoFallback] = useState<boolean>(true);
@@ -554,6 +636,11 @@ export function TvStreamPlayer({
   const playingRef = useRef<boolean>(false);
   /** Only a real tap on a source chip stops the automatic choice. */
   const manualPickRef = useRef<boolean>(false);
+  /** What other viewers found for this title, per source (see source-intel.ts). */
+  const crowdRef = useRef<Record<string, CrowdScore>>({});
+  const [crowdVersion, setCrowdVersion] = useState<number>(0);
+  /** When the source now on screen was put there, for the viewer's verdict on it. */
+  const shownAtRef = useRef<number>(Date.now());
 
   useEffect(() => {
     audioPrefValue.current = audioPref;
@@ -585,6 +672,20 @@ export function TvStreamPlayer({
   );
   const provider = available[providerIndex]!;
   const nextProvider = available[providerIndex + 1] ?? null;
+
+  /*
+   * The first few servers' connections are opened as the player appears, so
+   * whichever one plays - or the one it falls back to - skips the handshake.
+   */
+  useEffect(() => {
+    for (const p of available.slice(0, 5)) {
+      try {
+        warmOrigin(p.buildUrl(mediaType, media.id, 1, 1));
+      } catch {
+        /* a builder that cannot answer without more context: no matter */
+      }
+    }
+  }, [available, mediaType, media.id]);
   const streamUrl = provider.buildUrl(mediaType, media.id, season, episode);
 
   /*
@@ -631,8 +732,20 @@ export function TvStreamPlayer({
     [rememberChoice],
   );
 
+  /*
+   * Leaving a source by hand within a minute and a half of it appearing (but not
+   * in the first few seconds, which is a misclick or impatience) says it did not
+   * play for this person. That is their vote against it for this title.
+   */
+  const judgeLeaving = () => {
+    const onScreen = Date.now() - shownAtRef.current;
+    if (onScreen >= 8000 && onScreen < 90000) voteSource(mediaType, media.id, season, episode, selectedIdRef.current, false);
+  };
+
   // Manual pick: the viewer knows better than the heuristic, so stop guessing.
   const handleSelectProvider = (id: string) => {
+    if (id !== selectedIdRef.current) judgeLeaving();
+    setHintOpen(false);
     setAutoMode(false);
     requestedSource.current = null;
     manualPickRef.current = true;
@@ -667,6 +780,17 @@ export function TvStreamPlayer({
     const resolverSources = available.filter((p) => p.kind === 'hls' && p.apiProvider);
     const iframeSources = available.filter((p) => p.kind !== 'hls');
 
+    // What other viewers found. Usually here before the first source answers; if
+    // it is later, the effect "0d" below re-picks with it.
+    crowdRef.current = {};
+    void fetchCrowdScores(mediaType, media.id, season, episode).then((scores) => {
+      if (!live) return;
+      crowdRef.current = scores;
+      if (Object.keys(scores).length) setCrowdVersion((v) => v + 1);
+    });
+    // And the servers that can say for themselves whether they have it.
+    const checked: Promise<Record<string, CheckAnswer>> = checkServers(mediaType, media.id, season, episode);
+
     // Every source is asked in the same tick, and the answers are applied as
     // they arrive rather than all at once — a batch that waits for the slowest
     // provider is a batch that sits on "checking" for ten seconds while a
@@ -694,7 +818,8 @@ export function TvStreamPlayer({
       }
 
       const answers = Object.values(collected);
-      const ranked = rankProbes(answers, SOURCE_ORDER[mediaType] ?? [], audioPrefValue.current);
+      const othersPending = available.some((p) => !LAST_RESORT.has(p.id) && !collected[p.id]);
+      const ranked = rankSources(answers, SOURCE_ORDER[mediaType] ?? [], audioPrefValue.current, othersPending, crowdRef.current);
       const best = ranked[0];
 
       // The viewer may have picked a source while the answers were arriving.
@@ -716,8 +841,10 @@ export function TvStreamPlayer({
           best.status === 'ready' &&
           best.id !== selectedIdRef.current &&
           // Never swap a film that is already running: the new playlist starts
-          // at 0:00, which is the restart loop people notice.
-          !playingRef.current
+          // at 0:00, which is the restart loop people notice. A page that has
+          // loaded (a confirmed server can now be a page) is left alone too.
+          !playingRef.current &&
+          !loadedRef.current
         ) {
           setSelectedProviderId(best.id);
         } else if (!openedReady && !loadedRef.current) {
@@ -746,9 +873,12 @@ export function TvStreamPlayer({
     }
     for (const p of iframeSources) {
       const started = Date.now();
-      void probeIframe(p.buildUrl(mediaType, media.id, season, episode)).then((status) =>
-        settle({ id: p.id, status, ms: Date.now() - started }),
-      );
+      void Promise.all([probeIframe(p.buildUrl(mediaType, media.id, season, episode)), checked]).then(([status, answers]) => {
+        // "has" turns "the site answered" into "the film is there"; "missing" takes it out.
+        const said = answers[p.id];
+        const final = said === 'has' ? 'ready' : said === 'missing' ? 'empty' : status;
+        settle({ id: p.id, status: final, ms: Date.now() - started });
+      });
     }
 
     return () => {
@@ -764,7 +894,7 @@ export function TvStreamPlayer({
 
     // Changing the language preference is a request to re-pick, so it overrides
     // an earlier manual choice — unlike the batch probe, which never does.
-    const ranked = rankProbes(answers, SOURCE_ORDER[mediaType] ?? [], audioPref);
+    const ranked = rankSources(answers, SOURCE_ORDER[mediaType] ?? [], audioPref, false, crowdRef.current);
     const best = ranked[0];
     if (best) setSelectedProviderId(best.id);
   }, [audioPref, probing, probes, mediaType]);
@@ -775,13 +905,46 @@ export function TvStreamPlayer({
     if (provider.kind !== 'hls') return;
     if (probes[provider.id]?.status === 'ready') return;
 
-    const ready = rankProbes(
+    const ready = rankSources(
       Object.values(probes).filter((probe) => probe.status === 'ready'),
       SOURCE_ORDER[mediaType] ?? [],
       audioPref,
+      false,
+      crowdRef.current,
     )[0];
     if (ready) setSelectedProviderId(ready.id);
   }, [provider.id, provider.kind, probes, mediaType, audioPref]);
+
+  /* -- 0d. Viewers' verdicts arrived after the picking: pick again, if nothing has started -- */
+  useEffect(() => {
+    if (!crowdVersion || manualPickRef.current || playingRef.current || loadedRef.current) return;
+    const answers = Object.values(probes);
+    if (!answers.length) return;
+    const pending = available.some((p) => !LAST_RESORT.has(p.id) && !probes[p.id]);
+    const best = rankSources(answers, SOURCE_ORDER[mediaType] ?? [], audioPrefValue.current, pending, crowdRef.current)[0];
+    if (best && best.id !== selectedIdRef.current && (best.status === 'ready' || best.status === 'reachable')) setSelectedProviderId(best.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [crowdVersion]);
+
+  /*
+   * -- 0e. "It worked": two minutes on one source with the picture up ---------
+   *
+   * For our own player that is two minutes after it started playing; for a page,
+   * two minutes after it loaded with the tab in front. That is this viewer's
+   * vote for the source on this title, and the next viewer starts there.
+   */
+  useEffect(() => {
+    shownAtRef.current = Date.now();
+  }, [provider.id, season, episode, reloadKey]);
+  useEffect(() => {
+    const up = provider.kind === 'hls' ? hasStarted : frameLoaded && loadedRef.current;
+    if (mini || !up || !tabVisible) return;
+    const id = provider.id;
+    const t = window.setTimeout(() => {
+      if (selectedIdRef.current === id) voteSource(mediaType, media.id, season, episode, id, true);
+    }, 120000);
+    return () => window.clearTimeout(t);
+  }, [mini, provider.id, provider.kind, hasStarted, frameLoaded, tabVisible, mediaType, media.id, season, episode]);
 
   /* -- 0b. A resolver source picked by hand may not have been asked yet ----- */
   useEffect(() => {
@@ -832,6 +995,8 @@ export function TvStreamPlayer({
     };
   }, [streamUrl, provider.name, providerIndex, available, selectSource, notify, holdFrame]);
 
+  const confirmedPage = provider.kind !== 'hls' && probes[provider.id]?.status === 'ready';
+
   /* -- 2. A frame that never loads is left after the grace period ---------- */
   useEffect(() => {
     setCountdown(null);
@@ -848,6 +1013,10 @@ export function TvStreamPlayer({
      * banner was still counting down to VidFast.
      */
     if (provider.kind === 'hls') return;
+
+    // A page the server itself said has this title is not second-guessed either:
+    // "Not starting? Trying ..." over a film that is there is the wrong message.
+    if (confirmedPage) return;
 
     // Nobody is watching a hidden tab, and Chrome will not run an iframe's
     // `load` promptly in one. Judging sources from there is how a working
@@ -927,6 +1096,7 @@ export function TvStreamPlayer({
     notify,
     rememberedKey,
     holdFrame,
+    confirmedPage,
   ]);
 
   // Reaching the end of the lineup means the fallback did its job; the next
@@ -960,15 +1130,19 @@ export function TvStreamPlayer({
       return;
     }
 
+    // Every stream it offered died: it did not play here.
+    voteSource(mediaType, media.id, season, episode, provider.id, false);
     setProbes((current) => ({
       ...current,
       [provider.id]: { ...(current[provider.id] ?? { id: provider.id }), status: 'empty', url: undefined },
     }));
 
-    const nextReady = rankProbes(
+    const nextReady = rankSources(
       Object.values(probes).filter((probe) => probe.status === 'ready' && probe.id !== provider.id),
       SOURCE_ORDER[mediaType] ?? [],
       audioPrefValue.current,
+      false,
+      crowdRef.current,
     )[0];
 
     if (nextReady) {
@@ -1026,13 +1200,16 @@ export function TvStreamPlayer({
 
   // Back to automatic: the same ranking the batch probe used, over what it found.
   const handleAutoSource = () => {
+    setHintOpen(false);
     setAutoMode(true);
     requestedSource.current = null;
     manualPickRef.current = false;
-    const best = rankProbes(
+    const best = rankSources(
       Object.values(probes).filter((p) => p.status === 'ready' || p.status === 'reachable'),
       SOURCE_ORDER[mediaType] ?? [],
       audioPrefValue.current,
+      false,
+      crowdRef.current,
     )[0];
     if (best && best.id !== activeId) selectSource(best.id, false);
   };
@@ -1094,6 +1271,284 @@ export function TvStreamPlayer({
     return () => window.clearTimeout(t);
   }, [settled, provider.kind, hasStarted]);
 
+  /*
+   * -- Sideways is full screen, on a phone --------------------------------------
+   *
+   * Once the film is really playing on a phone held upright, a hint shows how
+   * to turn it (tapping the hint goes full screen and sideways at once). Turned
+   * sideways, the player is only the film: its bar, the panels under it and the
+   * phone's own status and back / home bars all go (immersive.ts). Back, or
+   * turning upright again, brings them back.
+   *
+   * Listened for, never polled: `(orientation: landscape)` changes once per turn.
+   */
+  const rootRef = useRef<HTMLDivElement>(null);
+  const handheld = useMemo(() => isHandheld(), []);
+  const [landscape, setLandscape] = useState<boolean>(
+    () => typeof window !== 'undefined' && (window.matchMedia?.('(orientation: landscape)').matches ?? false),
+  );
+  useEffect(() => {
+    const query = window.matchMedia?.('(orientation: landscape)');
+    if (!query) return;
+    const onTurn = () => setLandscape(query.matches);
+    query.addEventListener('change', onTurn);
+    return () => query.removeEventListener('change', onTurn);
+  }, []);
+  // Back while sideways: the bars come back without the phone having to be turned. Reset by turning upright.
+  const [stepOut, setStepOut] = useState<boolean>(false);
+  useEffect(() => {
+    if (!landscape) setStepOut(false);
+  }, [landscape]);
+  const immersive = !mini && handheld && landscape && !stepOut;
+  const immersiveRef = useRef<boolean>(false);
+  immersiveRef.current = immersive;
+  useEffect(() => {
+    if (immersive) void enterImmersive(rootRef.current, false);
+    else void exitImmersive();
+  }, [immersive]);
+  // Leaving the player always gives the phone its bars and rotation back.
+  useEffect(() => () => void exitImmersive(), []);
+
+  const [rotateHint, setRotateHint] = useState<boolean>(false);
+  const hintShownRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (mini || !handheld || landscape || !settled || !playing || hintShownRef.current) return;
+    hintShownRef.current = true;
+    setRotateHint(true);
+  }, [mini, handheld, landscape, settled, playing]);
+  // Turned sideways: the hint has done its job. (It times itself out otherwise.)
+  useEffect(() => {
+    if (landscape) setRotateHint(false);
+  }, [landscape]);
+  const closeRotateHint = useCallback(() => setRotateHint(false), []);
+  const goSideways = useCallback(() => {
+    setRotateHint(false);
+    setStepOut(false);
+    void enterImmersive(rootRef.current, true);
+  }, []);
+
+  /*
+   * -- Full screen, on a computer ---------------------------------------------
+   *
+   * Play goes straight to full screen (PingoTv asks for it inside the click),
+   * because a source's own full-screen button often does nothing inside its
+   * frame. Full screen is the whole page, not the frame, so PINGO's own bar can
+   * sit over the film: back, the title, and the side panel - episodes, chat,
+   * details - as a drawer. The bar slips away while the film plays and comes
+   * back when the mouse goes near the top.
+   */
+  const [docFull, setDocFull] = useState<boolean>(
+    () => typeof document !== 'undefined' && Boolean(document.fullscreenElement),
+  );
+  useEffect(() => {
+    const onChange = () => setDocFull(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+  const cinema = !mini && !handheld && (docFull || isTheater);
+  const [panel, setPanel] = useState<PanelTab | null>(null);
+  useEffect(() => {
+    if (!cinema) setPanel(null);
+  }, [cinema]);
+  const togglePanel = useCallback((tab: PanelTab) => setPanel((open) => (open === tab ? null : tab)), []);
+  const toggleFull = useCallback(() => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => undefined);
+      setIsTheater(false);
+      return;
+    }
+    if (document.fullscreenEnabled) {
+      void document.documentElement
+        .requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions)
+        .catch(() => setIsTheater(true));
+    } else setIsTheater((on) => !on);
+  }, []);
+  /*
+   * Leaving the film leaves full screen too (the phone's sideways mode handles
+   * its own). A beat later, and only if the player really went: React's dev
+   * double-mount unmounts and remounts at once, and must not drop full screen.
+   */
+  const aliveRef = useRef<boolean>(false);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      if (mini) return;
+      window.setTimeout(() => {
+        if (!aliveRef.current && document.fullscreenElement === document.documentElement) {
+          void document.exitFullscreen().catch(() => undefined);
+        }
+      }, 0);
+    };
+  }, [mini]);
+
+  /*
+   * The bar over a full-screen film, the way every player does it: the mouse
+   * moves, the bar (and the cursor) appear; the mouse rests, they go.
+   *
+   * The catch is that the film is another site's frame, and a frame keeps the
+   * mouse to itself - the page never hears it move. So while the bar is away
+   * a clear sheet lies over the film to hear the first move; it lifts the
+   * moment the bar is up, so clicks reach the film's own controls. When the
+   * bar's time is up the sheet comes back for a breath first: any movement in
+   * that moment keeps the bar, so it never blinks under a moving mouse.
+   */
+  const [bar, setBar] = useState<boolean>(true);
+  const [listening, setListening] = useState<boolean>(false);
+  const barTimer = useRef<number>(0);
+  const quietTimer = useRef<number>(0);
+  const wakeBar = useCallback(() => {
+    setBar(true);
+    setListening(false);
+    window.clearTimeout(barTimer.current);
+    window.clearTimeout(quietTimer.current);
+    barTimer.current = window.setTimeout(() => {
+      setListening(true);
+      quietTimer.current = window.setTimeout(() => setBar(false), 350);
+    }, 2600);
+  }, []);
+  useEffect(() => {
+    if (!cinema) return;
+    wakeBar();
+    return () => {
+      window.clearTimeout(barTimer.current);
+      window.clearTimeout(quietTimer.current);
+    };
+  }, [cinema, wakeBar]);
+  const barShown = bar || panel !== null;
+
+  /*
+   * -- Back, the way a streaming app does it ----------------------------------
+   *
+   * Back used to close the film at once: one press of the Android back button,
+   * or the browser's, and the whole thing was gone, full screen included. Now,
+   * as on Netflix, JioHotstar and the rest:
+   *
+   *   full screen   back leaves full screen, the film keeps playing
+   *   theater mode  back leaves theater mode
+   *   otherwise     the first back says "Press back again to exit"; a second
+   *                 one within 2.5 s closes the player
+   *
+   * In the Android app the back button is taken before it ever reaches history
+   * (native/back-stack.ts). That matters: the film is often another site's page
+   * in a frame, its own navigations join the tab's history, and `history.back()`
+   * would go back inside the frame instead.
+   *
+   * In a browser, one extra history entry (same URL, marked `pingoPlayer`) sits
+   * on top while the player is open, and its `popstate` runs the same rule.
+   * Buttons that leave on purpose (close, mini player, trailer, another title)
+   * take the extra entry off first, through `leave`.
+   */
+  const leavingRef = useRef<boolean>(false);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  /** `history.length` before the extra entry went on: everything above it is the guard and the frame's own steps. */
+  const baseLengthRef = useRef<number>(0);
+
+  /**
+   * Leave on purpose: step back to the player's own entry, then do `then`.
+   *
+   * One `history.back()` is not enough: a framed site's navigations sit on top
+   * of the guard, and back would only move inside the frame. So it steps over
+   * all of them at once. If no `popstate` comes (nothing to step over), it goes
+   * on after a moment anyway; if the step somehow left the film already, `then`
+   * is not needed and is skipped.
+   */
+  const leave = useCallback((then: () => void) => {
+    leavingRef.current = true;
+    const steps = baseLengthRef.current > 0 ? window.history.length - baseLengthRef.current : 0;
+    if (steps <= 0) {
+      then();
+      return;
+    }
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      window.removeEventListener('popstate', finish);
+      if (window.location.pathname.startsWith('/tv/watch')) then();
+    };
+    window.addEventListener('popstate', finish);
+    window.history.go(-steps);
+    window.setTimeout(finish, 600);
+  }, []);
+
+  useEffect(() => {
+    if (mini) return;
+    const onGuard = () => (window.history.state as { pingoPlayer?: boolean } | null)?.pingoPlayer === true;
+    if (!onGuard()) baseLengthRef.current = window.history.length;
+    const push = () => {
+      if (!onGuard()) window.history.pushState({ ...((window.history.state as object | null) ?? {}), pingoPlayer: true }, '');
+    };
+    push();
+    let armedUntil = 0;
+    /** One back press. True: the player stays (and the guard goes back on top). */
+    const stay = (): boolean => {
+      // Sideways full screen: back gives the bars back first, the film keeps playing.
+      if (immersiveRef.current) {
+        setStepOut(true);
+        return true;
+      }
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => undefined);
+        return true;
+      }
+      if (theaterRef.current) {
+        setIsTheater(false);
+        return true;
+      }
+      if (Date.now() < armedUntil) return false;
+      armedUntil = Date.now() + 2500;
+      notify('Press back again to exit', 2500);
+      return true;
+    };
+    const onPop = () => {
+      if (leavingRef.current || onGuard()) return;
+      if (stay()) push();
+      else {
+        leavingRef.current = true;
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener('popstate', onPop);
+    // The Android back button: handled here, before it becomes history.back().
+    const offNative = pushBackHandler(() => {
+      if (leavingRef.current) return false;
+      if (!stay()) leave(onCloseRef.current);
+      return true;
+    });
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      offNative();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mini, notify]);
+
+  /* Full screen on a phone turns sideways, and back again on the way out. */
+  useEffect(() => {
+    if (mini) return;
+    const orientation = (typeof screen !== 'undefined' ? screen.orientation : undefined) as
+      | (ScreenOrientation & { lock?: (o: string) => Promise<void> })
+      | undefined;
+    const onChange = () => {
+      if (!orientation?.lock || !window.matchMedia('(pointer: coarse)').matches) return;
+      if (document.fullscreenElement) void orientation.lock('landscape').catch(() => undefined);
+      else orientation.unlock?.();
+    };
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, [mini]);
+
+  /* The source hint stays 9 s after the picture shows (or 20 s at most), then goes. */
+  useEffect(() => {
+    if (!hintOpen) return;
+    const t = window.setTimeout(() => setHintOpen(false), settled ? 9000 : 20000);
+    return () => window.clearTimeout(t);
+  }, [hintOpen, settled]);
+
   useEffect(() => {
     setFrameLoaded(false);
     // A frame that never fires `load` must not hide the picture forever.
@@ -1102,7 +1557,7 @@ export function TvStreamPlayer({
   }, [provider.id, season, episode, reloadKey]);
 
   return (
-    <div className={cn(mini ? 'relative h-full w-full bg-black' : 'fixed inset-0 z-[230] flex bg-black animate-fadeIn')}>
+    <div ref={rootRef} className={cn(mini ? 'relative h-full w-full bg-black' : 'fixed inset-0 z-[230] flex bg-black animate-fadeIn')}>
       {/* Main Player Box */}
       <div
         className={cn(
@@ -1110,7 +1565,7 @@ export function TvStreamPlayer({
         )}
       >
         {/* Player Header Bar */}
-        <div className={cn('flex-wrap items-center gap-x-2 gap-y-2 border-b border-white/10 bg-[#12141c] px-3 py-2.5 sm:px-4', mini ? 'hidden' : 'flex')}>
+        <div className={cn('flex-wrap items-center gap-x-2 gap-y-2 border-b border-white/10 bg-[#12141c] px-3 py-2.5 sm:px-4', mini || immersive || cinema ? 'hidden' : 'flex')}>
           <div className="order-1 flex min-w-0 flex-1 items-center gap-2">
             <TvLogo markOnly className="shrink-0 [&_img]:h-7" />
             <div className="flex items-baseline gap-2 truncate">
@@ -1126,7 +1581,7 @@ export function TvStreamPlayer({
           <button
             type="button"
             aria-label="Close player"
-            onClick={onClose}
+            onClick={() => leave(onClose)}
             className="order-2 grid size-8 shrink-0 place-items-center rounded-full text-text-secondary hover:bg-white/10 hover:text-white transition-colors active:scale-95 sm:order-3"
           >
             <X className="size-5" />
@@ -1195,6 +1650,7 @@ export function TvStreamPlayer({
               type="button"
               onClick={() => {
                 const next = available[(providerIndex + 1) % available.length]!;
+                judgeLeaving();
                 claimedRef.current = true;
                 selectSource(next.id, true);
                 notify(`Switched to ${next.name}`);
@@ -1230,7 +1686,7 @@ export function TvStreamPlayer({
             {onOpenTrailer && (
               <button
                 type="button"
-                onClick={() => onOpenTrailer(media)}
+                onClick={() => leave(() => onOpenTrailer(media))}
                 className="hidden sm:flex items-center gap-1.5 rounded-lg bg-white/10 border border-white/20 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-white/20"
               >
                 <Play className="size-3.5 fill-current text-brand" />
@@ -1238,12 +1694,22 @@ export function TvStreamPlayer({
               </button>
             )}
 
+            <button
+              type="button"
+              aria-label="Share"
+              title="Share with a friend"
+              onClick={() => setSharing(true)}
+              className="grid size-8 place-items-center rounded-full text-text-secondary hover:bg-white/10 hover:text-white transition-colors active:scale-95"
+            >
+              <Send className="size-4" />
+            </button>
+
             {onMinimize && (
               <button
                 type="button"
                 aria-label="Mini player"
                 title="Keep watching in a small window"
-                onClick={() => onMinimize(season, episode)}
+                onClick={() => leave(() => onMinimize(season, episode))}
                 className="grid size-8 place-items-center rounded-full text-text-secondary hover:bg-white/10 hover:text-white transition-colors active:scale-95"
               >
                 <PictureInPicture2 className="size-4" />
@@ -1252,8 +1718,9 @@ export function TvStreamPlayer({
 
             <button
               type="button"
-              aria-label="Toggle Theater Mode"
-              onClick={() => setIsTheater((prev) => !prev)}
+              aria-label="Full screen"
+              title="Full screen"
+              onClick={toggleFull}
               className="hidden size-8 place-items-center sm:grid rounded-full text-text-secondary hover:bg-white/10 hover:text-white transition-colors active:scale-95"
             >
               <Maximize2 className="size-4" />
@@ -1268,9 +1735,15 @@ export function TvStreamPlayer({
             * itself. Both used to be allowed to grow, so a tall episode list squeezed this column to
             * nothing and the frame, which has a height of its own, was painted over the list.
             */}
-          <div className={cn('flex min-h-0 min-w-0 flex-col', mini || isTheater ? 'flex-1' : 'flex-none lg:flex-1')}>
+          <div className={cn('flex min-h-0 min-w-0 flex-col', mini || isTheater || immersive || cinema ? 'flex-1' : 'flex-none lg:flex-1')}>
             {/* Video Frame */}
-            <div className={cn('relative w-full bg-black', mini ? 'aspect-video flex-1 lg:aspect-auto' : 'aspect-video flex-none lg:aspect-auto lg:flex-1')}>
+            <div
+              className={cn(
+                'relative w-full bg-black',
+                immersive || cinema ? 'h-full flex-1' : mini ? 'aspect-video flex-1 lg:aspect-auto' : 'aspect-video flex-none lg:aspect-auto lg:flex-1',
+              )}
+            >
+              {rotateHint && !mini && !immersive && <TvRotateHint onTap={goSideways} onClose={closeRotateHint} />}
               {/* Notification Toast */}
               {notification && !mini && (
                 <div className="absolute left-3 top-3 z-30 flex max-w-[calc(100%-9.5rem)] items-center gap-2 rounded-xl bg-black/85 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-md border border-white/20 shadow-xl animate-fadeIn">
@@ -1299,6 +1772,7 @@ export function TvStreamPlayer({
                     <button
                       type="button"
                       onClick={() => {
+                        judgeLeaving();
                         autoVisitedRef.current.add(nextProvider.id);
                         selectSource(nextProvider.id, true);
                         notify(`Switched to ${nextProvider.name}`);
@@ -1454,11 +1928,63 @@ export function TvStreamPlayer({
                 </>
               )}
 
-              {/* Full screen has no side panel, so the chat comes over the picture. */}
-              {isTheater && !mini && (
-                <>
-                  <TvChatDrawer variant="overlay" open={chatOpen} onClose={() => setChatOpen(false)} {...(alongId ? { alongId } : {})} />
-                </>
+              {cinema && (
+                <CinemaBar
+                  shown={barShown}
+                  title={title}
+                  {...(isTv ? { episodeLabel: `S${season} : E${episode}` } : {})}
+                  panel={panel}
+                  isTv={isTv}
+                  onWake={wakeBar}
+                  listening={(listening || !bar) && !panel}
+                  onBack={() => leave(onClose)}
+                  onPanel={togglePanel}
+                  onShare={() => setSharing(true)}
+                  {...(onMinimize ? { onMinimize: () => leave(() => onMinimize(season, episode)) } : {})}
+                  onExitFull={toggleFull}
+                />
+              )}
+
+              {/* The side panel, as a drawer over the full-screen film. */}
+              {cinema && (
+                <div
+                  className={cn(
+                    'absolute inset-y-0 right-0 z-40 flex w-[min(390px,100%)] flex-col border-l border-white/10 shadow-[-12px_0_40px_rgba(0,0,0,0.5)]',
+                    'transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                    panel ? 'translate-x-0' : 'pointer-events-none translate-x-full',
+                  )}
+                  aria-hidden={!panel}
+                  {...(!panel ? { inert: true } : {})}
+                >
+                  <div className="flex h-[3.75rem] shrink-0 items-center justify-between border-b border-white/10 bg-[#0d0e14] px-4">
+                    <span className="text-[15px] font-bold text-white">{title}</span>
+                    <button
+                      type="button"
+                      aria-label="Close panel"
+                      onClick={() => setPanel(null)}
+                      className="grid size-8 place-items-center rounded-full text-white/70 transition hover:bg-white/10 hover:text-white"
+                    >
+                      <X className="size-4" />
+                    </button>
+                  </div>
+                  {panel && (
+                    <TvEpisodePanel
+                      key={panel}
+                      drawer
+                      initialTab={panel}
+                      media={media}
+                      isTv={isTv}
+                      season={season}
+                      episode={episode}
+                      onPick={(s, e) => {
+                        setSeason(s);
+                        setEpisode(e);
+                      }}
+                      onOpenMedia={(m) => leave(() => onOpenMedia?.(m))}
+                      {...(alongId ? { alongId } : {})}
+                    />
+                  )}
+                </div>
               )}
 
               {/* The small window gets just the switch: icon only, a short list. */}
@@ -1485,20 +2011,38 @@ export function TvStreamPlayer({
                 </div>
               )}
 
-              {/* The corner of the picture: chat (full screen only), audio and subtitles (own player only), then the source. */}
-              {!mini && (
-                <div className="absolute right-3 top-3 z-30 flex items-start gap-2">
-                  {isTheater && (
+              {/* "Not playing? Change the source": points at the Source menu right above it. */}
+              {!mini && hintOpen && !showExternal && (
+                <div role="status" className={cn('absolute z-30 w-[min(17rem,calc(100%-1.5rem))] animate-fadeIn', cinema ? 'top-[7.4rem]' : 'top-[3.4rem]', cinema && panel ? 'right-[calc(min(390px,100%)+0.75rem)]' : 'right-3')}>
+                  <span aria-hidden className="absolute -top-1.5 right-6 size-3 rotate-45 rounded-[2px] bg-white" />
+                  <div className="relative flex items-start gap-2.5 rounded-xl bg-white px-3.5 py-3 text-[#111] shadow-2xl">
+                    <RefreshCw className="mt-0.5 size-4 shrink-0 text-brand" />
+                    <p className="text-[12.5px] leading-snug">
+                      <strong className="font-bold">Not playing?</strong> Pick another server from{' '}
+                      <strong className="font-bold">Source</strong> above.
+                    </p>
                     <button
                       type="button"
-                      aria-label="Chat"
-                      title="Chat"
-                      onClick={() => setChatOpen((open) => !open)}
-                      className="grid size-8 place-items-center rounded-lg bg-black/60 text-white shadow-lg ring-1 ring-white/15 backdrop-blur-md transition hover:bg-black/75 active:scale-95"
+                      aria-label="Got it"
+                      onClick={() => setHintOpen(false)}
+                      className="-mr-1 -mt-1 grid size-6 shrink-0 place-items-center rounded-full text-black/50 hover:bg-black/5 hover:text-black"
                     >
-                      <MessageCircle className="size-4" />
+                      <X className="size-3.5" />
                     </button>
+                  </div>
+                </div>
+              )}
+
+              {/* The corner of the picture: chat (full screen only), audio and subtitles (own player only), then the source. */}
+              {!mini && (
+                <div
+                  className={cn(
+                    'absolute z-30 flex items-start gap-2 transition-[opacity,right] duration-300',
+                    cinema ? 'top-[4.5rem]' : 'top-3',
+                    cinema && panel ? 'right-[calc(min(390px,100%)+0.75rem)]' : 'right-3',
+                    cinema && !barShown && 'pointer-events-none opacity-0',
                   )}
+                >
                   <div ref={setTrackSlot} className="contents" />
                 <TvSourceMenu
                   items={visibleChips.map((p) => ({
@@ -1522,7 +2066,7 @@ export function TvStreamPlayer({
             </div>
           </div>
 
-          {!isTheater && !mini && (
+          {!isTheater && !mini && !immersive && !cinema && (
             <TvEpisodePanel
               media={media}
               isTv={isTv}
@@ -1532,13 +2076,112 @@ export function TvStreamPlayer({
                 setSeason(s);
                 setEpisode(e);
               }}
-              onOpenMedia={(m) => onOpenMedia?.(m)}
+              onOpenMedia={(m) => leave(() => onOpenMedia?.(m))}
               {...(alongId ? { alongId } : {})}
             />
           )}
         </div>
       </div>
+      {sharing && <TvShareSheet media={media} onClose={() => setSharing(false)} />}
     </div>
+  );
+}
+
+/**
+ * PINGO's own bar over a full-screen film, Netflix-style: back and the title on
+ * the left; episodes, chat, share, the small window and "leave full screen" on
+ * the right. It fades away while the film plays. The frame swallows the mouse,
+ * so a thin strip along the top stays ours to wake it.
+ */
+function CinemaBar({
+  shown,
+  title,
+  episodeLabel,
+  panel,
+  isTv,
+  onWake,
+  listening,
+  onBack,
+  onPanel,
+  onShare,
+  onMinimize,
+  onExitFull,
+}: {
+  shown: boolean;
+  title: string;
+  episodeLabel?: string;
+  panel: PanelTab | null;
+  isTv: boolean;
+  onWake: () => void;
+  /** The clear sheet over the film is down, hearing the mouse. */
+  listening: boolean;
+  onBack: () => void;
+  onPanel: (tab: PanelTab) => void;
+  onShare: () => void;
+  onMinimize?: () => void;
+  onExitFull: () => void;
+}) {
+  const key = (on: boolean) =>
+    cn(
+      'flex h-9 items-center gap-2 rounded-full px-3.5 text-[13px] font-semibold transition active:scale-95',
+      on ? 'bg-white text-black' : 'bg-white/10 text-white hover:bg-white/20',
+    );
+  const icon = 'grid size-9 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/20 active:scale-95';
+  return (
+    <>
+      {/*
+        The clear sheet: hears the mouse the frame would keep to itself, and
+        hides the cursor while the film plays undisturbed.
+      */}
+      {listening && (
+        <div
+          aria-hidden
+          className={cn('absolute inset-0 z-20', !shown && 'cursor-none')}
+          onMouseMove={onWake}
+          onMouseDown={onWake}
+          onWheel={onWake}
+        />
+      )}
+      <div
+        onMouseMove={onWake}
+        className={cn(
+          'absolute left-0 top-0 z-30 flex h-[3.75rem] items-center gap-3 bg-gradient-to-b from-black/85 via-black/55 to-transparent px-4',
+          'transition-[opacity,transform,right] duration-300 ease-out',
+          // Beside the drawer when it is open, so none of its buttons end up under it.
+          panel ? 'right-[min(390px,100%)]' : 'right-0',
+          shown ? 'translate-y-0 opacity-100' : 'pointer-events-none -translate-y-2 opacity-0',
+        )}
+      >
+        <button type="button" aria-label="Back" title="Back" onClick={onBack} className={icon}>
+          <ArrowLeft className="size-[18px]" />
+        </button>
+        <div className="flex min-w-0 flex-1 items-baseline gap-2">
+          <h3 className="truncate text-[15px] font-bold text-white">{title}</h3>
+          {episodeLabel && <span className="shrink-0 text-[13px] font-medium text-white/60">{episodeLabel}</span>}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <button type="button" onClick={() => onPanel(isTv ? 'episodes' : 'details')} className={key(panel === 'episodes' || panel === 'details' || panel === 'more')}>
+            <ListVideo className="size-4" />
+            <span className="hidden sm:inline">{isTv ? 'Episodes' : 'Details'}</span>
+          </button>
+          <button type="button" onClick={() => onPanel('chat')} className={key(panel === 'chat')}>
+            <MessageCircle className="size-4" />
+            <span className="hidden sm:inline">Chat</span>
+          </button>
+          <button type="button" aria-label="Share" title="Share with a friend" onClick={onShare} className={icon}>
+            <Send className="size-4" />
+          </button>
+          {onMinimize && (
+            <button type="button" aria-label="Mini player" title="Keep watching in a small window" onClick={onMinimize} className={icon}>
+              <PictureInPicture2 className="size-4" />
+            </button>
+          )}
+          <button type="button" aria-label="Leave full screen" title="Leave full screen" onClick={onExitFull} className={icon}>
+            <Minimize2 className="size-4" />
+          </button>
+        </div>
+      </div>
+    </>
   );
 }
 

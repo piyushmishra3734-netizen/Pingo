@@ -1,0 +1,3 @@
+New call screen: cleaner, with a light theme, and group calls show +N more
+PINGO TV goes full screen when you turn your phone sideways
+PINGO TV search, redesigned

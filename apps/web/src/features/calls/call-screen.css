@@ -1,57 +1,146 @@
 /*
- * The call screen's own marks: the ring around the face and the ripples that
- * say a phone is ringing. Everything else is tokens.
+ * The call screen's own marks: a thin ring around the face, the ripples that
+ * say a phone is ringing, and the room filling in on a group call.
  */
 
-/* The PINGO sweep around the avatar, the same ring stories use. */
-.call-face {
+/*
+ * Colours follow the app theme: graphite on soft white by day, white on
+ * graphite at night - the same layout either way.
+ */
+.call-root {
+  --cs-bg: #f2f2f7;
+  --cs-ground: linear-gradient(180deg, #ffffff 0%, #f4f4f7 55%, #e9e9ee 100%);
+  --cs-glow: radial-gradient(70% 60% at 50% 0%, rgba(255, 255, 255, 0.9), transparent 70%);
+  --cs-fg: #1c1c1e;
+  --cs-fg-2: rgba(60, 60, 67, 0.7);
+  --cs-fg-3: rgba(60, 60, 67, 0.55);
+  --cs-key: rgba(118, 118, 128, 0.14);
+  --cs-key-down: rgba(118, 118, 128, 0.26);
+  --cs-red: #d70015;
+  --cs-mono: linear-gradient(180deg, #a6a6ac 0%, #86868b 100%);
+  --cs-face-edge: rgba(0, 0, 0, 0.06);
+  --cs-face-shadow: rgba(0, 0, 0, 0.14);
+  --cs-ripple: rgba(60, 60, 67, 0.35);
+}
+
+:root[data-theme='dark'] .call-root {
+  --cs-bg: #0b0b0d;
+  --cs-ground: linear-gradient(180deg, #1c1c1f 0%, #111113 55%, #08080a 100%);
+  --cs-glow: radial-gradient(70% 60% at 50% 0%, rgba(255, 255, 255, 0.07), transparent 70%);
+  --cs-fg: #ffffff;
+  --cs-fg-2: rgba(235, 235, 245, 0.6);
+  --cs-fg-3: rgba(235, 235, 245, 0.45);
+  --cs-key: rgba(255, 255, 255, 0.16);
+  --cs-key-down: rgba(255, 255, 255, 0.3);
+  --cs-red: #ff6961;
+  --cs-mono: linear-gradient(180deg, #6e6e73 0%, #48484a 100%);
+  --cs-face-edge: rgba(255, 255, 255, 0.14);
+  --cs-face-shadow: rgba(0, 0, 0, 0.55);
+  --cs-ripple: rgba(255, 255, 255, 0.5);
+}
+
+/*
+ * Avatars are inline-grid; in a plain block they sit on a text baseline and
+ * the box grows a few pixels taller than wide - which is what made the ring
+ * and the ripples come out oval. A grid box with no line height is exactly
+ * the size of the face, so everything drawn round it is a true circle.
+ */
+.call-face,
+.call-disc {
   position: relative;
-  padding: 4px;
-  border-radius: 9999px;
-  background: conic-gradient(from 210deg, #8b5dff, #e0559b, #ff9a5a, #ffcc4d, #8b5dff);
-}
-
-.call-face > * {
-  border: 4px solid var(--paper-base, var(--color-page));
+  display: grid;
+  place-items: center;
+  line-height: 0;
   border-radius: 9999px;
 }
 
-/* Ripples while it rings, dials or connects - gone the moment the call is up. */
+.call-face {
+  box-shadow: 0 0 0 1px var(--cs-face-edge), 0 18px 50px var(--cs-face-shadow);
+}
+
+/*
+ * No photo: the classic contact monogram - white initials on a soft grey
+ * disc - instead of the app's pale tinted plates, which glare on black.
+ */
+.call-root .call-face span[style],
+.call-root .call-disc span[style] {
+  background-image: var(--cs-mono) !important;
+  color: #fff;
+}
+
+/* Soft white ripples while it rings, dials or connects. */
 .call-ripple::before,
 .call-ripple::after {
   content: '';
   position: absolute;
-  inset: -4px;
+  inset: 0;
   border-radius: 9999px;
-  border: 2px solid #8b5dff;
+  border: 1.5px solid var(--cs-ripple);
   opacity: 0;
-  animation: call-ripple 2.2s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+  animation: call-ripple 2.4s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
   pointer-events: none;
 }
 
 .call-ripple::after {
-  animation-delay: 1.1s;
+  animation-delay: 1.2s;
 }
 
 @keyframes call-ripple {
-  0% { transform: scale(1); opacity: 0.55; }
-  100% { transform: scale(1.55); opacity: 0; }
+  0% { transform: scale(1); opacity: 0.5; }
+  100% { transform: scale(1.45); opacity: 0; }
 }
 
-/* The answer button breathes while the phone rings, so the eye finds it. */
+/* The answer button breathes while the phone rings. */
 .call-answer-pulse {
-  animation: call-answer 1.4s ease-in-out infinite;
+  animation: call-answer 1.6s ease-in-out infinite;
 }
 
 @keyframes call-answer {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(52, 199, 89, 0.45); }
-  50% { box-shadow: 0 0 0 14px rgba(52, 199, 89, 0); }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(52, 199, 89, 0.5); }
+  50% { box-shadow: 0 0 0 16px rgba(52, 199, 89, 0); }
+}
+
+/* Group call: each person settles in, one after another. */
+.call-tile {
+  animation: call-tile 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes call-tile {
+  from { opacity: 0; transform: translateY(10px) scale(0.94); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Still ringing: a slow breathing ring. */
+.call-tile-ring::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border-radius: 9999px;
+  border: 1.5px solid var(--cs-ripple);
+  animation: call-breathe 1.8s ease-in-out infinite;
+}
+
+@keyframes call-breathe {
+  0%, 100% { opacity: 0.15; }
+  50% { opacity: 0.8; }
+}
+
+.call-scroll {
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
+}
+
+.call-scroll::-webkit-scrollbar {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .call-ripple::before,
   .call-ripple::after,
-  .call-answer-pulse {
+  .call-answer-pulse,
+  .call-tile,
+  .call-tile-ring::after {
     animation: none;
   }
 }

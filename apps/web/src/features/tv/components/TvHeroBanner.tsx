@@ -118,7 +118,11 @@ export function TvHeroBanner({ items, onPlayStream, onOpenDetails, paused = fals
   const year = (current.release_date || current.first_air_date || '').slice(0, 4);
   const genres = [...new Set((current.genre_ids ?? []).map((id) => GENRES[id]).filter((g): g is string => !!g))].slice(0, 3);
   const saved = isSaved(current.id, type);
-  const backdrop = getTmdbBackdropUrl(current.backdrop_path, 'w1280');
+  // A phone's screen never needs the 1280-wide still: the 780 one is a third of the bytes.
+  const backdrop = getTmdbBackdropUrl(
+    current.backdrop_path,
+    typeof window !== 'undefined' && window.innerWidth * (window.devicePixelRatio || 1) <= 1600 && window.innerWidth < 900 ? 'w780' : 'w1280',
+  );
   const poster = getTmdbPosterUrl(current.poster_path, 'w500');
 
   const go = (delta: number) => setActive((i) => (i + delta + slides.length) % slides.length);

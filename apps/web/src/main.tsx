@@ -3,10 +3,12 @@ import { createRoot } from 'react-dom/client';
 
 import { Capacitor } from '@capacitor/core';
 
+import { runBackHandlers } from './features/native/back-stack.js';
 import { initNativeShell } from './features/native/shell.js';
 import { trackVisibleViewport } from './features/native/visible-viewport.js';
 import { requestPersistentStorage } from './lib/local/db.js';
 import { keepServiceWorkerFresh } from './lib/sw-refresh.js';
+import { confirmLiveUpdate } from './lib/ota.js';
 
 import { App } from './App.js';
 import './styles/app.css';
@@ -19,6 +21,9 @@ createRoot(container).render(
     <App />
   </StrictMode>,
 );
+
+// Android: this web bundle started, so a live update is kept rather than rolled back (ota.ts).
+confirmLiveUpdate();
 
 /*
  * Opened with no internet, and songs on the phone: PINGO Music's downloads
@@ -70,11 +75,11 @@ if (navigator.onLine === false && hasMusicDownloads()) {
  * hiding it earlier would reveal an empty root. On the web every call inside
  * is skipped, so this costs a function call and nothing else.
  *
- * The back handler returns false for now: nothing has claimed the gesture, so
- * history and then backgrounding are the correct fallbacks. Screens that open
- * a sheet will claim it here rather than each binding their own listener.
+ * Screens that want the back button first (the TV player) claim it through
+ * `native/back-stack.ts`; when none does, history and then backgrounding are
+ * the fallbacks.
  */
-void initNativeShell(() => false);
+void initNativeShell(runBackHandlers);
 
 /*
  * The keyboard, in a mobile browser: keep the layout the height of what is on

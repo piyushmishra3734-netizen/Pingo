@@ -10,6 +10,8 @@ export interface PullStep {
   consume: boolean;
   /** True the moment the pull first reaches "enough", once per pull. */
   justArmed: boolean;
+  /** How far the finger has travelled down, unscaled. 0 when this is not a pull. */
+  down: number;
 }
 
 /**
@@ -40,7 +42,7 @@ export class PullGesture {
   }
 
   move(x: number, y: number, scrollTop: number): PullStep {
-    const idle: PullStep = { pull: 0, consume: false, justArmed: false };
+    const idle: PullStep = { pull: 0, consume: false, justArmed: false, down: 0 };
     if (!this.#active) return idle;
     const down = y - this.#y;
     const across = x - this.#x;
@@ -53,7 +55,7 @@ export class PullGesture {
     const armed = pull >= OPEN_AT;
     const justArmed = armed && !this.#armed;
     this.#armed = armed;
-    return { pull, consume: true, justArmed };
+    return { pull, consume: true, justArmed, down };
   }
 
   /** Whether letting go here opens Locked chats. Resets either way. */

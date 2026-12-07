@@ -8,6 +8,7 @@ import {
   formatTime,
   linkify,
   useChat,
+  type AudioAttachment,
   type Message,
 } from '@pingo/core';
 import {
@@ -43,17 +44,25 @@ import { PhotoBubble } from './PhotoBubble.js';
 import { readReceiptsOn } from '../settings/privacy-flags.js';
 import { PingBubble } from './PingBubble.js';
 import { ArcadeInviteCard } from '../arcade/ArcadeInviteCard.js';
+import { AnimatedEmoji } from './animated-emoji/AnimatedEmoji.js';
+import { bigEmoji } from './animated-emoji/emoji.js';
+import { emojiSeen, markEmojiSeen } from './animated-emoji/seen-emoji.js';
 import { parseArcadeInvite } from '../arcade/arcade-link.js';
+import { TvShareCard } from '../tv/components/TvShareCard.js';
+import { parseTvShare, withoutTvShare } from '../tv/tv-share.js';
 import { LinkPreviewCard } from './LinkPreviewCard.js';
 import { VideoLinkCard } from './VideoLinkCard.js';
 import { SongCard } from '../music/SongCard.js';
 import { parseSongShare } from '../music/song-share.js';
+import { ClipCard } from '../explore/ClipCard.js';
+import { parseClipShare } from '../explore/clip-share.js';
 import { parseCollectionShare } from '../music/music-share.js';
 import { CollectionCard } from '../music/CollectionCard.js';
 import { StoryMentionCard } from '../stories/StoryMentionCard.js';
 import { parseStoryMention } from '../stories/story-mentions.js';
 import { parseNickname } from './nicknames.js';
 import { VoiceNote } from './VoiceNote.js';
+import { parseSoundShare } from '../explore/sound-share.js';
 
 /**
  * A message bubble.
@@ -79,6 +88,12 @@ export interface MessageBubbleProps {
   streaming?: boolean;
   /** In PINGO AI's room: no time stamps and no action row; the long-press menu still works. */
   room?: boolean;
+  /**
+   * One of the newest two big-emoji messages in the thread: it may play by
+   * itself, once, if this device has not seen it play before. Every other big
+   * emoji stays still until tapped.
+   */
+  liveEmoji?: boolean;
   mine: boolean;
   /** Position within its author cluster, which decides corner shaping. */
   position: 'single' | 'first' | 'middle' | 'last';
@@ -140,7 +155,7 @@ export function quoteText(message: Message): string {
   if (message.location) return message.location.label ?? 'Location';
   if (message.contact) return message.contact.name;
   if (message.event) return message.event.title;
-  if (message.photo) return message.body.trim() || 'Photo';
+  if (message.photo) return message.body.trim() || (message.photo.drawing ? 'Drawing' : 'Photo');
   if (message.ping) return 'Ping';
   if (message.sticker) return 'Sticker';
   if (message.attachments.some((a) => a.kind === 'audio')) return 'Voice message';
@@ -207,6 +222,7 @@ export function MessageBubble({
   onRegenerate,
   streaming = false,
   room = false,
+  liveEmoji = false,
 }: MessageBubbleProps) {
   /*
    * Only the sender of this bubble. Every bubble on screen asks in the same
@@ -236,11 +252,25 @@ export function MessageBubble({
    */
   const arrive = mine ? 'animate-bubble-in-mine' : 'animate-bubble-in';
 
-  const voiceNote = message.attachments.find((a) => a.kind === 'audio');
+  /* A Freesound sound: drawn as a voice message, played from Freesound; there is no attachment of ours. */
+  const sound = useMemo(
+    () => (message.deleted ? undefined : parseSoundShare(message.body)),
+    [message.body, message.deleted],
+  );
+  const soundNote = useMemo<AudioAttachment | undefined>(
+    () => (sound ? { id: `sound:${sound.url}`, kind: 'audio', url: sound.url, duration: sound.secs, waveform: [] } : undefined),
+    [sound],
+  );
+  const voiceNote = message.attachments.find((a) => a.kind === 'audio') ?? soundNote;
   const file = message.attachments.find((a) => a.kind === 'file');
   /* A PINGO Arcade invite is drawn as a Join card, in place of its text and link. */
   const arcadeInvite = useMemo(
     () => (message.deleted ? undefined : parseArcadeInvite(message.body)),
+    [message.body, message.deleted],
+  );
+  /* A movie or show shared from PINGO TV: a poster card, with whatever was said about it underneath. */
+  const tvShare = useMemo(
+    () => (message.deleted ? undefined : parseTvShare(message.body)),
     [message.body, message.deleted],
   );
   /*
@@ -251,8 +281,8 @@ export function MessageBubble({
    * the sender took back.
    */
   const videoLink = useMemo(
-    () => (message.deleted ? undefined : detectVideoLink(message.body)),
-    [message.body, message.deleted],
+    () => (message.deleted || tvShare ? undefined : detectVideoLink(message.body)),
+    [message.body, message.deleted, tvShare],
   );
   const nicknameEvent = useMemo(
     () => (message.deleted ? undefined : parseNickname(message.body)),
@@ -266,6 +296,10 @@ export function MessageBubble({
     () => (message.deleted ? undefined : parseSongShare(message.body)),
     [message.body, message.deleted],
   );
+  const clip = useMemo(
+    () => (message.deleted || song ? undefined : parseClipShare(message.body)),
+    [message.body, message.deleted, song],
+  );
   const collection = useMemo(
     () => (message.deleted || song ? undefined : parseCollectionShare(message.body)),
     [message.body, message.deleted, song],
@@ -275,17 +309,21 @@ export function MessageBubble({
    * it would be the same thing twice. Copying the message still copies it.
    */
   const socialLink = useMemo(
-    () => (message.deleted || videoLink ? undefined : detectSocialLink(message.body)),
-    [message.body, message.deleted, videoLink],
+    () => (message.deleted || videoLink || tvShare ? undefined : detectSocialLink(message.body)),
+    [message.body, message.deleted, videoLink, tvShare],
   );
   const shownBody = useMemo(
     () =>
-      videoLink
-        ? withoutVideoLink(message.body, videoLink)
-        : socialLink
-          ? withoutSocialLink(message.body, socialLink)
-          : message.body,
-    [message.body, videoLink, socialLink],
+      sound
+        ? ''
+        : videoLink
+          ? withoutVideoLink(message.body, videoLink)
+          : socialLink
+            ? withoutSocialLink(message.body, socialLink)
+            : tvShare
+              ? withoutTvShare(message.body)
+              : message.body,
+    [message.body, sound, videoLink, socialLink, tvShare],
   );
   const hasBody = !arcadeInvite && shownBody.trim().length > 0;
   /*
@@ -296,14 +334,14 @@ export function MessageBubble({
    * about.
    */
   const firstLink = useMemo(() => {
-    if (message.deleted || videoLink || socialLink || arcadeInvite) return undefined;
+    if (message.deleted || videoLink || socialLink || arcadeInvite || tvShare) return undefined;
     for (const segment of linkify(message.body)) {
       // `mailto:` is a link the same way a phone number is - there is no page
       // behind it to describe.
       if (segment.kind === 'link' && segment.href.startsWith('http')) return segment.href;
     }
     return undefined;
-  }, [message.body, message.deleted, videoLink, socialLink, arcadeInvite]);
+  }, [message.body, message.deleted, videoLink, socialLink, arcadeInvite, tvShare]);
   /** First bubble of a group cluster from someone else. Sits above the glass. */
   const nameLabel =
     !mine && authorName && (position === 'first' || position === 'single') ? (
@@ -335,6 +373,18 @@ export function MessageBubble({
       return service.signVoiceUrl(path);
     },
     [service],
+  );
+
+  /*
+   * A message that is one to three emoji and nothing else is drawn big and
+   * moving, without a bubble (see `bigEmoji`). Not when it carries anything
+   * more - an attachment needs the bubble to hold it. A reply stays big too, with
+   * its quote in a small bubble of its own above the emoji, as on WhatsApp.
+   */
+  const big = useMemo(
+    () =>
+      message.deleted || message.attachments.length > 0 || streaming ? undefined : bigEmoji(message.body),
+    [message.body, message.deleted, message.attachments.length, streaming],
   );
 
   /*
@@ -459,6 +509,20 @@ export function MessageBubble({
         <div id={`message-${message.id}`} {...trigger} className={cn(arrive, 'flex flex-col outline-none', mine ? 'items-end' : 'items-start')}>
           {nameLabel}
           <SongCard song={song} mine={mine} />
+          <span className="mt-0.5 text-caption text-text-tertiary">{formatTime(message.createdAt)}</span>
+          <div className="clear-both">{reactions}</div>
+        </div>
+      </div>
+    );
+  }
+
+  /* A GIPHY Clip from the Explore tab: a video that plays from GIPHY, in place of the text and link. */
+  if (clip) {
+    return (
+      <div className={cn('flex w-full', mine ? 'justify-end' : 'justify-start')}>
+        <div id={`message-${message.id}`} {...trigger} className={cn(arrive, 'flex flex-col outline-none', mine ? 'items-end' : 'items-start')}>
+          {nameLabel}
+          <ClipCard clip={clip} mine={mine} />
           <span className="mt-0.5 text-caption text-text-tertiary">{formatTime(message.createdAt)}</span>
           <div className="clear-both">{reactions}</div>
         </div>
@@ -638,6 +702,147 @@ export function MessageBubble({
     </span>
   );
 
+  /*
+   * The quote of the message this one answers. Inside the bubble for a normal
+   * message; for a big emoji, alone in a small bubble above it, as WhatsApp does.
+   */
+  const quote = replyTo && (
+        /*
+         * The quote sits inside the bubble, tinted against it rather than
+         * given its own colour: it is part of this message, not a second
+         * one stacked above it. A left rule carries the "quoted" reading
+         * without needing a label to say so.
+         */
+        <button
+          type="button"
+          onClick={onJumpToReply}
+          disabled={!onJumpToReply}
+          className={cn(
+            'mb-1.5 flex w-full flex-col items-start gap-0.5 rounded-md',
+            'border-l-2 px-2 py-1 text-left',
+            'transition-opacity duration-instant',
+            onJumpToReply && 'hover:opacity-80',
+            /*
+              Tinted against the bubble it sits in, both sides. On an
+              incoming bubble that bubble is now glass, so a solid `bg-hover`
+              panel inside it was the one opaque rectangle left in the
+              conversation - a quote is part of this message, and it should
+              be made of the same thing the message is.
+            */
+            mine
+              ? 'border-white/60 bg-white/15 text-white/85'
+              : 'border-brand bg-white/22 text-text-secondary',
+          )}
+        >
+          {replyToAuthor && (
+            <span className="text-caption font-medium">{replyToAuthor}</span>
+          )}
+          <span className="line-clamp-2 text-caption break-words opacity-90">
+            {quoteText(replyTo)}
+          </span>
+        </button>
+  );
+
+  /*
+   * Big emoji: no bubble, like a sticker, because the emoji is the whole message
+   * and a coloured rectangle around it only makes it smaller. One is drawn
+   * larger than two or three, which have to share the width.
+   */
+  if (big) {
+    const size = big.length === 1 ? 120 : 76;
+    return (
+      <div className={cn('flex w-full', mine ? 'justify-end' : 'justify-start')}>
+        <div
+          id={`message-${message.id}`}
+          {...trigger}
+          className={cn(arrive, 'flex flex-col outline-none select-none [-webkit-touch-callout:none]', mine ? 'items-end' : 'items-start')}
+        >
+          {nameLabel}
+          {quote && (
+            /*
+             * A small bubble of its own with the quote filling it, so it reads
+             * as "this answers that". Corners are concentric - 16px outside,
+             * 11px inside a 5px rim - so the two curves run together; a
+             * squared tail corner here looked like a clipped chip.
+             */
+            <div
+              className={cn(
+                'mb-1 w-fit min-w-[150px] max-w-[260px] rounded-[16px] p-[5px]',
+                '[&>button]:mb-0 [&>button]:overflow-hidden [&>button]:rounded-[11px] [&>button]:border-l-[3px] [&>button]:py-1.5 [&>button]:pl-2.5',
+                mine ? 'lq-bubble-mine' : 'lq-bubble text-ink',
+              )}
+            >
+              {quote}
+            </div>
+          )}
+          <span role="img" aria-label={message.body.trim()} className="flex items-end gap-0.5">
+            {big.map((emoji, index) => (
+              <AnimatedEmoji
+                key={`${index}:${emoji}`}
+                emoji={emoji}
+                size={size}
+                // WhatsApp's rule: one of the newest two, not yet seen here, plays once.
+                autoplay={liveEmoji && !emojiSeen(message.id)}
+                onPlayed={() => markEmojiSeen(message.id)}
+              />
+            ))}
+          </span>
+          {reactions}
+          <span className="mt-0.5 inline-flex items-center gap-[3px] text-caption text-text-tertiary">
+            {formatTime(message.createdAt)}
+            {mine && <DeliveryIndicator status={message.status} />}
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  /*
+   * A movie or show from PINGO TV: its picture and a play button, with no
+   * bubble round it - like a video someone sent. Whatever was written with it
+   * goes underneath in a small bubble of its own.
+   */
+  if (tvShare) {
+    return (
+      <div className={cn('flex w-full', mine ? 'justify-end' : 'justify-start')}>
+        <div
+          id={`message-${message.id}`}
+          {...trigger}
+          className={cn(arrive, 'flex max-w-[80%] flex-col gap-1 outline-none select-none [-webkit-touch-callout:none]', mine ? 'items-end' : 'items-start')}
+        >
+          {nameLabel}
+          {quote && (
+            <div
+              className={cn(
+                'w-fit min-w-[150px] max-w-[260px] rounded-[16px] p-[5px]',
+                '[&>button]:mb-0 [&>button]:overflow-hidden [&>button]:rounded-[11px] [&>button]:border-l-[3px] [&>button]:py-1.5 [&>button]:pl-2.5',
+                mine ? 'lq-bubble-mine' : 'lq-bubble text-ink',
+              )}
+            >
+              {quote}
+            </div>
+          )}
+          <TvShareCard share={tvShare} />
+          {hasBody && (
+            <p
+              className={cn(
+                'w-fit max-w-[16.5rem] rounded-[16px] px-3 py-1.5 text-body break-words whitespace-pre-wrap',
+                mine ? 'lq-bubble-mine text-white' : 'lq-bubble text-ink',
+              )}
+            >
+              <MessageText body={shownBody} mine={mine} />
+            </p>
+          )}
+          {reactions}
+          <span className="inline-flex items-center gap-[3px] text-caption text-text-tertiary">
+            {formatTime(message.createdAt)}
+            {mine && <DeliveryIndicator status={message.status} />}
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className={cn('flex w-full', mine ? 'justify-end' : 'justify-start')}>
       <div
@@ -699,52 +904,19 @@ export function MessageBubble({
               <AchievementMark achievement={authorAchievements.lead(message.authorId)} />
             </span>
           )}
-          {replyTo && (
-            /*
-             * The quote sits inside the bubble, tinted against it rather than
-             * given its own colour: it is part of this message, not a second
-             * one stacked above it. A left rule carries the "quoted" reading
-             * without needing a label to say so.
-             */
-            <button
-              type="button"
-              onClick={onJumpToReply}
-              disabled={!onJumpToReply}
-              className={cn(
-                'mb-1.5 flex w-full flex-col items-start gap-0.5 rounded-md',
-                'border-l-2 px-2 py-1 text-left',
-                'transition-opacity duration-instant',
-                onJumpToReply && 'hover:opacity-80',
-                /*
-                  Tinted against the bubble it sits in, both sides. On an
-                  incoming bubble that bubble is now glass, so a solid `bg-hover`
-                  panel inside it was the one opaque rectangle left in the
-                  conversation - a quote is part of this message, and it should
-                  be made of the same thing the message is.
-                */
-                mine
-                  ? 'border-white/60 bg-white/15 text-white/85'
-                  : 'border-brand bg-white/22 text-text-secondary',
-              )}
-            >
-              {replyToAuthor && (
-                <span className="text-caption font-medium">{replyToAuthor}</span>
-              )}
-              <span className="line-clamp-2 text-caption break-words opacity-90">
-                {quoteText(replyTo)}
-              </span>
-            </button>
-          )}
+          {quote}
 
+          {sound && <p className={cn('mb-1 truncate text-caption font-semibold', mine ? 'text-white/85' : 'text-text-secondary')}>{sound.name}</p>}
           {voiceNote && (
             <VoiceNote
               attachment={voiceNote}
               tone={mine ? 'outgoing' : 'incoming'}
               className={cn(hasBody && 'mb-2')}
               resolveUrl={resolveVoiceUrl}
-              messageId={message.id}
+              // A sound is not ours to keep or to release: no local copy, no receipt.
+              {...(sound ? {} : { messageId: message.id })}
               onStored={() => {
-                void service.confirmMediaReceived?.(message.id).catch(() => undefined);
+                if (!sound) void service.confirmMediaReceived?.(message.id).catch(() => undefined);
               }}
             />
           )}
@@ -857,14 +1029,15 @@ function DeliveryIndicator({ status }: { status: Message['status'] }) {
    * Receipts are a trade: turning yours off hides theirs from you - and
    * invisible and do not disturb always have them off.
    *
-   * It is one tick for everything past sending, not a grey double tick for
-   * read. Falling back to "delivered" still leaked: a message often goes from
-   * sent straight to read without a delivered step in between, so the single
-   * tick becoming a double one was the read receipt, only in grey. One tick
-   * says it left, which is all that is true to tell somebody out of the trade.
+   * What it hides is the read, not the delivery - as on WhatsApp. That used to
+   * be one tick for everything, because "delivered" was never a real step
+   * (a message went from sent straight to read, so any double tick was the
+   * read receipt in grey). Now delivery is recorded on its own
+   * (20261203000000_delivered_receipts), and every read message was delivered
+   * first, so a grey double tick says only that it reached their phone.
    */
   if ((status === 'read' || status === 'delivered') && !readReceiptsOn()) {
-    return <CheckIcon size={14} className="text-text-tertiary" title={t('thread.sent')} />;
+    return <CheckDoubleIcon size={14} className="text-text-tertiary" title={t('thread.delivered')} />;
   }
 
   /*

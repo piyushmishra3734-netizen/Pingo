@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 
+import { EmojiPackBar } from '../chat/animated-emoji/EmojiPackBar.js';
 import { useAppearance } from '../settings/SettingsContext.js';
 
 /**
@@ -70,8 +71,17 @@ export function EmojiPicker({ onSelect, onClose }: EmojiPickerProps) {
         },
         onClickOutside: (event?: Event) => {
           // The button that toggles the panel is not "outside": it closes it itself.
+          const inside = '[data-picker-toggle], [data-picker-panel]';
           const target = event?.target as Element | null | undefined;
-          if (target?.closest?.('[data-picker-toggle], [data-picker-panel]')) return;
+          if (target?.closest?.(inside)) return;
+          /*
+           * The path the click took, fixed when it was dispatched. Needed for a
+           * button that re-renders away under the click - the animated emoji
+           * "Get" becomes a progress bar before this runs, so its detached
+           * target is inside nothing and the picker shut on every download.
+           */
+          const path = event?.composedPath?.() ?? [];
+          if (path.some((node) => node instanceof Element && node.matches(inside))) return;
           close.current?.();
         },
       }) as { remove?: () => void };
@@ -87,5 +97,11 @@ export function EmojiPicker({ onSelect, onClose }: EmojiPickerProps) {
     // Rebuilt on theme change - emoji-mart bakes the theme in at construction.
   }, [resolvedTheme]);
 
-  return <div ref={host} className="emoji-picker-host h-full w-full" />;
+  return (
+    <div className="flex h-full w-full flex-col">
+      {/* Download the animated emoji for offline - above the grid, out of its way. */}
+      <EmojiPackBar />
+      <div ref={host} className="emoji-picker-host min-h-0 w-full flex-1" />
+    </div>
+  );
 }

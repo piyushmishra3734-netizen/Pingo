@@ -131,6 +131,37 @@ const config: CapacitorConfig = {
       forceCodeForRefreshToken: false,
     },
 
+    /*
+     * Live updates of the web half, without a new APK.
+     *
+     * Every release used to mean every phone downloading the whole APK - over
+     * 60 MB, most of it camera models that had not changed - for a few
+     * kilobytes of JavaScript. Now the app asks `download.pingochat.xyz/ota`
+     * whether a newer web build is out, and fetches only the files whose
+     * SHA-256 it does not already have (in the APK or an earlier update):
+     * usually a handful of chunks. See workers/download and
+     * scripts/release-ota.mjs.
+     *
+     * - Downloaded in the background, applied the next time the app goes to
+     *   the background (`atBackground`), so nothing reloads under anybody.
+     * - The app confirms each new bundle with `notifyAppReady()` (ota.ts);
+     *   one that does not start within 10 s is rolled back by itself.
+     * - A new APK (native code changed) clears downloaded bundles
+     *   (`resetWhenUpdate`), and the server only offers a bundle to the
+     *   native builds it was made for (`ota-native.json`).
+     * - No stats are sent anywhere (`statsUrl: ''`).
+     */
+    CapacitorUpdater: {
+      autoUpdate: 'atBackground',
+      updateUrl: 'https://download.pingochat.xyz/ota/updates',
+      statsUrl: '',
+      channelUrl: '',
+      appReadyTimeout: 10000,
+      autoDeleteFailed: true,
+      autoDeletePrevious: true,
+      resetWhenUpdate: true,
+    },
+
     SplashScreen: {
       /*
        * Hidden by the app, not by a timer.

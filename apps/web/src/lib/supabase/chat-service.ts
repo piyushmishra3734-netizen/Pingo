@@ -62,6 +62,7 @@ import type {
   UserSettings,
   Presence,
   PresenceState,
+  LiveDrawLink,
 } from '@pingo/core';
 
 import {
@@ -448,9 +449,14 @@ function isTransientSendError(error: { code?: string; message?: string } | null 
   const code = error.code ?? '';
   if (!code) return true;
   if (code === 'PGRST301' || code === 'PGRST302') return true;
-  if (/^(57014|57P0[1-3]|53300|53400|40001|40P01|55P03|08.{3})$/.test(code)) return true;
+  if (/^(57014|57P0[1-3]|53300|53400|40001|40P01|55P03|08.{3}|PGRST00[0-3]|XX000)$/.test(code)) return true;   // PGRST000-003: the API could not reach or read the database for a moment
   return /jwt expired|timeout|timed out|network|fetch/i.test(error.message ?? '');
 }
+
+/** How long a file already on R2 may be reused by the retry of the send it was uploaded for. The reaper waits two hours. */
+const UPLOAD_REUSE_MS = 30 * 60_000;
+/** And for how long after its first message exists, for the other chats of the same share. */
+const SHARED_REUSE_MS = 2 * 60_000;
 
 const RETRY_FIRST_MS = 2000;
 const RETRY_MAX_MS = 30_000;
@@ -524,6 +530,16 @@ function runOf(conversationId: ConversationId, page: Message[]): RowRun {
   };
 }
 
+/** The furthest of the others' delivered cursors (reading counts as delivered), or undefined. */
+function furthestDelivered(others: { last_read_at: string; last_delivered_at?: string | null }[]): number | undefined {
+  let furthest: number | undefined;
+  for (const m of others) {
+    const at = Math.max(Date.parse(m.last_read_at) || 0, m.last_delivered_at ? Date.parse(m.last_delivered_at) : 0);
+    if (at > 0 && (furthest === undefined || at > furthest)) furthest = at;
+  }
+  return furthest;
+}
+
 /** The high-water mark to store, never moving backwards. */
 function newestUpdatedAt(rows: MessageRow[], fallback: string): string {
   let newest = fallback;
@@ -534,7 +550,8 @@ function newestUpdatedAt(rows: MessageRow[], fallback: string): string {
   return newest;
 }
 
-export function toMessage(row: MessageRow, readAt: number | undefined): Message {
+export function toMessage(row: MessageRow, readAt: number | undefined, deliveredAt?: number): Message {
+  const at = Date.parse(row.created_at);
   return {
     id: row.id,
     conversationId: row.conversation_id,
@@ -542,12 +559,14 @@ export function toMessage(row: MessageRow, readAt: number | undefined): Message 
     body: row.body,
     createdAt: Date.parse(row.created_at),
     /*
-     * `sent` is the honest ceiling. Delivery and read receipts need per-recipient
-     * tracking this schema does not have, so claiming `delivered` would be
-     * inventing a fact - except for the one case we *can* prove: the recipient's
-     * own read cursor has passed it.
+     * From the other side's two cursors: read once their read cursor has
+     * passed it, delivered once their delivered cursor has (it reached one of
+     * their devices - 20261203000000_delivered_receipts), sent before that.
      */
-    status: readAt !== undefined && Date.parse(row.created_at) <= readAt ? 'read' : 'sent',
+    status:
+      readAt !== undefined && at <= readAt ? 'read'
+      : deliveredAt !== undefined && at <= deliveredAt ? 'delivered'
+      : 'sent',
     /*
      * A voice note arrives as an audio attachment rather than as a field of its
      * own, because the bubble already renders one - a parallel `voice` shape
@@ -860,6 +879,7 @@ const NOTIFICATION_COPY: Record<string, { body: string }> = {
  * important should be checkable without one.
  */
 import { mentionsPingoAi, PINGO_AI_USER_ID } from '../../features/ai/ai-mentions.js';
+import { PINGO_FEEDBACK_USER_ID } from '../../features/feedback/feedback-bot.js';
 
 export { mentionsPingoAi, PINGO_AI_USER_ID };
 
@@ -1193,7 +1213,11 @@ export class SupabaseChatService implements ChatService {
     };
 
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') resume();
+      if (document.visibilityState === 'visible') {
+        resume();
+        // Whatever arrived while away (a browser tab asleep, a socket down) reached this device now.
+        this.#deliver(null);
+      }
     });
 
     /*
@@ -1589,6 +1613,8 @@ export class SupabaseChatService implements ChatService {
              * never loaded, where there is nothing to patch.
              */
             const mine = message.authorId === (await this.#userId().catch(() => undefined));
+            // It reached this device: the sender's grey double tick.
+            if (!mine) this.#deliver(row.conversation_id);
             const patched = this.#bumpConversation(row.conversation_id, message, mine);
             if (patched) {
               this.#emit({ type: 'conversation:updated', conversation: patched });
@@ -1774,6 +1800,7 @@ export class SupabaseChatService implements ChatService {
             conversation_id?: string;
             user_id?: string;
             last_read_at?: string;
+            last_delivered_at?: string | null;
             cleared_at?: string | null;
             deleted_at?: string | null;
           };
@@ -1807,11 +1834,16 @@ export class SupabaseChatService implements ChatService {
             // redraw the thread every time I opened it.
             if (row.user_id === me) return;
 
+            const deliveredAt = row.last_delivered_at ? Date.parse(row.last_delivered_at) : undefined;
             this.#emit({
               type: 'receipts:changed',
               conversationId: row.conversation_id!,
               readers: [
-                { userId: row.user_id!, readAt: Date.parse(row.last_read_at!) },
+                {
+                  userId: row.user_id!,
+                  readAt: Date.parse(row.last_read_at!),
+                  ...(deliveredAt !== undefined ? { deliveredAt } : {}),
+                },
               ],
             });
 
@@ -1825,6 +1857,7 @@ export class SupabaseChatService implements ChatService {
               row.conversation_id!,
               row.user_id!,
               Date.parse(row.last_read_at!),
+              deliveredAt,
             );
             if (patched) {
               this.#emit({ type: 'conversation:updated', conversation: patched });
@@ -2397,6 +2430,22 @@ export class SupabaseChatService implements ChatService {
         const theirReadAt = others
           .map((m) => Date.parse(m.last_read_at))
           .sort((a, b) => b - a)[0];
+        // The furthest delivery, the same way: the grey double tick.
+        const theirDeliveredAt = furthestDelivered(others);
+
+        /*
+         * And mine: the newest message here is from somebody else and past my
+         * own delivered and read cursors, so it reached this device just now.
+         * Only then is the server told - no blanket "check everything" call.
+         */
+        if (last && mine && last.sender_id !== me) {
+          const at = parseTimestamp(last.created_at);
+          const myCursor = Math.max(
+            Date.parse(mine.last_read_at) || 0,
+            mine.last_delivered_at ? Date.parse(mine.last_delivered_at) : 0,
+          );
+          if (at > myCursor) this.#deliver(row.id);
+        }
 
         const aiProfile = row.kind === 'ai' ? aiByUser.get(me) : undefined;
         if (row.kind === 'ai') this.#aiConversationIds.add(row.id);
@@ -2489,7 +2538,7 @@ export class SupabaseChatService implements ChatService {
            * ahead of any rebuild.
            */
           ...(last && !hiddenByBlock(last.sender_id, parseTimestamp(last.created_at))
-            ? { lastMessage: toMessage(last, theirReadAt) }
+            ? { lastMessage: toMessage(last, theirReadAt, theirDeliveredAt) }
             : this.#known.get(row.id)?.lastMessage
               ? { lastMessage: this.#known.get(row.id)!.lastMessage! }
               : {}),
@@ -2646,6 +2695,34 @@ export class SupabaseChatService implements ChatService {
    * The database cursor that follows carries the server's own time, and is
    * what anybody not watching right now catches up from.
    */
+  /*
+   * Delivered receipts (20261203000000_delivered_receipts): tell the server
+   * that what others sent has reached this device, so their single tick turns
+   * into the grey double one. Batched: a burst of messages, or a list load and
+   * a socket message together, is one call. `null` means every conversation.
+   * The server moves a cursor only when something new from someone else is
+   * behind it, so an extra call costs a query and nothing else.
+   */
+  #deliverQueue: Set<ConversationId> | null | undefined;
+  #deliverTimer: ReturnType<typeof setTimeout> | undefined;
+
+  #deliver(conversationId: ConversationId | null): void {
+    if (conversationId === null) this.#deliverQueue = null;
+    else if (this.#deliverQueue !== null) (this.#deliverQueue ??= new Set()).add(conversationId);
+    if (this.#deliverTimer) return;
+    this.#deliverTimer = setTimeout(() => {
+      const queue = this.#deliverQueue;
+      this.#deliverQueue = undefined;
+      this.#deliverTimer = undefined;
+      void this.#client
+        .rpc('mark_delivered', { convs: queue === null || queue === undefined ? null : [...queue] })
+        .then(
+          () => undefined,
+          () => undefined,
+        );
+    }, 800);
+  }
+
   #readArrived(conversationId: ConversationId, userId: UserId, upTo: number | undefined): void {
     /*
      * Up to the newest message the reader had - their word, in server time -
@@ -2663,6 +2740,7 @@ export class SupabaseChatService implements ChatService {
     conversationId: ConversationId,
     readerId: UserId,
     readAt: number,
+    deliveredAt?: number,
   ): Conversation | undefined {
     const known = this.#known.get(conversationId);
     if (!known) return undefined;
@@ -2678,11 +2756,15 @@ export class SupabaseChatService implements ChatService {
     // the message yet. None of the three changes a tick.
     if (last.authorId === readerId) return known;
     if (last.status === 'read') return known;
-    if (last.createdAt > readAt) return known;
+    const status =
+      last.createdAt <= readAt ? 'read'
+      : deliveredAt !== undefined && last.createdAt <= deliveredAt ? 'delivered'
+      : undefined;
+    if (!status || status === last.status || last.status === 'sending' || last.status === 'failed') return known;
 
     const next: Conversation = {
       ...known,
-      lastMessage: { ...last, status: 'read' },
+      lastMessage: { ...last, status },
     };
     this.#known.set(conversationId, next);
     return next;
@@ -4094,7 +4176,7 @@ export class SupabaseChatService implements ChatService {
     // read rather than merely sent.
     const rosterRead = this.#client
       .from('conversation_members')
-      .select('user_id,last_read_at')
+      .select('*')
       .eq('conversation_id', conversationId)
       .then((result) => result);
 
@@ -4183,6 +4265,7 @@ export class SupabaseChatService implements ChatService {
       .filter((m) => m.user_id !== me)
       .map((m) => Date.parse(m.last_read_at))
       .sort((a, b) => b - a)[0];
+    const theirDeliveredAt = furthestDelivered((rosterResult.data ?? []).filter((m) => m.user_id !== me));
 
     /*
      * First paint for a thread with no local copy, before its reactions.
@@ -4195,7 +4278,7 @@ export class SupabaseChatService implements ChatService {
     if (options?.onEarly && !options.before) {
       options.onEarly(
         rows.map((row) => ({
-          ...toMessage(row, row.sender_id === me ? theirReadAt : undefined),
+          ...toMessage(row, row.sender_id === me ? theirReadAt : undefined, row.sender_id === me ? theirDeliveredAt : undefined),
           reactions: this.#reactions.get(row.id) ?? [],
         })),
       );
@@ -4232,7 +4315,7 @@ export class SupabaseChatService implements ChatService {
     // Fetched newest-first for the limit; returned newest-last so the UI can
     // append without re-sorting.
     const page = rows.map((row) => ({
-      ...toMessage(row, row.sender_id === me ? theirReadAt : undefined),
+      ...toMessage(row, row.sender_id === me ? theirReadAt : undefined, row.sender_id === me ? theirDeliveredAt : undefined),
       reactions: this.#reactions.get(row.id) ?? [],
     }));
 
@@ -4481,6 +4564,47 @@ export class SupabaseChatService implements ChatService {
       () => undefined,
     );
     return onR2.path;
+  }
+
+  /**
+   * Files on R2 by the file the person picked: the upload (so a second send of the same file that starts while the
+   * first is still uploading waits for it instead of uploading again), its path once known, and until when it may be
+   * reused.
+   */
+  readonly #uploaded = new Map<Blob, { upload: Promise<string>; path?: string; until: number }>();
+
+  /**
+   * The path of this file on R2, uploading it only if nobody has.
+   *
+   * Three callers reach for the same file: the retry of a send whose insert failed (the file is already there), and
+   * a share to several chats (ShareScreen sends the one file to every chat at once, which was one upload per chat).
+   * The messages then name the same object, as WhatsApp does when one file goes to many chats. That is safe on the
+   * server since `20261114000000_shared_media_survives`: the object is only removed when no live message names it.
+   */
+  async #uploadOnce(source: Blob, upload: () => Promise<string>): Promise<string> {
+    const now = Date.now();
+    for (const [blob, hit] of this.#uploaded) if (hit.until < now) this.#uploaded.delete(blob);   // old entries go
+    const hit = this.#uploaded.get(source);
+    if (hit) return hit.upload;
+    const entry: { upload: Promise<string>; path?: string; until: number } = { upload: upload(), until: now + UPLOAD_REUSE_MS };
+    this.#uploaded.set(source, entry);
+    try {
+      entry.path = await entry.upload;
+      return entry.path;
+    } catch (cause) {
+      if (this.#uploaded.get(source) === entry) this.#uploaded.delete(source);   // a failed upload is not reused
+      throw cause;
+    }
+  }
+
+  /**
+   * The message exists, so the file belongs to it. It stays available to the other sends of the same share for a
+   * couple of minutes, and then a send of that file uploads its own: a message deleted for everyone parks its file
+   * at once, and a later send must not name an object the collector is about to remove.
+   */
+  #forgetUploaded(paths: (string | undefined)[]): void {
+    const soon = Date.now() + SHARED_REUSE_MS;
+    for (const hit of this.#uploaded.values()) if (hit.path && paths.includes(hit.path)) hit.until = Math.min(hit.until, soon);
   }
 
   /** The message that owns these objects exists now; they are not orphans. */
@@ -5253,14 +5377,27 @@ export class SupabaseChatService implements ChatService {
     const keptPing = draft.ping && draft.ping.views === null ? draft.ping : undefined;
     const ephemeralPing = draft.ping && draft.ping.views !== null ? draft.ping : undefined;
 
-    const snapPath = ephemeralPing ? await this.#uploadSnap(ephemeralPing.image, draft.conversationId) : undefined;
+    /*
+     * Each file goes up once per send, not once per try.
+     *
+     * The upload comes before the insert, so a try that uploaded and then failed
+     * on the insert (a dropped line, a restart of the database) left the bytes
+     * on R2 and the next try - the outbox, or Retry on a failed bubble - sent the
+     * whole file up again: the same photo or video twice, a second orphan for the
+     * reaper, and on a phone the upload bill again. `#uploadOnce` remembers the
+     * path against the file the person picked, so the retry goes straight to the
+     * insert. It is forgotten the moment the message exists (see below), and
+     * after half an hour, well inside the two hours the reaper leaves a fresh
+     * upload alone (`media_upload_grace`).
+     */
+    const snapPath = ephemeralPing ? await this.#uploadOnce(ephemeralPing.image, () => this.#uploadSnap(ephemeralPing.image, draft.conversationId)) : undefined;
     const photoPath = draft.photo
-      ? await this.#uploadPhoto(draft.photo.image, draft.conversationId)
+      ? await this.#uploadOnce(draft.photo.image, () => this.#uploadPhoto(draft.photo!.image, draft.conversationId))
       : keptPing
-        ? await this.#uploadPhoto(keptPing.image, draft.conversationId)
+        ? await this.#uploadOnce(keptPing.image, () => this.#uploadPhoto(keptPing.image, draft.conversationId))
         : undefined;
-    const voicePath = draft.voice ? await this.#uploadVoice(draft.voice.audio, draft.conversationId) : undefined;
-    const filePath = draft.document ? await this.#uploadDocument(draft.document.file, draft.conversationId) : undefined;
+    const voicePath = draft.voice ? await this.#uploadOnce(draft.voice.audio, () => this.#uploadVoice(draft.voice!.audio, draft.conversationId)) : undefined;
+    const filePath = draft.document ? await this.#uploadOnce(draft.document.file, () => this.#uploadDocument(draft.document!.file, draft.conversationId)) : undefined;
     const snapExpiry = snapPath
       ? new Date(Date.now() + SNAP_EXPIRY_MS).toISOString()
       : undefined;
@@ -5440,6 +5577,27 @@ export class SupabaseChatService implements ChatService {
         if (found.data) attempt = found as typeof attempt;
       }
     }
+    /*
+     * "That id already exists" is a message that WENT, not one that failed.
+     *
+     * The id is ours (the bubble has shown it since the first tap). A first try
+     * that reached the server but whose answer was lost on a bad line leaves the
+     * row behind; the next try - the outbox resending it, or the loop above when
+     * its read of the row failed too - then meets `messages_pkey` (409, code
+     * 23505). That was classed as the server refusing the message: the bubble
+     * went "Not sent" and the text came back into the composer, so the sender
+     * pressed send again and one message became two. Seen in the logs
+     * 2026-11-14, three `messages_pkey` violations in a few hours.
+     *
+     * So the row is read back and it is the send. If even that read fails, it is
+     * the network again: the error loses its code, which makes it transient, and
+     * the outbox tries once more (and finds the row then).
+     */
+    if (attempt.error?.code === '23505') {
+      const found = await this.#client.from('messages').select('*').eq('id', id).maybeSingle();
+      if (found.data) attempt = found as typeof attempt;
+      else if (found.error) attempt = { ...attempt, error: { message: 'network: could not confirm the message' } } as typeof attempt;
+    }
     const { error } = attempt;
 
     if (error) {
@@ -5536,6 +5694,7 @@ export class SupabaseChatService implements ChatService {
      * Released after the insert and not before: the claim's whole purpose is
      * to survive an insert that never happened.
      */
+    this.#forgetUploaded([snapPath, photoPath, voicePath, filePath]);          // the message exists: these files are its own now, never reused
     void this.#releaseUploadClaims([snapPath, photoPath, voicePath, filePath]);
 
     /*
@@ -6830,12 +6989,16 @@ export class SupabaseChatService implements ChatService {
 
     const { data } = await this.#client
       .from('conversation_members')
-      .select('user_id,last_read_at')
+      .select('*')
       .eq('conversation_id', conversationId);
 
     return (data ?? [])
       .filter((row) => row.user_id !== me)
-      .map((row) => ({ userId: row.user_id, readAt: Date.parse(row.last_read_at) }));
+      .map((row) => ({
+        userId: row.user_id,
+        readAt: Date.parse(row.last_read_at),
+        ...(row.last_delivered_at ? { deliveredAt: Date.parse(row.last_delivered_at) } : {}),
+      }));
   }
 
   async messageReceipts(messageId: MessageId): Promise<MessageReceipt[]> {
@@ -6867,6 +7030,11 @@ export class SupabaseChatService implements ChatService {
    */
   async setRecording(conversationId: ConversationId, recording: boolean): Promise<void> {
     await this.#presenceHub.setTyping(conversationId, recording, 'recording');
+  }
+
+  /** Strokes as they are drawn, over the thread's own realtime channel. */
+  liveDraw(conversationId: ConversationId): LiveDrawLink {
+    return this.#presenceHub.liveDraw(conversationId);
   }
 
   /** Somebody has the sketch pad open over this thread: the other side sees "is drawing". */
@@ -7485,7 +7653,8 @@ export class SupabaseChatService implements ChatService {
     const uuid =
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(term);
 
-    const peopleQuery = this.#client.from('profiles').select(USER_COLUMNS).neq('id', me);
+    // The feedback bot is a name on the operator's chat, not somebody to find and message.
+    const peopleQuery = this.#client.from('profiles').select(USER_COLUMNS).neq('id', me).neq('id', PINGO_FEEDBACK_USER_ID);
     const [{ data: people }, conversations] = await Promise.all([
       uuid
         ? peopleQuery.eq('id', term).limit(1)

@@ -5,6 +5,7 @@ import { IconButton, MoreIcon, cn } from '@pingo/ui';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import { isInbuiltAi } from '../conversations/inbuilt-chat.js';
 import { ChatListsSheet } from '../conversations/ChatListsSheet.js';
 import { DeleteChatSheet } from '../conversations/DeleteChatSheet.js';
 import { MuteSheet } from '../conversations/MuteSheet.js';
@@ -186,25 +187,28 @@ export function ConversationMenu({
             label={conversation.favorite ? t('select.removeFav') : t('select.addFav')}
             onSelect={() => run(actions.favorite(id, !conversation.favorite))}
           />
-          <Item
-            label={
-              conversation.muted
-                ? (formatMuteUntil(conversation.mutedUntil) ?? t('menu.mute')) +
-                  ' · ' +
-                  t('select.unmute')
-                : t('select.mute')
-            }
-            onSelect={() => {
-              setOpen(false);
-              if (!conversation.muted) {
-                setMuting(true);
-                return;
+          {/* PINGO AI is a built-in tool: it can be un-muted, never muted. */}
+          {(conversation.muted || !isInbuiltAi(conversation)) && (
+            <Item
+              label={
+                conversation.muted
+                  ? (formatMuteUntil(conversation.mutedUntil) ?? t('menu.mute')) +
+                    ' · ' +
+                    t('select.unmute')
+                  : t('select.mute')
               }
-              void (async () => {
-                if (await confirmUnmute(1, conversation.title)) await actions.mute(id, null);
-              })();
-            }}
-          />
+              onSelect={() => {
+                setOpen(false);
+                if (!conversation.muted) {
+                  setMuting(true);
+                  return;
+                }
+                void (async () => {
+                  if (await confirmUnmute(1, conversation.title)) await actions.mute(id, null);
+                })();
+              }}
+            />
+          )}
           <Item
             label={t('menu.addToList')}
             onSelect={() => {
@@ -228,10 +232,13 @@ export function ConversationMenu({
               })();
             }}
           />
-          <Item
-            label={conversation.archived ? t('select.unarchive') : t('select.archive')}
-            onSelect={() => run(actions.archive(id, !conversation.archived))}
-          />
+          {/* PINGO AI is a built-in tool: it can be un-archived, never archived. */}
+          {(conversation.archived || !isInbuiltAi(conversation)) && (
+            <Item
+              label={conversation.archived ? t('select.unarchive') : t('select.archive')}
+              onSelect={() => run(actions.archive(id, !conversation.archived))}
+            />
+          )}
           <Item
             label={conversation.unreadCount > 0 ? t('select.markRead') : t('select.markUnread')}
             onSelect={() => run(actions.markUnread(id, conversation.unreadCount === 0))}

@@ -72,6 +72,10 @@ import { learnNicknames, nicknameOf, useNickname } from './nicknames.js';
 import { MessageBubble, quoteText } from './MessageBubble.js';
 import { MessageSelectionBar } from './MessageSelectionBar.js';
 import { startRain } from './rain.js';
+import { EmojiRain } from './animated-emoji/EmojiRain.js';
+import { rainEmoji } from './animated-emoji/emoji.js';
+import { newestBigEmoji } from './animated-emoji/seen-emoji.js';
+import { Greeting } from './animated-emoji/Greeting.js';
 import { startRainSound } from './rain-sound.js';
 import {
   chosenWallpaperId,
@@ -106,7 +110,9 @@ import { useRealtimeCall } from '../ai/realtime/useRealtimeCall.js';
 import { useAiPrefs, useAiVoice } from '../ai/room/ai-prefs.js';
 import { clearChatTray, setOpenChat } from '../notifications/chat-tray.js';
 import { queueMedia } from './media-outbox.js';
+import { LiveDrawState } from '../draw/live-draw.js';
 import { DrawingLayer } from './DrawingLayer.js';
+import { LiveDrawOverlay } from './LiveDrawOverlay.js';
 import { PendingMedia } from './PendingMedia.js';
 
 // Sheets this screen can open, fetched the first time one is opened rather than
@@ -1277,6 +1283,44 @@ export function ChatThread({
     });
   }, [messages, newestMessageId, loading, currentUser?.id]);
 
+  /*
+   * Emoji rain: a ❤️ or 🎉 (see `rainEmoji`) sent or received while the thread
+   * is open falls down it once, as on Instagram.
+   *
+   * Its own watermark rather than the one above, which stops at "following":
+   * the rain is for both sides, read or not. Only what arrives after the
+   * thread opened counts - opening a chat must not replay yesterday's hearts -
+   * and only if it is fresh, so a backlog that syncs in after a reconnect does
+   * not set off a storm for messages written an hour ago.
+   */
+  /*
+   * The newest two big-emoji messages: the only ones that may animate by
+   * themselves (once, on first sight - see AnimatedEmoji).
+   */
+  const liveEmojiIds = useMemo(() => newestBigEmoji(messages), [messages]);
+
+  const rainWatermarkRef = useRef<string | undefined>(undefined);
+  const [rain, setRain] = useState<{ emoji: string; key: number } | undefined>();
+  useEffect(() => {
+    if (loading || !newestMessageId) return;
+    const previous = rainWatermarkRef.current;
+    rainWatermarkRef.current = newestMessageId;
+    if (previous === undefined || previous === newestMessageId) return;
+
+    const prevIndex = messages.findIndex((m) => m.id === previous);
+    if (prevIndex < 0) return;
+    const fresh = Date.now() - 60_000;
+    for (const message of messages.slice(prevIndex + 1).reverse()) {
+      if (message.deleted || message.system || message.createdAt < fresh) continue;
+      const emoji = rainEmoji(message.body);
+      if (emoji) {
+        setRain({ emoji, key: Date.now() });
+        return;
+      }
+    }
+  }, [messages, newestMessageId, loading]);
+  const endRain = useCallback(() => setRain(undefined), []);
+
   // Jump to the newest message when the thread opens, then follow smoothly.
   const openedRef = useRef(false);
   /*
@@ -1292,6 +1336,14 @@ export function ChatThread({
    */
   const pinUntilRef = useRef(0);
   const contentRef = useRef<HTMLDivElement>(null);
+
+  // Live drawing: what somebody else is drawing right now, and whether the pad may be opened.
+  // Only in small chats: a broadcast reaches everyone who has the thread open, so a big group would multiply the traffic.
+  const liveEligible = conversation.participantIds.length <= 8;
+  const liveLink = useMemo(() => (liveEligible ? service.liveDraw?.(conversation.id) : undefined), [service, conversation.id, liveEligible]);
+  const liveState = useRef(new LiveDrawState());
+  const drawingCount = useMemo(() => messages.filter((m) => m.photo?.drawing).length, [messages]);
+  const [drawBusy, setDrawBusy] = useState(false);
   useEffect(() => {
     openedRef.current = false;
     pinUntilRef.current = 0;
@@ -1532,6 +1584,7 @@ export function ChatThread({
       data-wallpaper-dark={wallpaper.dark ? '' : undefined}
       data-wallpaper-photo={wallpaper.photo ? '' : undefined}
     >
+      {rain && <EmojiRain key={rain.key} emoji={rain.emoji} onDone={endRain} />}
       {askDelete && selection && (
         <DeleteMessagesSheet
           count={selection.size}
@@ -1893,6 +1946,13 @@ export function ChatThread({
               )
             )}
 
+            {conversation.kind === 'direct' && !partnerBlocked && messages.length === 0 && !hasOlder && (
+              <Greeting
+                name={(partnerNickname ?? partner?.name)?.split(' ')[0]}
+                onSend={(emoji) => void send(emoji)}
+              />
+            )}
+
             {isAi && messages.length === 0 && !aiDraft && !aiStage && !hasOlder && (
               <AiIdeas name={currentUser?.name?.split(' ')[0]} onPick={(text) => setComposerPrefill({ text })} />
             )}
@@ -1981,6 +2041,7 @@ export function ChatThread({
                     mine,
                     room: isAi,
                     position,
+                    liveEmoji: liveEmojiIds.has(message.id),
                     /*
                      * The assistant's action row. Reply lands in the same place
                      * the swipe and the menu do; "try again" re-sends the
@@ -2496,7 +2557,13 @@ export function ChatThread({
               location: () => setSheet('location'),
               contact: () => setSheet('contact'),
               event: () => setSheet('event'),
-              draw: () => setSheet('draw'),
+              draw: () => {
+                // One person draws at a time: while somebody else is, the pad stays shut.
+                if (liveState.current.busy()) {
+                  setDrawBusy(true);
+                  window.setTimeout(() => setDrawBusy(false), 2500);
+                } else setSheet('draw');
+              },
             }}
             onTyping={(typing) => void service.setTyping(conversation.id, typing)}
             onRecording={(recording) => void service.setRecording(conversation.id, recording)}
@@ -2604,9 +2671,17 @@ export function ChatThread({
         />
       )}
 
+      <LiveDrawOverlay link={liveLink} state={liveState} drawingCount={drawingCount} paused={sheet === 'draw'} />
+      {drawBusy && (
+        <div role="status" className="fixed inset-x-0 top-20 z-[70] mx-auto w-fit rounded-full bg-black/80 px-4 py-2 text-[14px] font-medium text-white">
+          Someone is drawing right now
+        </div>
+      )}
+
       {sheet === 'draw' && (
         <Suspense fallback={null}>
           <SketchPad
+            {...(liveLink ? { live: liveLink } : {})}
             onActivity={(on) => void service.setSketching(conversation.id, on)}
             onCancel={() => setSheet(undefined)}
             content={contentRef.current}

@@ -212,13 +212,13 @@ export function ConversationRow({
           {conversation.favorite && (
             <StarIcon size={12} className="shrink-0 text-text-tertiary" title="Favourite" />
           )}
-          {/* Delivery beside the time, as in the approved row. Read only while receipts are on. */}
+          {/* Delivery beside the time, as in the approved row. Read (blue) only while receipts are on; delivered (grey) always. */}
               {lastMessageIsMine &&
                 lastMessage &&
                 !reacted &&
                 (lastMessage.status === 'read' && readReceiptsOn() ? (
                   <CheckDoubleIcon size={14} className="shrink-0 text-brand" title="Read" />
-                ) : lastMessage.status === 'delivered' && readReceiptsOn() ? (
+                ) : lastMessage.status === 'delivered' || lastMessage.status === 'read' ? (
                   <CheckDoubleIcon
                     size={14}
                     className="shrink-0 text-text-tertiary"

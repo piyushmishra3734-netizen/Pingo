@@ -57,15 +57,36 @@ export function ScrollArrows() {
       setState((was) => (was.up === next.up && was.down === next.down ? was : next));
     };
     measure();
-    // A panel comes and goes as screens and sheets open; scrolling inside it is heard in the capture phase.
-    const timer = setInterval(() => {
-      const front = findTarget();
-      if (front !== target.current) target.current = front;
-      measure();
-    }, 500);
+    /*
+     * Looking for the panel in front again only when the page actually
+     * changed: something was added or removed (a screen, a sheet, new
+     * messages), the window was resized, or an image finished loading and
+     * grew a panel. This used to rescan every element on the page twice a
+     * second for as long as PINGO was open on a laptop - a getComputedStyle
+     * per node, whether or not anything had moved.
+     *
+     * Settled first: a burst of changes (a chat filling in) is one rescan.
+     */
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    const rescan = () => {
+      if (settle) return;
+      settle = setTimeout(() => {
+        settle = undefined;
+        target.current = findTarget();
+        measure();
+      }, 250);
+    };
+    const changes = new MutationObserver(rescan);
+    changes.observe(document.body, { childList: true, subtree: true });
+    window.addEventListener('resize', rescan);
+    document.addEventListener('load', rescan, { capture: true });
+    // Scrolling inside the panel is heard in the capture phase, and only moves the arrows.
     document.addEventListener('scroll', measure, { capture: true, passive: true });
     return () => {
-      clearInterval(timer);
+      if (settle) clearTimeout(settle);
+      changes.disconnect();
+      window.removeEventListener('resize', rescan);
+      document.removeEventListener('load', rescan, true);
       document.removeEventListener('scroll', measure, true);
     };
   }, [fine, pathname]);

@@ -346,17 +346,20 @@ export function useMessages(conversationId: ConversationId | undefined): UseMess
       if (event.type === 'receipts:changed') {
         if (event.conversationId !== conversationId) return;
         setReceipts((previous) => {
-          const merged = new Map(previous.map((r) => [r.userId, r.readAt]));
+          const merged = new Map(previous.map((r) => [r.userId, r]));
           let changed = false;
           for (const reader of event.readers) {
-            if ((merged.get(reader.userId) ?? 0) >= reader.readAt) continue;
-            merged.set(reader.userId, reader.readAt);
+            const known = merged.get(reader.userId);
+            const readAt = Math.max(known?.readAt ?? 0, reader.readAt);
+            const deliveredAt = Math.max(known?.deliveredAt ?? 0, reader.deliveredAt ?? 0, readAt);
+            if (known && known.readAt === readAt && (known.deliveredAt ?? 0) === deliveredAt) continue;
+            merged.set(reader.userId, { userId: reader.userId, readAt, deliveredAt });
             changed = true;
           }
           // Returning the same array when nothing moved keeps a repeated
           // cursor update from re-rendering the whole thread.
           if (!changed) return previous;
-          return [...merged].map(([userId, readAt]) => ({ userId, readAt }));
+          return [...merged.values()];
         });
       }
     });
@@ -398,11 +401,16 @@ export function useMessages(conversationId: ConversationId | undefined): UseMess
    * their text, the receipts own who has seen it, and neither has to know when
    * the other changed.
    *
-   * Only `sent` is upgraded. `sending` and `failed` are facts about our own
+   * Only `sent` and `delivered` are upgraded. `sending` and `failed` are facts about our own
    * outbox and are not anybody else's to overrule.
    */
   const furthestRead = useMemo(
     () => receipts.reduce((furthest, r) => Math.max(furthest, r.readAt), 0),
+    [receipts],
+  );
+  // The grey double tick: reached somebody's phone. Reading counts as reaching.
+  const furthestDelivered = useMemo(
+    () => receipts.reduce((furthest, r) => Math.max(furthest, r.readAt, r.deliveredAt ?? 0), 0),
     [receipts],
   );
 
@@ -439,15 +447,20 @@ export function useMessages(conversationId: ConversationId | undefined): UseMess
   );
 
   const read = useMemo(() => {
-    if (furthestRead === 0) return live;
+    if (furthestDelivered === 0) return live;
     let touched = false;
     const next = live.map((message) => {
-      if (message.status !== 'sent' || message.createdAt > furthestRead) return message;
+      if (message.status !== 'sent' && message.status !== 'delivered') return message;
+      const status =
+        message.createdAt <= furthestRead ? ('read' as const)
+        : message.createdAt <= furthestDelivered ? ('delivered' as const)
+        : message.status;
+      if (status === message.status) return message;
       touched = true;
-      return { ...message, status: 'read' as const };
+      return { ...message, status };
     });
     return touched ? next : live;
-  }, [live, furthestRead]);
+  }, [live, furthestRead, furthestDelivered]);
 
   const groups = useMemo(() => groupMessages(read), [read]);
 

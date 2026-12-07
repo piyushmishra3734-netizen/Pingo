@@ -15,26 +15,31 @@ import { activityStatusOn } from '../settings/privacy-flags.js';
  * the instant it closed. The number was never a guess; it was answering a
  * different question from the one the header asks.
  *
- * ## A minute, and only while the app is in front
+ * ## On events, not on a clock
  *
- * A write a minute is nothing against the traffic a chat already makes, and it
- * bounds the error to that minute - which is finer than any wording built on it
- * ("just now", "2 minutes ago") can express, so the display can never be caught
- * out.
+ * This used to write once a minute for as long as the app was in front - one
+ * database write per open phone per minute, mostly saying nothing new. Who is
+ * online right now comes from the presence socket, not from this column; the
+ * column only answers "last seen" once somebody has gone, and the moment they
+ * went is the write on the way out (hidden / pagehide). So it is written:
  *
- * It stops when the app is hidden, which is the point: the last write before
- * going away *is* the moment they left, and continuing to write from a
- * backgrounded tab would report somebody as present while their phone is in
- * their pocket.
+ * - when the app comes to the front (they are here),
+ * - when it goes to the back or the page is left (the moment they left), and
+ * - while they are actually using it (a tap or a key), at most every
+ *   `ACTIVE_MS` - so even a crash or a killed WebView, which never says
+ *   goodbye, leaves "last seen" at most that far behind.
+ *
+ * Nothing at all while the app sits open and untouched.
  */
 
-/** Fine enough that no phrasing built on it can be wrong. */
-const BEAT_MS = 60_000;
+/** While somebody is tapping and typing, at most one write this often. */
+const ACTIVE_MS = 5 * 60_000;
 
-let timer: ReturnType<typeof setInterval> | undefined;
+let lastBeat = 0;
 let running = false;
 
 async function beat(): Promise<void> {
+  lastBeat = Date.now();
   /*
    * Activity status off means the clock stops here.
    *
@@ -44,8 +49,8 @@ async function beat(): Promise<void> {
    * into "offline" on its own, which is what somebody turning this off is
    * asking for: not a lie about where they were, just no news from now on.
    *
-   * Checked per beat rather than at start, so the switch takes effect within a
-   * minute instead of at the next launch.
+   * Checked per beat rather than at start, so the switch takes effect at the
+   * next write instead of at the next launch.
    */
   // Hiding activity stops the clock, not the report of what this build can do.
   const present = activityStatusOn();
@@ -61,22 +66,18 @@ async function beat(): Promise<void> {
       .eq('device_id', identity.deviceId);
   } catch {
     /*
-     * Silent, deliberately. A missed beat costs at most a minute of accuracy
-     * on somebody else's screen, and there is nothing the person holding this
-     * phone could do about it.
+     * Silent, deliberately. A missed beat costs a little accuracy on somebody
+     * else's screen, and there is nothing the person holding this phone could
+     * do about it.
      */
   }
 }
 
-function stop(): void {
-  if (timer) clearInterval(timer);
-  timer = undefined;
-}
-
-function start(): void {
-  stop();
+/** A tap or a key: they are using it. Throttled, so this is a write every few minutes at most. */
+function onActivity(): void {
+  if (document.visibilityState !== 'visible') return;
+  if (Date.now() - lastBeat < ACTIVE_MS) return;
   void beat();
-  timer = setInterval(() => void beat(), BEAT_MS);
 }
 
 /**
@@ -90,16 +91,13 @@ export function startHeartbeat(): () => void {
   if (running) return () => undefined;
   running = true;
 
-  const onVisibility = () => {
-    if (document.visibilityState === 'visible') start();
-    else {
-      stop();
-      void beat();
-    }
-  };
+  // In front: here now. Behind: this is the moment they left.
+  const onVisibility = () => void beat();
 
-  if (document.visibilityState === 'visible') start();
+  if (document.visibilityState === 'visible') void beat();
   document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('pointerdown', onActivity, { capture: true, passive: true });
+  window.addEventListener('keydown', onActivity, { capture: true, passive: true });
 
   /*
    * `pagehide`, not `beforeunload`. Mobile browsers frequently never fire
@@ -111,8 +109,9 @@ export function startHeartbeat(): () => void {
 
   return () => {
     running = false;
-    stop();
     document.removeEventListener('visibilitychange', onVisibility);
+    window.removeEventListener('pointerdown', onActivity, true);
+    window.removeEventListener('keydown', onActivity, true);
     window.removeEventListener('pagehide', onLeave);
   };
 }
