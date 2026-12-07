@@ -138,10 +138,11 @@ export function PhotoScreen() {
                   setUploading(true);
                   setError(undefined);
                   try {
-                    await update({ avatarUrl: undefined });
+                    const pic = randomPic();
+                    await update({ avatarUrl: pic });
                     if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
                     objectUrl.current = undefined;
-                    setPreview(undefined);
+                    setPreview(pic);
                   } catch {
                     setError("Couldn't remove that photo. Try again.");
                     throw new Error('remove failed');

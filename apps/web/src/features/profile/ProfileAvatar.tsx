@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 
 import { Sheet, SheetCancel, SheetItem } from '../../components/Sheet.js';
 import { lazySuspended } from '../../lib/lazy-named.js';
+import { isPresetPic } from './gamerpics.js';
 import type { PresenceStatus } from '../settings/privacy-flags.js';
 
 const ImageViewer = lazySuspended(() => import('./ImageViewer.js'), 'ImageViewer');
@@ -186,11 +187,12 @@ export function ProfileAvatar({
                 onChangePhoto();
               }}
             />
-            {src && (
+            {/* Only your own photo can be removed; a PINGO picture is simply changed. */}
+            {src && !isPresetPic(src) && (
               <SheetItem
                 icon={<TrashIcon size={20} />}
                 label="Remove photo"
-                hint="Your monogram takes its place"
+                hint="A PINGO picture takes its place"
                 tone="danger"
                 onClick={() => {
                   setMenu(false);

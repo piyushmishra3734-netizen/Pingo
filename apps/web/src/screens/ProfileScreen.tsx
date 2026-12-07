@@ -73,6 +73,7 @@ import { useMutuals } from '../features/profile/useMutuals.js';
 import { useConfirm } from '../components/ConfirmProvider.js';
 import { ScreenHeader } from '../components/ScreenHeader.js';
 import { presenceMark, usePresenceStatus } from '../features/presence/status.js';
+import { randomPic } from '../features/profile/gamerpics.js';
 import { canEditGif, isGif, prepareAvatarGif } from '../features/profile/avatar-gif.js';
 
 /**
@@ -635,7 +636,8 @@ export function ProfileScreen() {
           {...(person.avatarUrl
             ? {
                 onRemove: async () => {
-                  await updateMine({ avatarUrl: undefined });
+                  // Nobody is left without a face: a removed photo becomes a random PINGO picture.
+                  await updateMine({ avatarUrl: randomPic() });
                 },
               }
             : {})}
@@ -694,12 +696,10 @@ export function ProfileScreen() {
                       void (async () => {
                         const go = await confirm({
                           title: 'Remove your photo?',
-                          description: 'Your monogram takes its place. You can add a new one any time.',
+                          description: 'A PINGO picture takes its place. You can add a new photo any time.',
                           confirmLabel: 'Remove photo',
                         });
-                        // The key is present and undefined, which the service reads as
-                        // "clear it" rather than as "not mentioned".
-                        if (go) await updateMine({ avatarUrl: undefined });
+                        if (go) await updateMine({ avatarUrl: randomPic() });
                       })();
                     }}
                   />
