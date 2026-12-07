@@ -2,13 +2,14 @@ import { cn } from '@pingo/ui';
 import { ChevronLeft, ChevronRight, ImagePlus } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { PIC_CREDIT, PIC_SETS } from './gamerpics.js';
+import { PICS } from './gamerpics.js';
 
 /**
  * The picture chooser: one long reel, the picture in the middle is the one you
  * wear. Scroll (or swipe, or the arrows, or the keyboard) and the reel snaps;
  * the middle picture grows, the rest shrink and fade along a shallow arc, and
- * the room behind takes on the middle picture's colour.
+ * a faint wash of the middle picture's colour sits behind it. No sets, no
+ * names, no counters: just the pictures.
  *
  * ## Why the transforms are written by hand
  *
@@ -32,7 +33,6 @@ interface Slot {
   key: string;
   kind: 'upload' | 'own' | 'pic';
   url?: string;
-  label: string;
 }
 
 export function PicCarousel({
@@ -55,9 +55,9 @@ export function PicCarousel({
 }) {
   const slots = useMemo<Slot[]>(() => {
     const out: Slot[] = [];
-    if (onUpload) out.push({ key: 'upload', kind: 'upload', label: 'Your photo' });
-    if (ownPhoto) out.push({ key: 'own', kind: 'own', url: ownPhoto, label: 'Your photo' });
-    for (const set of PIC_SETS) for (const url of set.pics) out.push({ key: url, kind: 'pic', url, label: set.label });
+    if (onUpload) out.push({ key: 'upload', kind: 'upload' });
+    if (ownPhoto) out.push({ key: 'own', kind: 'own', url: ownPhoto });
+    for (const url of PICS) out.push({ key: url, kind: 'pic', url });
     return out;
   }, [onUpload, ownPhoto]);
 
@@ -147,8 +147,6 @@ export function PicCarousel({
   }, []);
 
   const current = slots[center];
-  const setLabel = current?.label ?? '';
-  const inSet = current?.kind === 'pic' ? PIC_SETS.find((s) => s.label === current.label) : undefined;
   const glow = current?.url;
 
   return (
@@ -164,7 +162,7 @@ export function PicCarousel({
             key={glow}
             src={glow}
             alt=""
-            className="pic-glow absolute left-1/2 top-1/2 size-[240px] -translate-x-1/2 -translate-y-1/2 rounded-full object-cover blur-[56px] saturate-150"
+            className="pic-glow absolute left-1/2 top-1/2 size-[240px] -translate-x-1/2 -translate-y-1/2 rounded-full object-cover blur-[64px]"
           />
         )}
       </div>
@@ -201,7 +199,7 @@ export function PicCarousel({
                 type="button"
                 role="option"
                 aria-selected={on}
-                aria-label={slot.kind === 'upload' ? 'Add your own photo' : slot.kind === 'own' ? 'Your photo' : `${slot.label} picture`}
+                aria-label={slot.kind === 'upload' ? 'Add your own photo' : slot.kind === 'own' ? 'Your photo' : `Picture ${i + 1}`}
                 onClick={() => {
                   if (slot.kind === 'upload' && on) onUpload?.();
                   else if (!on) goTo(i);
@@ -261,38 +259,8 @@ export function PicCarousel({
         </button>
       </div>
 
-      <div className="relative mt-1 flex h-12 flex-col items-center justify-center">
-        <p key={setLabel + (current?.kind ?? '')} className="pic-label text-[17px] font-bold tracking-[-0.02em] text-ink">
-          {current?.kind === 'upload' ? 'Add your own' : setLabel}
-        </p>
-        <p className="text-[12.5px] font-medium tabular-nums text-text-tertiary">
-          {current?.kind === 'upload'
-            ? 'Tap to choose a photo'
-            : inSet
-              ? `${inSet.pics.indexOf(current!.url!) + 1} of ${inSet.pics.length}`
-              : 'Uploaded by you'}
-        </p>
-      </div>
-
-      {/* The sets, as a quiet track: where you are in the reel, and a tap jumps to a set. */}
-      <div className="mt-2 flex items-center gap-1.5">
-        {PIC_SETS.map((s) => {
-          const here = inSet?.id === s.id;
-          return (
-            <button
-              key={s.id}
-              type="button"
-              aria-label={`Jump to ${s.label}`}
-              onClick={() => goTo(slots.findIndex((x) => x.url === s.pics[0]))}
-              className="grid h-6 place-items-center px-0.5"
-            >
-              <span className={cn('block h-1.5 rounded-full transition-all duration-300 ease-out', here ? 'w-6 bg-brand' : 'w-1.5 bg-line-strong')} />
-            </button>
-          );
-        })}
-      </div>
-
-      {PIC_CREDIT && <p className="mt-3 max-w-[20rem] text-center text-[10.5px] leading-snug text-text-tertiary">{PIC_CREDIT}</p>}
+      {/* Only the upload tile needs a word; every picture speaks for itself. */}
+      <p className="h-5 text-[13px] font-medium text-text-tertiary">{current?.kind === 'upload' ? 'Tap to add your photo' : ''}</p>
     </div>
   );
 }

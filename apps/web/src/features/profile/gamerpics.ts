@@ -21,23 +21,20 @@ export const picUrl = (name: string) => `${ORIGIN}/pfp/2/${name}.webp`;
 
 export const DEFAULT_PIC = picUrl('default');
 
-export interface PicSet {
-  id: string;
-  label: string;
-  pics: string[];
-}
-
 const many = (set: string, n: number) => Array.from({ length: n }, (_, i) => picUrl(`${set}-${String(i + 1).padStart(2, '0')}`));
 
-export const PIC_SETS: PicSet[] = [
-  { id: 'crew', label: 'Crew', pics: [DEFAULT_PIC, ...many('crew', 11)] },
-  { id: 'vibes', label: 'Vibes', pics: many('vibes', 8) },
-  { id: 'animals', label: 'Animals', pics: many('animals', 5) },
-  { id: 'fantasy', label: 'Fantasy', pics: many('fantasy', 5) },
-];
+/**
+ * Every picture, as one reel. The files keep their set in their name, but the
+ * reel does not show sets: the kinds are dealt in turn so a scroll never runs
+ * through ten of one sort.
+ */
+function deal(...groups: string[][]): string[] {
+  const out: string[] = [];
+  for (let i = 0; groups.some((g) => i < g.length); i++) for (const g of groups) if (i < g.length) out.push(g[i]!);
+  return out;
+}
 
-/** A credit line under the picker, if the art ever needs one. */
-export const PIC_CREDIT = '';
+export const PICS: string[] = [DEFAULT_PIC, ...deal(many('crew', 11), many('vibes', 8), many('animals', 5), many('fantasy', 5))];
 
 /** Whether a profile picture is one of these rather than an uploaded photo. */
 export function isPresetPic(url: string | undefined): boolean {

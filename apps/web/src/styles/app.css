@@ -1094,7 +1094,7 @@ video {
   vertical-align: -2px;
   border-radius: 2px;
   background: currentColor;
-  opacity: 0.55;
+  opacity: 0.32;
   animation: ai-caret 0.9s steps(2, start) infinite;
 }
 @keyframes ai-caret {
@@ -1367,20 +1367,14 @@ video {
 @media (prefers-reduced-motion: reduce) { .lock-shake { animation: none; } }
 
 
-/* Profile picture reel: the room's colour fades to the middle picture, its set name rises in. */
+/* Profile picture reel: a faint wash of the middle picture's colour fades in behind it. */
 .pic-glow {
   animation: pic-glow 420ms ease-out both;
-  opacity: 0.55;
+  opacity: 0.32;
 }
 @keyframes pic-glow {
   from { opacity: 0; }
 }
-.pic-label {
-  animation: pic-label 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
-}
-@keyframes pic-label {
-  from { opacity: 0; transform: translateY(6px); }
-}
 @media (prefers-reduced-motion: reduce) {
-  .pic-glow, .pic-label { animation: none; }
+  .pic-glow { animation: none; }
 }
