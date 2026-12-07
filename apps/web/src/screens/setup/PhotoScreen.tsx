@@ -1,30 +1,23 @@
 import { useProfile } from '@pingo/core';
 import { Button } from '@pingo/ui';
-import { Camera } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { AuthMessage, AuthScreen } from '../../features/auth/AuthScreen.js';
 import { useT } from '../../features/i18n/useT.js';
 import { AvatarPhotoEditor } from '../../features/profile/AvatarPhotoEditor.js';
-import { DEFAULT_PIC, isPresetPic } from '../../features/profile/gamerpics.js';
+import { isPresetPic, randomPic } from '../../features/profile/gamerpics.js';
 import { PicCarousel } from '../../features/profile/PicCarousel.js';
 import { SETUP_PROGRESS } from './progress.js';
 import { canEditGif, isGif, prepareAvatarGif } from '../../features/profile/avatar-gif.js';
 
 /**
- * Setup, step 3 - the photo.
+ * Setup, step 3 - the picture.
  *
- *   Add Profile Photo
- *   ◉
- *   Take Photo · Choose Gallery · Skip
- *
- * Choosing a file opens the circular crop editor. Upload only runs after Save
- * in the editor - cancel discards the pick and leaves the monogram alone.
- *
- * **The photo is optional and the screen says so.** The default is the live
- * monogram with its real deterministic gradient - presented as *a default*, not
- * an empty slot ([docs/01 § 9.1](../../../../../docs/01-onboarding-auth.md#91-the-photo-is-optional--and-the-design-says-so)).
+ * A reel of PINGO's pictures, already on a random one, and a tile at its start
+ * for your own photo (the phone offers camera or gallery). Whatever is in the
+ * middle when Continue or Skip is pressed is kept, so nobody leaves setup
+ * without a face. An uploaded photo goes through the round crop editor first.
  */
 
 /** Guards the upload path and the storage bill. */
@@ -36,9 +29,12 @@ export function PhotoScreen() {
   const { service, profile, update } = useProfile();
 
   const galleryRef = useRef<HTMLInputElement>(null);
-  const cameraRef = useRef<HTMLInputElement>(null);
 
-  const [preview, setPreview] = useState<string | undefined>(profile?.avatarUrl);
+  /*
+   * Someone with no picture starts on a random one, already chosen: Continue
+   * or Skip keeps it, a swipe changes it.
+   */
+  const [preview, setPreview] = useState<string | undefined>(() => profile?.avatarUrl ?? randomPic());
   const [editorSrc, setEditorSrc] = useState<string>();
   // The GIF being framed in the editor, when the picked photo is one.
   const [editorGif, setEditorGif] = useState<File>();
@@ -117,11 +113,11 @@ export function PhotoScreen() {
     }
   };
 
-  /** Nobody leaves setup without a face: no choice means the default picture. */
+  /** Nobody leaves setup without a face: the picture on screen is the one kept. */
   const next = async () => {
-    if (!preview && !profile?.avatarUrl) {
+    if (preview && preview !== profile?.avatarUrl && isPresetPic(preview)) {
       setUploading(true);
-      await update({ avatarUrl: DEFAULT_PIC }).catch(() => undefined);
+      await update({ avatarUrl: preview }).catch(() => undefined);
       setUploading(false);
     }
     navigate('/setup/permissions', { replace: true });
@@ -188,27 +184,6 @@ export function PhotoScreen() {
             className="mt-4"
           />
 
-          <button
-            type="button"
-            disabled={uploading}
-            onClick={() => cameraRef.current?.click()}
-            className="focus-ring mt-4 flex h-10 items-center gap-2 rounded-full bg-sunken px-4 text-[14px] font-semibold text-ink active:scale-[0.98] disabled:opacity-50"
-          >
-            <Camera size={16} aria-hidden /> Take a photo
-          </button>
-
-          <input
-            ref={cameraRef}
-            type="file"
-            accept="image/*"
-            capture="user"
-            className="hidden"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              event.target.value = '';
-              if (file) openEditor(file);
-            }}
-          />
           <input
             ref={galleryRef}
             type="file"

@@ -7,7 +7,8 @@
  * also draws where the app is not the page (a push notification, another
  * client).
  *
- * Someone who chooses nothing is given `DEFAULT_PIC` when setup finishes.
+ * Nobody is left without a face: someone who chooses nothing, and anyone
+ * whose profile has no picture yet, is given one of these at random.
  *
  * The art is PINGO's own. A file never changes under its name, because
  * profiles point at it: a new picture gets a new name, and a new set of them
@@ -18,8 +19,6 @@
 const ORIGIN = 'https://pingochat.xyz';
 
 export const picUrl = (name: string) => `${ORIGIN}/pfp/2/${name}.webp`;
-
-export const DEFAULT_PIC = picUrl('default');
 
 const many = (set: string, n: number) => Array.from({ length: n }, (_, i) => picUrl(`${set}-${String(i + 1).padStart(2, '0')}`));
 
@@ -34,7 +33,12 @@ function deal(...groups: string[][]): string[] {
   return out;
 }
 
-export const PICS: string[] = [DEFAULT_PIC, ...deal(many('crew', 11), many('vibes', 8), many('animals', 5), many('fantasy', 5))];
+export const PICS: string[] = deal([picUrl('default'), ...many('crew', 11)], many('vibes', 8), many('animals', 5), many('fantasy', 5));
+
+/** Any one of them, for someone who has not chosen. */
+export function randomPic(): string {
+  return PICS[Math.floor(Math.random() * PICS.length)]!;
+}
 
 /** Whether a profile picture is one of these rather than an uploaded photo. */
 export function isPresetPic(url: string | undefined): boolean {

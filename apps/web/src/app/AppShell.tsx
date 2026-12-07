@@ -28,6 +28,7 @@ import { doneAddingAccount } from '../features/auth/adding-account.js';
 import { setSavedProfile } from '../lib/supabase/accounts.js';
 import { useLiveOnResume } from '../features/notifications/useLiveOnResume.js';
 import { usePushTapRouting } from '../features/notifications/usePushTapRouting.js';
+import { useGivePicture } from '../features/profile/give-picture.js';
 
 /**
  * The shell every signed-in screen renders inside.
@@ -105,6 +106,8 @@ export function AppShell() {
    * the same answer: it cannot leave one module holding the previous person.
    */
   const signedInAs = session?.user.id;
+  // Anyone still without a picture gets one of PINGO's, at random.
+  useGivePicture(signedInAs);
   const staleAccount = Boolean(ready && currentUser && signedInAs && currentUser.id !== signedInAs);
   useEffect(() => {
     if (staleAccount) window.location.assign('/chats');

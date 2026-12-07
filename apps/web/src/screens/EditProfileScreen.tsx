@@ -12,7 +12,7 @@ import { useNavigate } from 'react-router-dom';
 import { ScreenHeader } from '../components/ScreenHeader.js';
 import { useT } from '../features/i18n/useT.js';
 import { AvatarPhotoEditor } from '../features/profile/AvatarPhotoEditor.js';
-import { DEFAULT_PIC, isPresetPic } from '../features/profile/gamerpics.js';
+import { isPresetPic, randomPic } from '../features/profile/gamerpics.js';
 import { PicCarousel } from '../features/profile/PicCarousel.js';
 import { ProfileCover } from '../features/profile/ProfileCover.js';
 import { CoverEditor } from '../features/profile/CoverEditor.js';
@@ -73,6 +73,8 @@ export function EditProfileScreen() {
   /** A preset picture, staged like a photo. */
   const [preset, setPreset] = useState<string>();
   const [picSheet, setPicSheet] = useState(false);
+  /** What a removed photo is replaced with, picked once so the card does not flicker. */
+  const [fallbackPic] = useState(randomPic);
   /** Object URL for the file currently open in the crop editor. */
   const [editorSrc, setEditorSrc] = useState<string>();
   // The GIF being framed in the editor, when the picked photo is one.
@@ -217,8 +219,8 @@ export function EditProfileScreen() {
 
     try {
       let avatarUrl: string | null | undefined;
-      // Removing a photo puts the default picture back: nobody is left without a face.
-      if (removePhoto) avatarUrl = DEFAULT_PIC;
+      // Removing a photo puts a random picture in its place: nobody is left without a face.
+      if (removePhoto) avatarUrl = fallbackPic;
       else if (preset) avatarUrl = preset;
       else if (photo) avatarUrl = await service.uploadAvatar(photo);
 
@@ -264,8 +266,8 @@ export function EditProfileScreen() {
     );
   }
 
-  const shownAvatar = removePhoto ? DEFAULT_PIC : (preset ?? preview ?? profile.avatarUrl);
-  const hasPhoto = Boolean(shownAvatar) && shownAvatar !== DEFAULT_PIC;
+  const shownAvatar = removePhoto ? fallbackPic : (preset ?? preview ?? profile.avatarUrl);
+  const hasPhoto = Boolean(shownAvatar) && !isPresetPic(shownAvatar);
   const shownName = displayName.trim() || 'Your name';
 
   return (
