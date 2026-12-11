@@ -23,6 +23,7 @@
  */
 
 import { createServer } from 'node:http';
+import http2 from 'node:http2';
 import { Readable } from 'node:stream';
 
 const PORT = Number(process.env.PORT || 10000);
@@ -328,6 +329,41 @@ async function proxyStream(req, res, target, referer) {
   Readable.fromWeb(upstream.body).pipe(res);
 }
 
+/** The same request over HTTP/2, which some CDNs demand from datacenter IPs. */
+function http2Status(target, referer) {
+  return new Promise((resolve) => {
+    let client;
+    try {
+      const parsed = new URL(target);
+      client = http2.connect(parsed.origin);
+      const req = client.request({
+        ':path': parsed.pathname + parsed.search,
+        ':method': 'GET',
+        'user-agent': UA,
+        ...(referer ? { referer } : {}),
+        range: 'bytes=0-1023',
+      });
+      let status = null;
+      req.on('response', (headers) => {
+        status = headers[':status'] ?? null;
+      });
+      req.on('data', () => {});
+      req.on('end', () => {
+        client.close();
+        resolve(status);
+      });
+      req.on('error', () => {
+        client.close();
+        resolve(null);
+      });
+      req.end();
+    } catch {
+      client?.close();
+      resolve(null);
+    }
+  });
+}
+
 const server = createServer(async (req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, CORS);
@@ -351,18 +387,21 @@ const server = createServer(async (req, res) => {
     );
     const probe = (url.searchParams.get('u') ?? '').trim();
     let cdn = null;
+    let cdn2 = null;
     if (probe) {
+      const referer = url.searchParams.get('r') ?? '';
       const response = await withTimeout(
         (signal) =>
           fetch(probe, {
-            headers: { 'user-agent': UA, referer: url.searchParams.get('r') ?? '' },
+            headers: { 'user-agent': UA, referer },
             signal,
           }),
         12000,
       );
       cdn = response ? { status: response.status, type: response.headers.get('content-type') } : null;
+      cdn2 = await http2Status(probe, referer);
     }
-    return json(res, { ip, cdn });
+    return json(res, { ip, cdn, cdn2 });
   }
 
   if (url.pathname === '/stream') {
