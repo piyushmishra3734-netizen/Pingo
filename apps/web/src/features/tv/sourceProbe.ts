@@ -351,13 +351,19 @@ export async function probeHindiSource(
   const started = Date.now();
   const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
   /*
-   * The proxy lives on Render (`services/moviebox-proxy`) so a film's bytes do
-   * not spend Supabase egress. `VITE_MOVIEBOX_PROXY_URL` is that service's
-   * origin; without it the old Supabase function is still the fallback.
+   * Three places the proxy can live, best first:
+   *
+   *   1. The desktop app's own loopback server (`window.pingoDesktop`). The
+   *      CDN allows a residential connection, so this is the one path that
+   *      spends neither Supabase egress nor a cloud IP.
+   *   2. `VITE_MOVIEBOX_PROXY_URL`, a GCP/non-AWS host.
+   *   3. The Supabase `tv-hindi` function, the original.
    */
+  const desktop = (window as unknown as { pingoDesktop?: { movieboxPort?: number } }).pingoDesktop;
+  const localBase = desktop?.movieboxPort ? `http://127.0.0.1:${desktop.movieboxPort}` : null;
   const proxyBase = env.VITE_MOVIEBOX_PROXY_URL?.trim();
   const supabaseBase = env.VITE_SUPABASE_URL?.trim();
-  const base = proxyBase || supabaseBase;
+  const base = localBase || proxyBase || supabaseBase;
   if (!base) return { id: 'moviebox-hindi', status: 'empty', ms: 0 };
 
   const query = new URLSearchParams({
@@ -369,14 +375,16 @@ export async function probeHindiSource(
 
   const headers: Record<string, string> = { accept: 'application/json' };
   const anon = env.VITE_SUPABASE_ANON_KEY?.trim();
-  if (!proxyBase && anon) {
+  if (!localBase && !proxyBase && anon) {
     headers.apikey = anon;
     headers.authorization = `Bearer ${anon}`;
   }
 
-  const endpoint = proxyBase
-    ? `${proxyBase.replace(/\/+$/, '')}/?${query}`
-    : `${supabaseBase!.replace(/\/+$/, '')}/functions/v1/tv-hindi?${query}`;
+  const endpoint = localBase
+    ? `${localBase}/?${query}`
+    : proxyBase
+      ? `${proxyBase.replace(/\/+$/, '')}/?${query}`
+      : `${supabaseBase!.replace(/\/+$/, '')}/functions/v1/tv-hindi?${query}`;
 
   const result = await withTimeout(async (signal) => {
     const response = await fetch(endpoint, { headers, signal });

@@ -18,7 +18,7 @@
     "appId": "chat.pingo.desktop",
     "productName": "PINGO",
     "copyright": "PINGO",
-    "files": ["main.cjs", "build/icon.png"],
+    "files": ["main.cjs", "preload.cjs", "moviebox-proxy.mjs", "build/icon.png"],
     "directories": { "output": "dist" },
     "protocols": [{ "name": "PINGO", "schemes": ["pingo"] }],
     "win": { "target": "nsis", "icon": "build/icon.png" },

@@ -22,6 +22,8 @@ const APP = 'https://pingochat.pages.dev';
 const AUTHORIZE = 'https://gpijpmepzowwhvgkriqu.supabase.co/auth/v1/authorize';
 
 let win;
+/** The loopback port the MovieBox proxy listens on; 0 until it starts. */
+let movieboxPort = 0;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -42,11 +44,29 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     // Without this Windows names notifications "electron.app.PINGO".
     app.setAppUserModelId('chat.pingo.desktop');
     Menu.setApplicationMenu(null);
     allowWhatTheAppNeeds();
+
+    /*
+     * The MovieBox proxy runs here, on the viewer's own connection.
+     *
+     * The CDN behind MovieBox blocks datacenter ranges (Render/AWS 426,
+     * Cloudflare 429) but allows a residential one, so the desktop app is the
+     * one place the film can be fetched without spending Supabase egress. It
+     * is bound to 127.0.0.1 and its port is handed to the renderer through the
+     * preload script.
+     */
+    try {
+      const { startMovieBoxProxy } = await import('./moviebox-proxy.mjs');
+      const started = await startMovieBoxProxy();
+      movieboxPort = started.port;
+    } catch (error) {
+      console.error('MovieBox proxy did not start:', error);
+    }
+
     createWindow();
     const link = process.argv.find((arg) => arg.startsWith('pingo://'));
     if (link) openLink(link);
@@ -102,6 +122,8 @@ function createWindow() {
     show: false,
     icon: path.join(__dirname, 'build', 'icon.png'),
     webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      additionalArguments: [`--pingo-moviebox-port=${movieboxPort}`],
       contextIsolation: true,
       sandbox: true,
       spellcheck: true,

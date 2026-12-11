@@ -44,6 +44,18 @@ interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
 
+/**
+ * What the desktop shell exposes to the renderer.
+ *
+ * `movieboxPort` is the loopback port of the MovieBox proxy the Electron main
+ * process starts; 0 when the app is running in a browser.
+ */
+interface Window {
+  pingoDesktop?: {
+    movieboxPort?: number;
+  };
+}
+
 /** `gifenc` ships no types. Only the three calls `cover-gif.ts` makes. */
 declare module 'gifenc' {
   export type Palette = number[][];
