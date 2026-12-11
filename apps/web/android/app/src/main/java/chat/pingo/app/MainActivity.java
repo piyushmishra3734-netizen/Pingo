@@ -199,6 +199,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(PopupGuardPlugin.class);
         registerPlugin(AppUpdatePlugin.class);
         registerPlugin(ImmersivePlugin.class);
+        registerPlugin(MovieBoxProxyPlugin.class);
 
         super.onCreate(savedInstanceState);
 

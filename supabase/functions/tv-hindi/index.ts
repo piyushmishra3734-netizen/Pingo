@@ -55,10 +55,12 @@ const CLIENT_INFO = '{"timezone":"Asia/Calcutta"}';
  * answers **427 Forbidden** to Cloudflare's egress IPs, exactly as its API
  * answers 429. Supabase's network is not blocked, so the function proxies the
  * file itself. `TV_PROXY_URL` can still point somewhere else.
+ *
+ * When neither is set, the base is the request's own origin and path — which
+ * is what makes the same file deployable to Deno Deploy, where the function is
+ * served at `/` rather than under `/functions/v1/tv-hindi`.
  */
-const PROXY_BASE = (
-  Deno.env.get('TV_PROXY_URL') || `${Deno.env.get('SUPABASE_URL') ?? ''}/functions/v1/tv-hindi`
-).replace(/\/+$/, '');
+const PROXY_BASE = (Deno.env.get('TV_PROXY_URL') || '').replace(/\/+$/, '');
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -392,7 +394,8 @@ Deno.serve(async (request: Request) => {
     const check = await playCheck(item.subjectId!, item.detailPath!, se, ep, bearer);
     if (!check) continue;
 
-    const proxy = `${PROXY_BASE}?kind=stream&u=${encodeURIComponent(check.url)}&r=${encodeURIComponent(check.referer)}`;
+    const proxyBase = PROXY_BASE || `${url.origin}${url.pathname}`;
+    const proxy = `${proxyBase}?kind=stream&u=${encodeURIComponent(check.url)}&r=${encodeURIComponent(check.referer)}`;
     return json({
       sources: [
         {

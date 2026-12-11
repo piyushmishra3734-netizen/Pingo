@@ -28,6 +28,7 @@ import {
 import { fetchTrendingIndia } from './api/trending-india.js';
 import { useWatchlist } from './hooks/useWatchlist.js';
 import { closeMini, currentMini, openMini } from './mini-player.js';
+import { startNativeMovieBoxProxy } from './native-proxy.js';
 import { clearWatched, recordWatched, removeWatched, useWatchHistory, watchedAsMedia, type WatchedItem } from './hooks/useWatchHistory.js';
 import { TvLandscapeCard } from './components/TvLandscapeCard.js';
 import { setMyWatching, setShareWatching, smallPoster, useShareWatching, useWatching, watchingPath } from './watching.js';
@@ -74,6 +75,11 @@ export function PingoTv() {
   useEffect(() => setEpisodeNow(null), [watchKey]);
   // Posters and TMDB answers: their connections opened before the first row asks.
   useEffect(() => warmTvBasics(), []);
+  // The native MovieBox proxy, on Android and iOS: the film is fetched from the
+  // phone's own connection, so it never spends Supabase egress.
+  useEffect(() => {
+    void startNativeMovieBoxProxy();
+  }, []);
   useEffect(() => {
     if (route.kind !== 'watch' || !overlayMedia) {
       // The mini player may be the one saying it.

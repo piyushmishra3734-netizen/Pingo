@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Cleartext, for the loopback MovieBox proxy only.
+
+    The WebView loads PINGO over HTTPS and then asks `http://127.0.0.1:<port>`
+    for a film. Android blocks cleartext by default from targetSdk 28, and the
+    block is per-domain, so this opens exactly the two loopback names and
+    nothing else. Every other host stays HTTPS-only.
+-->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>
