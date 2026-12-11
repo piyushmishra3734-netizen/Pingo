@@ -2,10 +2,9 @@
  * PINGO TV — the NetMirror source.
  *
  * NetMirror is a MovieBox front-end: its search index is MovieBox's catalogue,
- * and its player is a signed page keyed by the title's `subjectid` and `dp`.
- * That is the same shape as the Hindi source, so this function is the same
- * shape too — a TMDB id in, a player URL out — and the player treats it as one
- * more source.
+ * and its player is keyed by the title's `subjectid` and `dp`. That is the same
+ * shape as the Hindi source, so this function is the same shape too — a TMDB id
+ * in, a player URL out — and the player treats it as one more source.
  *
  * The flow, in the order it happens:
  *
@@ -16,17 +15,18 @@
  *      best few and the one whose `tm_id` equals the request wins. A title
  *      that does not match at all is dropped: playing the wrong show is worse
  *      than playing nothing.
- *   4. The detail carries `subjectid` and `dp`, which is what the player page
- *      is keyed by.
- *   5. `external.php` is asked for that exact episode, signed with the HMAC the
- *      site itself uses (`HMAC-SHA256("<tm_id>:<server_time>", "net###@@sss")`).
- *      That page carries NetMirror's own server list — its player, then
- *      VidGold, VidVault, VidRift and VidBolt — and falls back to the next
- *      server when one is empty.
+ *   4. The match is handed back as NetMirror's VidGold server, keyed by the
+ *      TMDB id alone.
  *
- * The direct MP4 the `watchbox.php` page hands back is not used: it is signed
- * for that page's own request and answers 429 to a fetch from anywhere else,
- * including this function's network. The embed page is the reliable path.
+ * Why VidGold and not NetMirror's own `external.php` page: that page answers
+ * "Not Found. or Come from listed Website." to a browser whose Referer is not
+ * netmirror.show, which an iframe inside PINGO is not. VidGold is the second
+ * server on that same page, plays without a Referer check, and was watched
+ * playing in the browser (3 Idiots, 171 min; Breaking Bad S5E16, 55 min).
+ *
+ * The direct MP4 the `watchbox.php` page hands back is not used either: it is
+ * signed for that page's own request and answers 429 to a fetch from anywhere
+ * else, including this function's network.
  *
  * Response shape:
  *
@@ -47,11 +47,6 @@ const CORS_HEADERS = {
 const TMDB_BASE = 'https://api.themoviedb.org/3';
 const NM_SEARCH = 'https://api2.imdb4.shop/api/search2';
 const NM_DETAIL = 'https://api2.imdb3.shop/api';
-const NM_SITE = 'https://netmirror.show';
-/** The player page that carries NetMirror's own server list for a title. */
-const NM_EXTERNAL = 'https://webvp.watch21.shop/play/external.php';
-/** The HMAC key the site's own bundle uses. Not a secret of ours. */
-const NM_SECRET = 'net###@@sss';
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36';
 
@@ -153,44 +148,6 @@ async function detail(type: string, id: string): Promise<NmDetail | null> {
   return body.results?.[0] ?? null;
 }
 
-/**
- * The site's own clock.
- *
- * The signature is over `<id>:<timestamp>`, and the player page rejects a
- * timestamp that is not the server's — a local clock a minute off is enough to
- * turn every request into "Not Found. or Unauthorised".
- */
-async function serverTime(): Promise<number> {
-  const response = await withTimeout(
-    (signal) => fetch(`${NM_SITE}/`, { headers: { 'user-agent': UA }, signal }),
-    10000,
-  );
-  if (response?.ok) {
-    const html = await response.text();
-    const match = html.match(/window\.SERVER_TIME\s*=\s*(\d+)/);
-    if (match) return Number(match[1]);
-  }
-  return Math.floor(Date.now() / 1000);
-}
-
-/** HMAC-SHA256(`<id>:<ts>`, "net###@@sss"), hex — the site's own signature. */
-async function sign(id: string, timestamp: number): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(NM_SECRET),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${id}:${timestamp}`));
-  return [...new Uint8Array(mac)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-}
-
-/** UTF-8 bytes as a binary string, then base64 — what the site's `na` param is. */
-function base64Utf8(value: string): string {
-  return btoa(String.fromCharCode(...new TextEncoder().encode(value)));
-}
-
 /** lowercase, brackets and season markers off, punctuation collapsed. */
 function normalize(value: string): string {
   return value
@@ -260,37 +217,19 @@ function hasEpisode(item: NmDetail, type: string, season: number, episode: numbe
 }
 
 /**
- * The NetMirror player page for this exact title.
+ * The player page for this exact title.
  *
- * `external.php` is the page the site itself opens: it carries the signed
- * server list (its own player, then VidGold, VidVault, VidRift and VidBolt)
- * and falls back to the next server when one is empty. That is the reliable
- * path — the direct MP4 the `watchbox.php` page hands back is signed for the
- * page's own request and answers 429 to a fetch from anywhere else.
+ * NetMirror's own `external.php` page is the site's server picker, but it
+ * answers "Not Found. or Come from listed Website." to a browser that is not
+ * netmirror.show — which an iframe inside PINGO is not. Its second server,
+ * VidGold, is keyed by the TMDB id alone and plays without a Referer check,
+ * so that is the one this source hands back. The NetMirror search above is
+ * still what decides whether the title is in the catalogue at all.
  */
-async function external(item: NmDetail, season: number, episode: number): Promise<string | null> {
-  const timestamp = await serverTime();
-  const signatureId = item.tm_id || item.id || '';
-  const signature = await sign(signatureId, timestamp);
-
-  const query = new URLSearchParams({
-    id: item.subjectid ?? '',
-    se: String(season),
-    ep: String(episode),
-    dp: item.dp ?? '',
-    na: base64Utf8((item.title ?? '').trim()),
-    year: String(yearOf(item.release_date) || ''),
-    tm_id: item.tm_id ?? '',
-    ts: String(timestamp),
-    sig: signature,
-    nid: item.id ?? '',
-    exten: '0',
-    tv: '',
-    token: '',
-    warp: 'false',
-  });
-
-  return `${NM_EXTERNAL}?${query}`;
+function player(tmdbId: string, type: string, season: number, episode: number): string {
+  return type === 'tv'
+    ? `https://player.vidgold.net/embed/tv/${tmdbId}/${season}/${episode}`
+    : `https://player.vidgold.net/embed/movie/${tmdbId}`;
 }
 
 Deno.serve(async (request: Request) => {
@@ -353,24 +292,17 @@ Deno.serve(async (request: Request) => {
 
   ranked.sort((a, b) => b.score - a.score);
 
-  const se = type === 'tv' ? season : 0;
-  const ep = type === 'tv' ? episode : 0;
+  const best = ranked[0];
+  if (!best) return json({ sources: [] });
 
-  for (const { item } of ranked.slice(0, 3)) {
-    const embed = await external(item, se, ep);
-    if (!embed) continue;
-
-    return json({
-      sources: [
-        {
-          name: 'NetMirror',
-          url: embed,
-          type: 'embed',
-          subject: (item.title ?? '').trim(),
-        },
-      ],
-    });
-  }
-
-  return json({ sources: [] });
+  return json({
+    sources: [
+      {
+        name: 'NetMirror',
+        url: player(tmdbId, type, season, episode),
+        type: 'embed',
+        subject: (best.item.title ?? '').trim(),
+      },
+    ],
+  });
 });

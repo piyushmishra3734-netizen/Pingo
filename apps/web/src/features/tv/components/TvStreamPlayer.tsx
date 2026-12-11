@@ -156,15 +156,15 @@ export const STREAM_PROVIDERS: StreamProvider[] = [
    * — including the Hindi dubs — but its player is a signed page that hands
    * back a direct MP4, which is a different path to the same catalogue.
    *
-   * It is asked through `tv-netmirror` (TMDB id in, stream out) and played
-   * through that function's own proxy, because the CDN refuses a request
-   * without the player page's Referer. `buildUrl` is unused: the URL comes
-   * from the probe, not from the id.
+   * It is asked through `tv-netmirror` (TMDB id in, player URL out) and played
+   * as an embed: NetMirror's own page refuses a browser whose Referer is not
+   * netmirror.show, so the function hands back the VidGold server instead.
+   * `buildUrl` is unused: the URL comes from the probe, not from the id.
    */
   {
     id: 'netmirror',
     name: 'NetMirror',
-    badge: 'Multi-OTT',
+    badge: 'NetMirror',
     autoStarts: true,
     kind: 'hls',
     probe: 'netmirror',
