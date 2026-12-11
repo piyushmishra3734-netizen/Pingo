@@ -168,16 +168,13 @@ verify_jwt = false
 [functions.ai-nudge]
 verify_jwt = false
 
-# PINGO TV's Hindi source: TMDB for the title, MovieBox for the Hindi dub, and
-# the `pingo-tv` worker for the stream. Same shape as `tv-sources` — a browser
-# cannot do the CORS work, and the caller is not trusted with anything: no
-# session to verify, and nothing written.
-[functions.tv-hindi]
-verify_jwt = false
-
 # PINGO TV's NetMirror source: TMDB for the title, NetMirror's own search and
-# signed `external.php` player page for the stream. Same shape as `tv-hindi` —
+# signed `external.php` player page for the stream. Same shape as `tv-sources` —
 # a browser cannot do the CORS work, and the caller is not trusted with
 # anything: no session to verify, and nothing written.
+#
+# The MovieBox source is deliberately absent: it runs only in the Electron and
+# native shells, where a loopback proxy fetches the film from the viewer's own
+# connection. There is no Supabase function for it any more.
 [functions.tv-netmirror]
 verify_jwt = false

@@ -141,27 +141,48 @@ all dead, and the resolver's `giant` carries a Hindi track only on some films.
 Hindi dub as its own title — `3 Idiots [Hindi]`, `Dangal [Hindi]`,
 `Breaking Bad [Hindi] S5`, `Panchayat [Hindi] S1-S5`.
 
-It is asked through `supabase/functions/tv-hindi` and played through the
-`workers/tv` worker. The flow:
+### It only runs where a local proxy exists
 
-1. The player sends `tmdb_id`, `type`, `season`, `episode`.
-2. `tv-hindi` asks TMDB for the title (and the IMDb id, for the fallback).
+The CDN behind MovieBox blocks datacenter ranges — Render/AWS answers **426**,
+Cloudflare **429** — and allows a residential connection. So the source runs
+**only** in the shells that can start a proxy on the viewer's own machine:
+
+| Shell | Proxy |
+|---|---|
+| Electron (`desktop/moviebox-proxy.mjs`) | Node `http` server on `127.0.0.1` |
+| Android (`MovieBoxProxyPlugin.java`) | `ServerSocket` + `HttpURLConnection` |
+| iOS (`MovieBoxProxyPlugin.swift`) | `NWListener` + `URLSession` |
+| Browser | **none** — the source reports empty |
+
+There is deliberately **no Supabase fallback**. The `tv-hindi` function has
+been deleted from the project, so a browser cannot spend Supabase egress on a
+film and cannot play MovieBox at all. `probeHindiSource` reads
+`window.pingoDesktop.movieboxPort` and returns `empty` when it is absent.
+
+The flow, in the shell that has a proxy:
+
+1. The player sends `tmdb_id`, `type`, `season`, `episode` to
+   `http://127.0.0.1:<port>`.
+2. The proxy asks TMDB for the title (through Supabase's `tmdb` function, a
+   few kilobytes).
 3. MovieBox is searched by that title, and the best Hindi match is picked —
    exact title first, then the `[Hindi]` marker, then the season range for a
    show. A title that does not match at all is dropped: playing the wrong show
    is worse than playing nothing.
 4. `/subject/play` is asked whether that exact episode has a stream. Only a real
    answer is returned; a title that merely exists is not a source.
-5. The stream is handed back as a URL on the `pingo-tv` worker.
+5. The stream is handed back as a URL on the proxy's own `/stream`, which
+   fetches it with the Referer the CDN demands and copies the bytes straight to
+   the socket.
 
-### Why a worker, and not the URL MovieBox returns
+### Why a proxy, and not the URL MovieBox returns
 
 MovieBox answers with a signed MP4 URL, and that URL is not playable from a
 browser. The CDN answers **429** to a request without the player's own Referer
 (`https://<player-host>/spa/videoPlayPage/movies/<detailPath>?...`) and
 **206 video/mp4** with it. A `<video>` cannot set a Referer for another origin,
-so `workers/tv` fetches the stream with the Referer the CDN wants and hands it
-back with CORS and Range support.
+so the local proxy fetches the stream with the Referer the CDN wants and hands
+it back with CORS and Range support.
 
 `se` and `ep` are the **absolute** season and episode numbers, which is what the
 API expects: on `Breaking Bad [Hindi] S5`, `se=5&ep=16` is the finale (55 min)

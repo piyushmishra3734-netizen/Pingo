@@ -349,22 +349,21 @@ export async function probeHindiSource(
   episode: number,
 ): Promise<SourceProbe> {
   const started = Date.now();
-  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
   /*
-   * Three places the proxy can live, best first:
+   * The desktop app's own loopback server, and nothing else.
    *
-   *   1. The desktop app's own loopback server (`window.pingoDesktop`). The
-   *      CDN allows a residential connection, so this is the one path that
-   *      spends neither Supabase egress nor a cloud IP.
-   *   2. `VITE_MOVIEBOX_PROXY_URL`, a GCP/non-AWS host.
-   *   3. The Supabase `tv-hindi` function, the original.
+   * The CDN behind MovieBox blocks datacenter ranges (Render/AWS 426,
+   * Cloudflare 429) and allows a residential connection. Electron and the
+   * native Android/iOS shells start a proxy on the viewer's own machine, so
+   * that is the only place this source can run — and the only place it should.
+   *
+   * There is deliberately no Supabase fallback: a browser has no local proxy,
+   * so the source reports empty and the player moves on. That keeps a film's
+   * bytes off Supabase entirely, which is the point of the local proxy.
    */
   const desktop = (window as unknown as { pingoDesktop?: { movieboxPort?: number } }).pingoDesktop;
   const localBase = desktop?.movieboxPort ? `http://127.0.0.1:${desktop.movieboxPort}` : null;
-  const proxyBase = env.VITE_MOVIEBOX_PROXY_URL?.trim();
-  const supabaseBase = env.VITE_SUPABASE_URL?.trim();
-  const base = localBase || proxyBase || supabaseBase;
-  if (!base) return { id: 'moviebox-hindi', status: 'empty', ms: 0 };
+  if (!localBase) return { id: 'moviebox-hindi', status: 'empty', ms: 0 };
 
   const query = new URLSearchParams({
     tmdb_id: String(tmdbId),
@@ -373,21 +372,10 @@ export async function probeHindiSource(
     episode: String(episode),
   });
 
-  const headers: Record<string, string> = { accept: 'application/json' };
-  const anon = env.VITE_SUPABASE_ANON_KEY?.trim();
-  if (!localBase && !proxyBase && anon) {
-    headers.apikey = anon;
-    headers.authorization = `Bearer ${anon}`;
-  }
-
-  const endpoint = localBase
-    ? `${localBase}/?${query}`
-    : proxyBase
-      ? `${proxyBase.replace(/\/+$/, '')}/?${query}`
-      : `${supabaseBase!.replace(/\/+$/, '')}/functions/v1/tv-hindi?${query}`;
+  const endpoint = `${localBase}/?${query}`;
 
   const result = await withTimeout(async (signal) => {
-    const response = await fetch(endpoint, { headers, signal });
+    const response = await fetch(endpoint, { headers: { accept: 'application/json' }, signal });
     if (!response.ok) return null;
     return (await response.json()) as {
       sources?: { name?: string; url?: string; type?: string; format?: string; quality?: string }[];
