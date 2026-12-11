@@ -26,8 +26,8 @@ android {
          * Play refuses a code it has already seen, and that is the one number a
          * release can be blocked on.
          */
-        versionCode 2605001
-        versionName "2.26.50.1"
+        versionCode 2605002
+        versionName "2.26.50.2"
         // Phones only: the x86 builds are for emulators and were ~25MB of every APK.
         ndk { abiFilters "arm64-v8a", "armeabi-v7a" }
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
