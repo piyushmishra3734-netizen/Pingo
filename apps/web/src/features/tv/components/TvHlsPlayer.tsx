@@ -8,8 +8,15 @@ import { clearNowPlaying, showNowPlaying } from '../../native/media-controls.js'
 import type { StreamEntry, SubtitleOption } from '../sourceProbe.js';
 
 interface TvHlsPlayerProps {
-  /** A direct `.m3u8` playlist. No iframe, so no page, no pop-ups. */
+  /** A direct `.m3u8` playlist, or a plain file when `format` says so. */
   src: string;
+  /**
+   * What `src` is.
+   *
+   * `hls` (the default) is a playlist and goes through hls.js. `mp4` is a plain
+   * file — the Hindi source answers with one — and the element plays it itself.
+   */
+  format?: 'hls' | 'mp4';
   title: string;
   poster?: string;
   /** Called once when the stream fails in a way it will not recover from. */
@@ -67,6 +74,7 @@ interface Choice {
  */
 export function TvHlsPlayer({
   src,
+  format,
   title,
   poster,
   onFail,
@@ -259,6 +267,25 @@ export function TvHlsPlayer({
     };
     video.addEventListener('pointerdown', unmute, { once: true });
     video.addEventListener('keydown', unmute, { once: true });
+
+    /*
+     * A plain file is not a playlist.
+     *
+     * The Hindi source answers with an MP4 (through the `pingo-tv` worker), and
+     * hls.js has nothing to do with one: handing it to `loadSource` fails with a
+     * manifest error and the film never starts. The element plays it itself,
+     * which is also the path that gets Range requests for free.
+     */
+    if (format === 'mp4' || /\.mp4(\?|$)/i.test(src)) {
+      video.src = src;
+      startPlayback();
+      return () => {
+        video.removeEventListener('canplay', onCanPlay);
+        video.removeEventListener('loadeddata', onCanPlay);
+        video.removeEventListener('pointerdown', unmute);
+        video.removeEventListener('keydown', unmute);
+      };
+    }
 
     /*
      * hls.js first, and this order matters more than it looks.
@@ -532,7 +559,7 @@ export function TvHlsPlayer({
       video.removeEventListener('pointerdown', unmute);
       video.removeEventListener('keydown', unmute);
     };
-  }, [src]);
+  }, [src, format]);
 
   return (
     <div className="relative h-full w-full bg-black">

@@ -133,6 +133,115 @@ Recorded so nobody re-adds them by guesswork:
 
 ---
 
+## The Hindi source
+
+The lineup had no working Hindi source left: NHD, VidSrc.pk and ApiPlayer were
+all dead, and the resolver's `giant` carries a Hindi track only on some films.
+**MovieBox** is the replacement, and it is the one library here that carries a
+Hindi dub as its own title — `3 Idiots [Hindi]`, `Dangal [Hindi]`,
+`Breaking Bad [Hindi] S5`, `Panchayat [Hindi] S1-S5`.
+
+It is asked through `supabase/functions/tv-hindi` and played through the
+`workers/tv` worker. The flow:
+
+1. The player sends `tmdb_id`, `type`, `season`, `episode`.
+2. `tv-hindi` asks TMDB for the title (and the IMDb id, for the fallback).
+3. MovieBox is searched by that title, and the best Hindi match is picked —
+   exact title first, then the `[Hindi]` marker, then the season range for a
+   show. A title that does not match at all is dropped: playing the wrong show
+   is worse than playing nothing.
+4. `/subject/play` is asked whether that exact episode has a stream. Only a real
+   answer is returned; a title that merely exists is not a source.
+5. The stream is handed back as a URL on the `pingo-tv` worker.
+
+### Why a worker, and not the URL MovieBox returns
+
+MovieBox answers with a signed MP4 URL, and that URL is not playable from a
+browser. The CDN answers **429** to a request without the player's own Referer
+(`https://<player-host>/spa/videoPlayPage/movies/<detailPath>?...`) and
+**206 video/mp4** with it. A `<video>` cannot set a Referer for another origin,
+so `workers/tv` fetches the stream with the Referer the CDN wants and hands it
+back with CORS and Range support.
+
+`se` and `ep` are the **absolute** season and episode numbers, which is what the
+API expects: on `Breaking Bad [Hindi] S5`, `se=5&ep=16` is the finale (55 min)
+and `se=1&ep=1` is the pilot (58 min). A film is `se=0&ep=0`.
+
+### The fallback
+
+If MovieBox has nothing in Hindi, `tv-hindi` answers with the embed the lineup
+already trusts (EmbedMaster), marked `type: "embed"`. The player opens a frame
+for it instead of a `<video>`, and the probe reports it as `reachable` rather
+than `ready` — an embed is a page, not a proven stream.
+
+### Deploying it
+
+```sh
+# the proxy
+cd workers/tv && npx wrangler deploy
+
+# the function (TMDB_TOKEN is the same secret functions/tmdb uses)
+supabase functions deploy tv-hindi --project-ref gpijpmepzowwhvgkriqu
+supabase secrets set TV_PROXY_URL=https://pingo-tv.<your-subdomain>.workers.dev
+```
+
+`TV_PROXY_URL` is optional; it defaults to
+`https://pingo-tv.dubesminecraft.workers.dev`.
+
+### What was measured
+
+Against real TMDB ids, on 10 Dec 2026:
+
+| Title | Picked | Quality | Runtime |
+|---|---|---|---|
+| 3 Idiots | `3 Idiots [Hindi]` | 480p | 10272s (171 min) |
+| Dangal | `Dangal [Hindi]` | 1080p | 9639s (161 min) |
+| Inception | `Inception [Hindi]` | 480p | 8887s (148 min) |
+| Breaking Bad S5E16 | `Breaking Bad [Hindi] S5` | 1080p | 3314s (55 min) |
+| Panchayat S3E1 | `Panchayat [Hindi] S1-S5` | 1080p | 2874s (48 min) |
+| Khatron Ke Khiladi S15E1 | `Fear Factor: Khatron Ke Khiladi S15 [Hindi]` | 1080p | 4924s |
+| Mirzapur S2E1 | `Mirzapur [Hindi]` | 1080p | 3632s |
+
+---
+
+## The NetMirror source
+
+NetMirror is a MovieBox front-end: its search index is MovieBox's catalogue,
+and its player is a signed page keyed by the title's `subjectid` and `dp`. It
+is asked through `supabase/functions/tv-netmirror`, which is the same shape as
+the Hindi source — a TMDB id in, a player URL out.
+
+The flow:
+
+1. The player sends `tmdb_id`, `type`, `season`, `episode`.
+2. `tv-netmirror` asks TMDB for the title and the year.
+3. NetMirror's search is asked for that title. Its results carry a NetMirror
+   id, not a TMDB id, so the detail endpoint is asked for the best few and the
+   one whose `tm_id` equals the request wins. A title that does not match at
+   all is dropped.
+4. The detail carries `subjectid` and `dp`, which is what the player page is
+   keyed by.
+5. `external.php` is asked for that exact episode, signed with the HMAC the
+   site itself uses (`HMAC-SHA256("<tm_id>:<server_time>", "net###@@sss")`).
+   That page carries NetMirror's own server list — its player, then VidGold,
+   VidVault, VidRift and VidBolt — and falls back to the next server when one
+   is empty.
+
+The direct MP4 the `watchbox.php` page hands back is **not** used: it is signed
+for that page's own request and answers 429 to a fetch from anywhere else,
+including Supabase's network. The embed page is the reliable path, so the
+source is reported as `reachable` with an `embedUrl` rather than `ready`.
+
+### Deploying it
+
+```sh
+supabase functions deploy tv-netmirror --project-ref gpijpmepzowwhvgkriqu
+```
+
+`TMDB_TOKEN` is the same secret `functions/tmdb` and `functions/tv-hindi` use.
+
+---
+
 ## Testing checklist
 
 - Film, and an episode of a running show (the resolver indexes finished shows

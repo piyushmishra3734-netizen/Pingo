@@ -45,6 +45,15 @@ export interface SourceProbe {
   audio?: string[];
   /** How long the source took to answer, in ms. Lower is better. */
   ms?: number;
+  /**
+   * An embed page to show instead of a stream.
+   *
+   * The Hindi source falls back to EmbedMaster when MovieBox has no dub, and an
+   * embed is a page, not a playlist: the player opens a frame for it.
+   */
+  embedUrl?: string;
+  /** What the stream is: a playlist, or a plain file the browser plays itself. */
+  format?: 'hls' | 'mp4';
 }
 
 const FRAMEXTV_API = 'https://api.framextv.tech';
@@ -316,6 +325,149 @@ export async function probeResolver(
     subtitles: pickSubtitles(result.subtitles),
     quality: firstQuality,
     audio: firstAudio,
+    ms: Date.now() - started,
+  };
+}
+
+/**
+ * The Hindi source: a TMDB id in, a Hindi stream (or an embed) out.
+ *
+ * This is not a resolver like FrameXTV — the work happens in a Supabase
+ * function, which is where the TMDB secret and the MovieBox guest token live.
+ * The function answers with the `{ sources: [...] }` shape the player already
+ * speaks, and the URL it hands back is the `pingo-tv` worker, because the CDN
+ * behind MovieBox refuses a request without the player's own Referer.
+ *
+ * `type: "embed"` is the fallback: MovieBox had no Hindi dub, so the function
+ * named the embed the lineup already trusts. That is a page, not a playlist, so
+ * it is reported as `reachable` with an `embedUrl` rather than `ready`.
+ */
+export async function probeHindiSource(
+  tmdbId: number | string,
+  type: MediaType,
+  season: number,
+  episode: number,
+): Promise<SourceProbe> {
+  const started = Date.now();
+  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
+  const base = env.VITE_SUPABASE_URL?.trim();
+  if (!base) return { id: 'moviebox-hindi', status: 'empty', ms: 0 };
+
+  const query = new URLSearchParams({
+    tmdb_id: String(tmdbId),
+    type,
+    season: String(season),
+    episode: String(episode),
+  });
+
+  const headers: Record<string, string> = { accept: 'application/json' };
+  const anon = env.VITE_SUPABASE_ANON_KEY?.trim();
+  if (anon) {
+    headers.apikey = anon;
+    headers.authorization = `Bearer ${anon}`;
+  }
+
+  const result = await withTimeout(async (signal) => {
+    const response = await fetch(`${base.replace(/\/+$/, '')}/functions/v1/tv-hindi?${query}`, { headers, signal });
+    if (!response.ok) return null;
+    return (await response.json()) as {
+      sources?: { name?: string; url?: string; type?: string; format?: string; quality?: string }[];
+    };
+  }, PROBE_TIMEOUT_MS);
+
+  const source = result?.sources?.[0];
+  if (!source?.url) return { id: 'moviebox-hindi', status: 'empty', ms: Date.now() - started };
+
+  if (source.type === 'embed') {
+    return { id: 'moviebox-hindi', status: 'reachable', embedUrl: source.url, ms: Date.now() - started };
+  }
+
+  return {
+    id: 'moviebox-hindi',
+    status: 'ready',
+    url: source.url,
+    urls: [source.url],
+    entries: [
+      {
+        url: source.url,
+        label: source.name ?? 'Hindi Dub',
+        audio: ['Hindi'],
+        ...(source.quality ? { quality: source.quality } : {}),
+      },
+    ],
+    audio: ['Hindi'],
+    ...(source.quality ? { quality: source.quality } : {}),
+    format: source.format === 'mp4' ? 'mp4' : 'hls',
+    ms: Date.now() - started,
+  };
+}
+
+/**
+ * The NetMirror source: a TMDB id in, a stream (or nothing) out.
+ *
+ * Same shape as the Hindi source — the work happens in a Supabase function,
+ * which is where the TMDB secret and the signed player page live. NetMirror's
+ * search index is MovieBox's, so a title has several rows; the function picks
+ * the one whose `tm_id` equals the request, and only a real answer is returned.
+ *
+ * The URL it hands back is the function's own `kind=stream` proxy, because the
+ * CDN behind NetMirror refuses a request without the player page's Referer.
+ */
+export async function probeNetMirrorSource(
+  tmdbId: number | string,
+  type: MediaType,
+  season: number,
+  episode: number,
+): Promise<SourceProbe> {
+  const started = Date.now();
+  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
+  const base = env.VITE_SUPABASE_URL?.trim();
+  if (!base) return { id: 'netmirror', status: 'empty', ms: 0 };
+
+  const query = new URLSearchParams({
+    tmdb_id: String(tmdbId),
+    type,
+    season: String(season),
+    episode: String(episode),
+  });
+
+  const headers: Record<string, string> = { accept: 'application/json' };
+  const anon = env.VITE_SUPABASE_ANON_KEY?.trim();
+  if (anon) {
+    headers.apikey = anon;
+    headers.authorization = `Bearer ${anon}`;
+  }
+
+  const result = await withTimeout(async (signal) => {
+    const response = await fetch(`${base.replace(/\/+$/, '')}/functions/v1/tv-netmirror?${query}`, { headers, signal });
+    if (!response.ok) return null;
+    return (await response.json()) as {
+      sources?: { name?: string; url?: string; type?: string; format?: string; quality?: string }[];
+    };
+  }, PROBE_TIMEOUT_MS);
+
+  const source = result?.sources?.[0];
+  if (!source?.url) return { id: 'netmirror', status: 'empty', ms: Date.now() - started };
+
+  if (source.type === 'embed') {
+    return { id: 'netmirror', status: 'reachable', embedUrl: source.url, ms: Date.now() - started };
+  }
+
+  return {
+    id: 'netmirror',
+    status: 'ready',
+    url: source.url,
+    urls: [source.url],
+    entries: [
+      {
+        url: source.url,
+        label: source.name ?? 'NetMirror',
+        audio: [],
+        ...(source.quality ? { quality: source.quality } : {}),
+      },
+    ],
+    ...(source.quality ? { quality: source.quality } : {}),
+    format: source.format === 'mp4' ? 'mp4' : 'hls',
     ms: Date.now() - started,
   };
 }

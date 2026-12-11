@@ -158,7 +158,7 @@ verify_jwt = false
 
 # PINGO TV source lookups: the download page for a title, and the MAL id for an
 # anime. Both are CORS work a browser cannot do, and neither trusts its caller
-# with anything � no session to verify, and nothing written.
+# with anything — no session to verify, and nothing written.
 [functions.tv-sources]
 verify_jwt = false
 
@@ -166,4 +166,18 @@ verify_jwt = false
 # shared `x-pingo-push-secret`, compared in constant time - see the header of
 # `functions/ai-nudge/index.ts`.
 [functions.ai-nudge]
+verify_jwt = false
+
+# PINGO TV's Hindi source: TMDB for the title, MovieBox for the Hindi dub, and
+# the `pingo-tv` worker for the stream. Same shape as `tv-sources` — a browser
+# cannot do the CORS work, and the caller is not trusted with anything: no
+# session to verify, and nothing written.
+[functions.tv-hindi]
+verify_jwt = false
+
+# PINGO TV's NetMirror source: TMDB for the title, NetMirror's own search and
+# signed `external.php` player page for the stream. Same shape as `tv-hindi` —
+# a browser cannot do the CORS work, and the caller is not trusted with
+# anything: no session to verify, and nothing written.
+[functions.tv-netmirror]
 verify_jwt = false

@@ -1,0 +1,29 @@
+# PINGO TV — the Hindi source's proxy.
+#
+# MovieBox (moviebox.ph) is the one library in the lineup that carries a Hindi
+# dub for Indian films and shows. Its API answers with a signed MP4 URL, and
+# that URL is not playable from a browser: the CDN answers 429 to a request
+# without the player's own Referer, and a `<video>` cannot set a Referer for
+# another origin. So the file is fetched here and handed back with CORS and
+# Range support.
+#
+# This worker does not talk to MovieBox's API. `h5-api.aoneroom.com` answers
+# 429 RESOURCE_EXHAUSTED to Cloudflare's egress IPs, so the token and the play
+# call live in `functions/tv-hindi` (Supabase's network) and this worker only
+# proxies the file that function resolved.
+#
+# Routes:
+#   GET /stream?u=<mp4>&r=<referer>   the file, proxied
+#
+# `u` is restricted to MovieBox's own CDNs and `r` to the player's page shape,
+# so this is not an open proxy.
+#
+# No secrets.
+name = "pingo-tv"
+main = "src/index.ts"
+compatibility_date = "2026-07-01"
+
+# Run near the origin rather than near the viewer. The CDN blocks some
+# Cloudflare egress ranges; a different colo is a different range.
+[placement]
+mode = "smart"

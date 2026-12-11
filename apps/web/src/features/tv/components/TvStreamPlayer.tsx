@@ -41,7 +41,9 @@ import {
   type CrowdScore,
 } from '../source-intel.js';
 import {
+  probeHindiSource,
   probeIframe,
+  probeNetMirrorSource,
   probeResolver,
   rankProbes,
   type AudioPreference,
@@ -73,6 +75,16 @@ export interface StreamProvider {
   kind?: 'iframe' | 'hls';
   /** For `hls` sources: the resolver's provider id. */
   apiProvider?: string;
+  /**
+   * How an `hls` source is asked for a stream.
+   *
+   * `framextv` (the default) is the resolver's `/api/stream`. `hindi` is the
+   * `tv-hindi` function, which turns a TMDB id into a MovieBox Hindi dub and
+   * hands back a URL on the `pingo-tv` worker. `netmirror` is the
+   * `tv-netmirror` function, which turns the same TMDB id into a NetMirror
+   * stream and hands back a URL on its own proxy.
+   */
+  probe?: 'framextv' | 'hindi' | 'netmirror';
   buildUrl: (mediaType: MediaType, id: number | string, season: number, episode: number) => string;
 }
 
@@ -117,6 +129,47 @@ const FRAMEXTV_SITE = 'https://framextv.xyz';
  *             testing, so it is last and the fallback walks past it
  */
 export const STREAM_PROVIDERS: StreamProvider[] = [
+  /*
+   * The Hindi source, and the only one here that is a library rather than an
+   * aggregator. MovieBox carries a Hindi dub as its own title — `3 Idiots
+   * [Hindi]`, `Dangal [Hindi]`, `Breaking Bad [Hindi] S5`, `Panchayat [Hindi]
+   * S1-S5` — which is what the lineup had lost when NHD, VidSrc.pk and
+   * ApiPlayer died.
+   *
+   * It is asked through `tv-hindi` (TMDB id in, Hindi stream out) and played
+   * through the `pingo-tv` worker, because the CDN behind it refuses a request
+   * without the player's own Referer. `buildUrl` is unused: the URL comes from
+   * the probe, not from the id.
+   */
+  {
+    id: 'moviebox-hindi',
+    name: 'MovieBox',
+    badge: 'Hindi Dub',
+    isHindi: true,
+    autoStarts: true,
+    kind: 'hls',
+    probe: 'hindi',
+    buildUrl: () => '',
+  },
+  /*
+   * NetMirror. Its search index is MovieBox's, so it carries the same library
+   * — including the Hindi dubs — but its player is a signed page that hands
+   * back a direct MP4, which is a different path to the same catalogue.
+   *
+   * It is asked through `tv-netmirror` (TMDB id in, stream out) and played
+   * through that function's own proxy, because the CDN refuses a request
+   * without the player page's Referer. `buildUrl` is unused: the URL comes
+   * from the probe, not from the id.
+   */
+  {
+    id: 'netmirror',
+    name: 'NetMirror',
+    badge: 'Multi-OTT',
+    autoStarts: true,
+    kind: 'hls',
+    probe: 'netmirror',
+    buildUrl: () => '',
+  },
   {
     id: 'vidfast',
     name: 'VidFast',
@@ -297,6 +350,8 @@ export const STREAM_PROVIDERS: StreamProvider[] = [
  */
 const SOURCE_ORDER: Record<MediaType, readonly string[]> = {
   movie: [
+    'moviebox-hindi',
+    'netmirror',
     'fx-giant',
     'vidfast',
     'nontongo',
@@ -331,6 +386,8 @@ const SOURCE_ORDER: Record<MediaType, readonly string[]> = {
    * library it does hold.
    */
   tv: [
+    'moviebox-hindi',
+    'netmirror',
     'embedmaster',
     'nontongo',
     'autoembed',
@@ -689,6 +746,15 @@ export function TvStreamPlayer({
   const streamUrl = provider.buildUrl(mediaType, media.id, season, episode);
 
   /*
+   * What this source answered, read early because it decides whether the frame
+   * is held: the Hindi source can answer with an embed page instead of a
+   * stream, and an embed is shown immediately rather than behind the finding
+   * screen.
+   */
+  const activeProbe = probes[provider.id];
+  const activeEmbed = activeProbe?.embedUrl ?? null;
+
+  /*
    * While auto mode is still choosing, no embedded page is opened behind the
    * finding screen. Each of those is somebody's whole player: it starts its own
    * video (with sound), then gets swapped for the next candidate, which is the
@@ -701,10 +767,10 @@ export function TvStreamPlayer({
     const t = window.setTimeout(() => setHoldExpired(true), 12000);
     return () => window.clearTimeout(t);
   }, [media.id, season, episode, reloadKey]);
-  const holdFrame = autoMode && probing && !holdExpired && provider.kind !== 'hls';
+  const holdFrame = autoMode && probing && !holdExpired && provider.kind !== 'hls' && !activeEmbed;
 
   // An embedded page is on screen: in the Android app it may not open windows.
-  const embedShown = provider.kind !== 'hls' && !holdFrame;
+  const embedShown = (provider.kind !== 'hls' || Boolean(activeEmbed)) && !holdFrame;
   useEffect(() => {
     if (!embedShown) return;
     setPopupGuard(true);
@@ -777,7 +843,9 @@ export function TvStreamPlayer({
     setProbing(true);
     setShowExternal(false);
 
-    const resolverSources = available.filter((p) => p.kind === 'hls' && p.apiProvider);
+    const resolverSources = available.filter(
+      (p) => p.kind === 'hls' && (p.apiProvider || p.probe === 'hindi' || p.probe === 'netmirror'),
+    );
     const iframeSources = available.filter((p) => p.kind !== 'hls');
 
     // What other viewers found. Usually here before the first source answers; if
@@ -830,10 +898,11 @@ export function TvStreamPlayer({
           setSelectedProviderId(best.id);
           const wantsHindi = audioPrefValue.current === 'hi';
           const hasHindi = (best.audio ?? []).some((label) => /hindi|hin\b/i.test(label));
+          const label = available.find((p) => p.id === best.id)?.name ?? best.id.replace(/^fx-/, '');
           notify(
             wantsHindi && best.audio?.length && !hasHindi
-              ? `${best.id.replace(/^fx-/, '')} · Hindi audio is not available here`
-              : `${best.id.replace(/^fx-/, '')} · ${best.quality ?? 'ready'}`,
+              ? `${label} · Hindi audio is not available here`
+              : `${label} · ${best.quality ?? 'ready'}`,
             2600,
           );
         } else if (
@@ -865,11 +934,15 @@ export function TvStreamPlayer({
     };
 
     for (const p of resolverSources) {
-      void probeResolver(p.apiProvider!, mediaType, media.id, season, episode).then((result) =>
-        // Re-keyed to the app's id ('fx-giant'); everything downstream looks the
-        // answer up by the id the lineup uses, not by the resolver's name.
-        settle({ ...result, id: p.id }),
-      );
+      // Re-keyed to the app's id ('fx-giant'); everything downstream looks the
+      // answer up by the id the lineup uses, not by the resolver's name.
+      const answer =
+        p.probe === 'hindi'
+          ? probeHindiSource(media.id, mediaType, season, episode)
+          : p.probe === 'netmirror'
+            ? probeNetMirrorSource(media.id, mediaType, season, episode)
+            : probeResolver(p.apiProvider!, mediaType, media.id, season, episode);
+      void answer.then((result) => settle({ ...result, id: p.id }));
     }
     for (const p of iframeSources) {
       const started = Date.now();
@@ -948,14 +1021,22 @@ export function TvStreamPlayer({
 
   /* -- 0b. A resolver source picked by hand may not have been asked yet ----- */
   useEffect(() => {
-    if (provider.kind !== 'hls' || !provider.apiProvider) return;
+    if (provider.kind !== 'hls') return;
+    if (provider.probe !== 'hindi' && provider.probe !== 'netmirror' && !provider.apiProvider) return;
     if (probes[provider.id]) return; // already answered in the batch above
     if (probing) return;
 
     let live = true;
     loadedRef.current = false;
 
-    void probeResolver(provider.apiProvider, mediaType, media.id, season, episode).then((result) => {
+    const answer =
+      provider.probe === 'hindi'
+        ? probeHindiSource(media.id, mediaType, season, episode)
+        : provider.probe === 'netmirror'
+          ? probeNetMirrorSource(media.id, mediaType, season, episode)
+          : probeResolver(provider.apiProvider!, mediaType, media.id, season, episode);
+
+    void answer.then((result) => {
       if (!live) return;
       // Keyed by the lineup's id, not the resolver's.
       setProbes((current) => ({ ...current, [provider.id]: { ...result, id: provider.id } }));
@@ -964,7 +1045,7 @@ export function TvStreamPlayer({
     return () => {
       live = false;
     };
-  }, [provider.id, provider.kind, provider.apiProvider, probes, probing, mediaType, media.id, season, episode]);
+  }, [provider.id, provider.kind, provider.probe, provider.apiProvider, probes, probing, mediaType, media.id, season, episode]);
 
   /* -- 1. A host that does not answer is skipped immediately -------------- */
   useEffect(() => {
@@ -1164,8 +1245,6 @@ export function TvStreamPlayer({
   // A playlist is only playable if this exact source answered with one during
   // the batch probe; everything else about it is a guess.
 
-  const activeProbe = probes[provider.id];
-
   /*
    * Which of that provider's playable entries is on screen.
    *
@@ -1220,7 +1299,7 @@ export function TvStreamPlayer({
    * screen follow each of those would flash it on and off. Once settled it
    * stays gone until the episode changes or the stream is reloaded.
    */
-  const playing = provider.kind === 'hls' ? hasStarted : frameLoaded;
+  const playing = provider.kind === 'hls' && !activeEmbed ? hasStarted : frameLoaded;
   const [settled, setSettled] = useState<boolean>(false);
   useEffect(() => {
     setSettled(false);
@@ -1873,12 +1952,13 @@ export function TvStreamPlayer({
                 </div>
               )}
 
-              {provider.kind === 'hls' ? (
+              {provider.kind === 'hls' && !activeEmbed ? (
                 <>
                   {activeStream ? (
                     <TvHlsPlayer
                       key={`${activeStream}-${reloadKey}`}
                       src={activeStream}
+                      format={activeProbe?.format}
                       title={title}
                       subtitles={activeProbe?.subtitles ?? []}
                       entries={activeProbe?.entries ?? []}
@@ -1903,7 +1983,7 @@ export function TvStreamPlayer({
                 <>
                 <iframe
                   key={`${provider.id}-${mediaType}-${media.id}-${season}-${episode}-${reloadKey}`}
-                  src={streamUrl}
+                  src={activeEmbed ?? streamUrl}
                   title={`${title} Live Stream`}
                   allow="autoplay; encrypted-media; fullscreen; picture-in-picture; accelerometer; gyroscope"
                   allowFullScreen
@@ -2005,7 +2085,7 @@ export function TvStreamPlayer({
                     hiddenCount={0}
                     showAll={false}
                     onToggleAll={() => undefined}
-                    openUrl={streamUrl}
+                    openUrl={activeStream ?? activeEmbed ?? streamUrl}
                     openName={provider.name}
                   />
                 </div>
@@ -2058,7 +2138,7 @@ export function TvStreamPlayer({
                   hiddenCount={hiddenCount}
                   showAll={showAllSources}
                   onToggleAll={() => setShowAllSources((current) => !current)}
-                  openUrl={streamUrl}
+                  openUrl={activeStream ?? activeEmbed ?? streamUrl}
                   openName={provider.name}
                 />
                 </div>
