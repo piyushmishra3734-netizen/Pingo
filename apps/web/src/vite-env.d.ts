@@ -31,6 +31,13 @@ interface ImportMetaEnv {
   readonly VITE_CAMERA_KIT_TOKEN?: string;
   /** Snap Camera Kit lens group id. */
   readonly VITE_CAMERA_KIT_GROUP?: string;
+  /**
+   * The MovieBox proxy's origin (`services/moviebox-proxy` on Render).
+   *
+   * When set, the Hindi source asks that service instead of the Supabase
+   * `tv-hindi` function, so a film's bytes do not spend Supabase egress.
+   */
+  readonly VITE_MOVIEBOX_PROXY_URL?: string;
 }
 
 interface ImportMeta {

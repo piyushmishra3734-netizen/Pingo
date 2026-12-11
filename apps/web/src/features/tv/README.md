@@ -188,6 +188,28 @@ supabase secrets set TV_PROXY_URL=https://pingo-tv.<your-subdomain>.workers.dev
 `TV_PROXY_URL` is optional; it defaults to
 `https://pingo-tv.dubesminecraft.workers.dev`.
 
+### The Render proxy (no Supabase egress)
+
+Every byte of a film goes through whichever service proxies it, and Supabase
+Edge Functions do not cache (`cf-cache-status: DYNAMIC`). A 1.4 GB film is
+1.4 GB of Supabase egress per playback.
+
+`services/moviebox-proxy` is the same code as `tv-hindi`, as a standalone Node
+service. Deploy it on Render (the repo's `render.yaml` is a Blueprint for it),
+set `TMDB_TOKEN` in the service's Environment tab, then point the web build at
+it:
+
+```sh
+VITE_MOVIEBOX_PROXY_URL=https://pingo-moviebox.onrender.com
+```
+
+With that set, `probeHindiSource` asks the Render service and the Supabase
+function is no longer in the path. Leave it empty and the old function is used.
+
+Render's free plan spins down after inactivity, so the first play after a quiet
+spell waits for a cold start (~50s). A paid instance removes that.
+
+
 ### What was measured
 
 Against real TMDB ids, on 10 Dec 2026:

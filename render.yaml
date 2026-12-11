@@ -1,0 +1,21 @@
+# PINGO on Render.
+#
+# The web app itself is deployed from the dashboard; this blueprint adds the
+# one service that has to live outside Supabase: the MovieBox proxy. It is the
+# same code as `supabase/functions/tv-hindi`, moved here so a film's bytes do
+# not spend Supabase egress.
+#
+# Deploy: Render dashboard -> New -> Blueprint -> this repo. Set TMDB_TOKEN in
+# the service's Environment tab (it is the same token `functions/tmdb` uses).
+services:
+  - type: web
+    name: pingo-moviebox
+    runtime: node
+    plan: free
+    rootDir: services/moviebox-proxy
+    buildCommand: ""
+    startCommand: node server.mjs
+    healthCheckPath: /health
+    envVars:
+      - key: TMDB_TOKEN
+        sync: false

@@ -350,7 +350,14 @@ export async function probeHindiSource(
 ): Promise<SourceProbe> {
   const started = Date.now();
   const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
-  const base = env.VITE_SUPABASE_URL?.trim();
+  /*
+   * The proxy lives on Render (`services/moviebox-proxy`) so a film's bytes do
+   * not spend Supabase egress. `VITE_MOVIEBOX_PROXY_URL` is that service's
+   * origin; without it the old Supabase function is still the fallback.
+   */
+  const proxyBase = env.VITE_MOVIEBOX_PROXY_URL?.trim();
+  const supabaseBase = env.VITE_SUPABASE_URL?.trim();
+  const base = proxyBase || supabaseBase;
   if (!base) return { id: 'moviebox-hindi', status: 'empty', ms: 0 };
 
   const query = new URLSearchParams({
@@ -362,13 +369,17 @@ export async function probeHindiSource(
 
   const headers: Record<string, string> = { accept: 'application/json' };
   const anon = env.VITE_SUPABASE_ANON_KEY?.trim();
-  if (anon) {
+  if (!proxyBase && anon) {
     headers.apikey = anon;
     headers.authorization = `Bearer ${anon}`;
   }
 
+  const endpoint = proxyBase
+    ? `${proxyBase.replace(/\/+$/, '')}/?${query}`
+    : `${supabaseBase!.replace(/\/+$/, '')}/functions/v1/tv-hindi?${query}`;
+
   const result = await withTimeout(async (signal) => {
-    const response = await fetch(`${base.replace(/\/+$/, '')}/functions/v1/tv-hindi?${query}`, { headers, signal });
+    const response = await fetch(endpoint, { headers, signal });
     if (!response.ok) return null;
     return (await response.json()) as {
       sources?: { name?: string; url?: string; type?: string; format?: string; quality?: string }[];
