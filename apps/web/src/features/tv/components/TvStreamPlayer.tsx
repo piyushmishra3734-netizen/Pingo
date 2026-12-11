@@ -1897,6 +1897,14 @@ export function TvStreamPlayer({
                       onEntryChange={setEntryIndex}
                       preferAudio={audioPref}
                       slot={mini ? null : trackSlot}
+                      meta={[
+                        (media.release_date || media.first_air_date || '').slice(0, 4),
+                        isTv ? `S${season} · E${episode}` : '',
+                        provider.isHindi ? 'Hindi' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                      about={media.overview || undefined}
                       onFail={handleStreamFailure}
                       onPlaying={() => {
                         playingRef.current = true;

@@ -1,0 +1,565 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+/**
+ * PINGO TV's own controls, over a `<video>` it plays itself (MovieBox and the
+ * resolver sources). An iframe source is somebody else's page and keeps its
+ * own controls; nothing here reaches into it.
+ *
+ * ## What is on screen, and why so little
+ *
+ * The title and year, three glyphs in the middle (back 10, play or pause,
+ * forward 10), one thin line with the time either side, and two icons in the
+ * corner: episodes (when the page has them) and settings. No labels, no pills,
+ * no hints. Everything else (audio, subtitles, quality, speed) is in the one
+ * panel behind the settings icon.
+ *
+ * ## How it behaves
+ *
+ * - A tap shows or hides it; while the film plays it hides itself after 3 s.
+ * - Double tap on the left or right third goes back or forward 10 s, with a
+ *   soft light on that side and a short vibration.
+ * - Touching the line makes it thicker and shows the time above the finger;
+ *   the middle glyphs step aside so the eye is on the time.
+ * - Paused for a few seconds, the picture dims and the title and what it is
+ *   about come up on the left, the way a cinema app does.
+ * - The film starts muted (browsers refuse sound without a gesture); the first
+ *   touch anywhere here gives it sound.
+ *
+ * Motion is transform and opacity only, 160 to 500 ms, so it costs the
+ * compositor and never the layout.
+ */
+
+export interface ChromeChoice {
+  id: number;
+  label: string;
+}
+
+export interface ChromeSettings {
+  audio: ChromeChoice[];
+  audioId: number;
+  onAudio: (id: number) => void;
+  subtitles: string[];
+  subLabel: string | null;
+  onSubtitle: (label: string | null) => void;
+  levels: ChromeChoice[];
+  levelId: number;
+  onLevel: (id: number) => void;
+  versions: string[];
+  versionIndex: number;
+  onVersion: ((index: number) => void) | undefined;
+}
+
+const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
+const HIDE_MS = 3000;
+const INFO_MS = 4000;
+
+function fmt(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) seconds = 0;
+  const s = Math.floor(seconds);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const x = s % 60;
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`;
+}
+
+const buzz = () => {
+  try {
+    navigator.vibrate?.(8);
+  } catch {
+    /* no vibration here */
+  }
+};
+
+/* ---- glyphs, drawn for this player: one weight, rounded ends ---- */
+
+const shadow = { filter: 'drop-shadow(0 2px 14px rgba(0,0,0,.35))' };
+
+function PauseGlyph({ size }: { size: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 48 48" style={shadow} aria-hidden>
+      <rect x="12" y="8" width="8" height="32" rx="2.5" fill="#fff" />
+      <rect x="28" y="8" width="8" height="32" rx="2.5" fill="#fff" />
+    </svg>
+  );
+}
+
+function PlayGlyph({ size }: { size: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 48 48" style={shadow} aria-hidden>
+      <path d="M15 9.5c0-1.6 1.7-2.5 3-1.7l21 13.6c1.2.8 1.2 2.6 0 3.4L18 38.2c-1.3.8-3-.1-3-1.7z" fill="#fff" />
+    </svg>
+  );
+}
+
+function SkipGlyph({ back = false, size }: { back?: boolean; size: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 44 44" style={shadow} aria-hidden>
+      <g style={back ? { transform: 'scaleX(-1)', transformOrigin: '22px 22px' } : undefined}>
+        <path d="M35 22a13 13 0 1 1-4.6-9.9" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" />
+        <path d="M31.4 6.4l-.9 6.2-6.2-.9" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      </g>
+      <text x="22" y="26.6" textAnchor="middle" fontSize="12" fontWeight="650" fill="#fff" fontFamily="Inter, sans-serif">
+        10
+      </text>
+    </svg>
+  );
+}
+
+function TuneGlyph() {
+  return (
+    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+      <path d="M4 8h9M17 8h3M4 16h3M11 16h9" />
+      <circle cx="15" cy="8" r="2" />
+      <circle cx="9" cy="16" r="2" />
+    </svg>
+  );
+}
+
+function CheckGlyph() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M5 12.5l4.5 4.5L19 7" />
+    </svg>
+  );
+}
+
+/* ---- the chrome ---- */
+
+export function TvPlayerChrome({
+  video,
+  title,
+  meta,
+  about,
+  compact = false,
+  settings,
+}: {
+  video: HTMLVideoElement | null;
+  title: string;
+  /** One quiet line under the title, e.g. "2010 · Hindi". */
+  meta?: string | undefined;
+  /** What it is about, for the paused screen. */
+  about?: string | undefined;
+  /** The small player over a chat: play / pause and the line, nothing else. */
+  compact?: boolean;
+  settings?: ChromeSettings | undefined;
+}) {
+  const [playing, setPlaying] = useState(false);
+  const [at, setAt] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [buffered, setBuffered] = useState(0);
+  const [waiting, setWaiting] = useState(false);
+  const [shown, setShown] = useState(true);
+  const [sheet, setSheet] = useState(false);
+  const [scrub, setScrub] = useState<number | null>(null);
+  const [jump, setJump] = useState<'back' | 'fwd' | null>(null);
+  const [info, setInfo] = useState(false);
+  const [speed, setSpeed] = useState(1);
+
+  const hideTimer = useRef<number | undefined>(undefined);
+  const tapTimer = useRef<number | undefined>(undefined);
+  const jumpTimer = useRef<number | undefined>(undefined);
+  const lastTap = useRef<{ t: number; x: number } | null>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+
+  /* What the element is doing. */
+  useEffect(() => {
+    if (!video) return;
+    const sync = () => {
+      setPlaying(!video.paused && !video.ended);
+      setAt(video.currentTime || 0);
+      setDuration(Number.isFinite(video.duration) ? video.duration : 0);
+      const b = video.buffered;
+      setBuffered(b.length ? b.end(b.length - 1) : 0);
+    };
+    const onWait = () => setWaiting(true);
+    const onGo = () => setWaiting(false);
+    const events = ['play', 'pause', 'timeupdate', 'durationchange', 'loadedmetadata', 'progress', 'seeked', 'ended', 'ratechange'] as const;
+    for (const e of events) video.addEventListener(e, sync);
+    video.addEventListener('waiting', onWait);
+    for (const e of ['playing', 'canplay', 'seeked'] as const) video.addEventListener(e, onGo);
+    sync();
+    return () => {
+      for (const e of events) video.removeEventListener(e, sync);
+      video.removeEventListener('waiting', onWait);
+      for (const e of ['playing', 'canplay', 'seeked'] as const) video.removeEventListener(e, onGo);
+    };
+  }, [video]);
+
+  /* Hides itself while the film plays and nothing is being touched. */
+  const poke = useCallback(() => {
+    setShown(true);
+    window.clearTimeout(hideTimer.current);
+    hideTimer.current = window.setTimeout(() => setShown(false), HIDE_MS);
+  }, []);
+  useEffect(() => {
+    window.clearTimeout(hideTimer.current);
+    if (playing && !sheet && scrub === null) hideTimer.current = window.setTimeout(() => setShown(false), HIDE_MS);
+    else setShown(true);
+    return () => window.clearTimeout(hideTimer.current);
+  }, [playing, sheet, scrub]);
+
+  /* Paused a while: the title comes up. */
+  useEffect(() => {
+    setInfo(false);
+    if (compact || playing || sheet || scrub !== null || !duration || video?.ended) return;
+    const t = window.setTimeout(() => setInfo(true), INFO_MS);
+    return () => window.clearTimeout(t);
+  }, [compact, playing, sheet, scrub, duration, video]);
+
+  useEffect(
+    () => () => {
+      window.clearTimeout(tapTimer.current);
+      window.clearTimeout(jumpTimer.current);
+    },
+    [],
+  );
+
+  const wake = () => {
+    if (video && video.muted) video.muted = false;
+  };
+
+  const toggle = useCallback(() => {
+    if (!video) return;
+    wake();
+    if (video.paused || video.ended) void video.play().catch(() => undefined);
+    else video.pause();
+    buzz();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [video]);
+
+  const seekBy = useCallback(
+    (delta: number) => {
+      if (!video) return;
+      const end = Number.isFinite(video.duration) ? video.duration : Infinity;
+      video.currentTime = Math.max(0, Math.min(end - 0.5, video.currentTime + delta));
+    },
+    [video],
+  );
+
+  const flash = (side: 'back' | 'fwd') => {
+    setJump(side);
+    window.clearTimeout(jumpTimer.current);
+    jumpTimer.current = window.setTimeout(() => setJump(null), 650);
+  };
+
+  /* Keyboard, for a computer. */
+  useEffect(() => {
+    if (compact) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+      if (e.key === ' ' || e.key === 'k') {
+        e.preventDefault();
+        toggle();
+        poke();
+      } else if (e.key === 'ArrowRight' || e.key === 'l') {
+        e.preventDefault();
+        seekBy(10);
+        flash('fwd');
+      } else if (e.key === 'ArrowLeft' || e.key === 'j') {
+        e.preventDefault();
+        seekBy(-10);
+        flash('back');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [compact, toggle, seekBy, poke]);
+
+  /* A tap shows or hides; two quick taps on a side jump 10 s. */
+  const onSurface = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    wake();
+    if (sheet) {
+      setSheet(false);
+      return;
+    }
+    if (info) {
+      setInfo(false);
+      setShown(true);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / rect.width;
+    const now = performance.now();
+    const prev = lastTap.current;
+    lastTap.current = { t: now, x };
+    if (!compact && prev && now - prev.t < 280 && (x < 0.38 || x > 0.62) && Math.abs(prev.x - x) < 0.2) {
+      window.clearTimeout(tapTimer.current);
+      const fwd = x > 0.5;
+      seekBy(fwd ? 10 : -10);
+      flash(fwd ? 'fwd' : 'back');
+      buzz();
+      lastTap.current = null;
+      return;
+    }
+    window.clearTimeout(tapTimer.current);
+    tapTimer.current = window.setTimeout(() => {
+      if (shown) setShown(false);
+      else poke();
+    }, compact ? 0 : 240);
+  };
+
+  /* The line. */
+  const fractionAt = (clientX: number) => {
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (!rect || !duration) return 0;
+    return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  };
+  const onTrackDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    wake();
+    if (!duration) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setScrub(fractionAt(e.clientX) * duration);
+  };
+  const onTrackMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (scrub === null) return;
+    setScrub(fractionAt(e.clientX) * duration);
+  };
+  const onTrackUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (scrub === null || !video) return;
+    video.currentTime = fractionAt(e.clientX) * duration;
+    setScrub(null);
+    poke();
+  };
+
+  const shownAt = scrub ?? at;
+  const p = duration ? (shownAt / duration) * 100 : 0;
+  const b = duration ? Math.min(100, (buffered / duration) * 100) : 0;
+  const ui = (shown || !playing) && !info;
+  const thick = scrub !== null;
+  const ease = 'cubic-bezier(.2,.8,.2,1)';
+
+  // Speed is always there, so the panel always has something in it.
+  const hasSettings = !!settings;
+
+  return (
+    <div className="absolute inset-0 z-[5] select-none overflow-hidden text-white" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
+      {/* The surface: taps and double taps. */}
+      <div className="absolute inset-0" onPointerUp={onSurface} />
+
+      {/* Paused: the picture dims and the title comes up. */}
+      <div
+        aria-hidden={!info}
+        className="pointer-events-none absolute inset-0 bg-black/45 transition-opacity duration-500"
+        style={{ opacity: info ? 1 : 0 }}
+      />
+      {!compact && (
+        <div
+          className="pointer-events-none absolute left-[7%] top-1/2 max-w-[440px] -translate-y-1/2 pr-6 transition-opacity duration-500"
+          style={{ opacity: info ? 1 : 0 }}
+        >
+          <p className="text-[13px] font-medium text-white/55">You&apos;re watching</p>
+          <p className="mt-2 text-[clamp(26px,4.2vw,38px)] font-bold leading-none tracking-[-0.035em]">{title}</p>
+          {meta && <p className="mt-2.5 text-[13px] text-white/55">{meta}</p>}
+          {about && <p className="mt-3.5 line-clamp-3 text-[14px] leading-relaxed text-white/78">{about}</p>}
+        </div>
+      )}
+
+      {/* Double tap: a soft light on that side. */}
+      {!compact &&
+        (['back', 'fwd'] as const).map((side) => (
+          <div
+            key={side}
+            aria-hidden
+            className="pointer-events-none absolute inset-y-0 flex w-[42%] items-center justify-center transition-opacity duration-300"
+            style={{
+              [side === 'back' ? 'left' : 'right']: 0,
+              opacity: jump === side ? 1 : 0,
+              background: `radial-gradient(ellipse 90% 100% at ${side === 'back' ? '0%' : '100%'} 50%, rgba(255,255,255,.2), rgba(255,255,255,0) 72%)`,
+            }}
+          >
+            <span className="flex flex-col items-center gap-2 text-[15px] font-semibold tracking-[-0.01em] [text-shadow:0_1px_10px_rgba(0,0,0,.4)]">
+              <SkipGlyph back={side === 'back'} size={40} />
+              10 seconds
+            </span>
+          </div>
+        ))}
+
+      {/* Waiting for bytes: a quiet ring, only when nothing else is in the middle. */}
+      {waiting && playing && !ui && (
+        <span className="pointer-events-none absolute left-1/2 top-1/2 size-9 -translate-x-1/2 -translate-y-1/2 animate-spin rounded-full border-[2.5px] border-white/25 border-t-white motion-reduce:animate-none" />
+      )}
+
+      {/* The controls. */}
+      <div className="pointer-events-none absolute inset-0 transition-opacity duration-200" style={{ opacity: ui ? 1 : 0, transitionTimingFunction: ease }}>
+        <div className="absolute inset-x-0 top-0 h-[130px] bg-[linear-gradient(180deg,rgba(0,0,0,.6),rgba(0,0,0,0))]" />
+        <div className="absolute inset-x-0 bottom-0 h-[170px] bg-[linear-gradient(0deg,rgba(0,0,0,.72),rgba(0,0,0,0))]" />
+
+        {!compact && (
+          <div className="absolute left-[clamp(16px,3vw,28px)] top-[clamp(14px,2.4vw,22px)] max-w-[60%]">
+            <p className="truncate text-[16px] font-semibold leading-tight tracking-[-0.01em]">{title}</p>
+            {meta && <p className="mt-[3px] truncate text-[12.5px] text-white/55">{meta}</p>}
+          </div>
+        )}
+
+        <div
+          className="absolute inset-0 flex items-center justify-center transition-opacity duration-150"
+          style={{ gap: compact ? 0 : 'clamp(48px, 10vw, 92px)', opacity: thick ? 0 : 1 }}
+        >
+          {!compact && (
+            <button type="button" aria-label="Back 10 seconds" className={cn(ui)} onClick={() => { seekBy(-10); poke(); buzz(); }}>
+              <SkipGlyph back size={44} />
+            </button>
+          )}
+          <button type="button" aria-label={playing ? 'Pause' : 'Play'} className={cn(ui)} onClick={() => { toggle(); poke(); }}>
+            {playing ? <PauseGlyph size={compact ? 40 : 48} /> : <PlayGlyph size={compact ? 40 : 48} />}
+          </button>
+          {!compact && (
+            <button type="button" aria-label="Forward 10 seconds" className={cn(ui)} onClick={() => { seekBy(10); poke(); buzz(); }}>
+              <SkipGlyph size={44} />
+            </button>
+          )}
+        </div>
+
+        <div className="absolute inset-x-[clamp(16px,3vw,28px)] bottom-[clamp(10px,2vw,20px)] flex items-center gap-4">
+          {!compact && <span className="min-w-[52px] text-[13px] font-medium tabular-nums text-white/90">{fmt(shownAt)}</span>}
+          <div
+            ref={trackRef}
+            role="slider"
+            aria-label="Seek"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(duration)}
+            aria-valuenow={Math.round(shownAt)}
+            aria-valuetext={fmt(shownAt)}
+            tabIndex={-1}
+            onPointerDown={onTrackDown}
+            onPointerMove={onTrackMove}
+            onPointerUp={onTrackUp}
+            onPointerCancel={() => setScrub(null)}
+            className={cn(ui, 'relative h-7 flex-1 touch-none')}
+          >
+            {[
+              { w: 100, c: 'rgba(255,255,255,.18)' },
+              { w: b, c: 'rgba(255,255,255,.32)' },
+              { w: p, c: '#fff' },
+            ].map((r, i) => (
+              <span
+                key={i}
+                className="absolute left-0 top-1/2 -translate-y-1/2 rounded-full transition-[height] duration-150"
+                style={{ width: `${r.w}%`, height: thick ? 6 : 3, background: r.c, transitionTimingFunction: ease }}
+              />
+            ))}
+            <span
+              className="absolute top-1/2 -ml-[6.5px] -mt-[6.5px] size-[13px] rounded-full bg-white shadow-[0_1px_6px_rgba(0,0,0,.4)] transition-transform duration-150"
+              style={{ left: `${p}%`, transform: `scale(${thick ? 1.25 : 0})`, transitionTimingFunction: ease }}
+            />
+            {thick && (
+              <span
+                className="absolute bottom-[30px] -translate-x-1/2 text-[15px] font-semibold tabular-nums tracking-[-0.01em] [text-shadow:0_1px_10px_rgba(0,0,0,.5)]"
+                style={{ left: `${p}%` }}
+              >
+                {fmt(shownAt)}
+              </span>
+            )}
+          </div>
+          {!compact && <span className="min-w-[52px] text-right text-[13px] font-medium tabular-nums text-white/50">{fmt(duration)}</span>}
+          {!compact && hasSettings && settings && (
+            <button type="button" aria-label="Audio, subtitles and speed" className={cn(ui, 'ml-1.5 grid size-8 place-items-center')} onClick={() => setSheet(true)}>
+              <TuneGlyph />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Settings: one panel, text and a tick. */}
+      {!compact && settings && (
+        <SettingsPanel open={sheet} onClose={() => setSheet(false)} settings={settings} speed={speed} onSpeed={(v) => { if (video) video.playbackRate = v; setSpeed(v); }} />
+      )}
+    </div>
+  );
+}
+
+/** Buttons take taps only while the controls are showing. */
+function cn(ui: boolean, extra = ''): string {
+  return `${ui ? 'pointer-events-auto' : 'pointer-events-none'} outline-none active:scale-[0.94] transition-transform duration-150 ${extra}`;
+}
+
+function SettingsPanel({
+  open,
+  onClose,
+  settings,
+  speed,
+  onSpeed,
+}: {
+  open: boolean;
+  onClose: () => void;
+  settings: ChromeSettings;
+  speed: number;
+  onSpeed: (v: number) => void;
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', esc, true);
+    return () => window.removeEventListener('keydown', esc, true);
+  }, [open, onClose]);
+
+  const Row = ({ label, on, hint, onClick }: { label: string; on: boolean; hint?: string; onClick: () => void }) => (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex w-full items-center justify-between rounded-[10px] px-3.5 py-[11px] text-left text-[14.5px] font-medium transition-colors ${on ? 'bg-white/[0.07]' : 'active:bg-white/[0.05]'}`}
+    >
+      <span className="truncate">{label}</span>
+      {on ? <CheckGlyph /> : hint ? <span className="text-[13px] text-white/45">{hint}</span> : null}
+    </button>
+  );
+  const Head = ({ children }: { children: string }) => <p className="px-3.5 pb-2 pt-1 text-[12px] font-medium text-white/45">{children}</p>;
+
+  const s = settings;
+  return (
+    <>
+      <div aria-hidden className="absolute inset-0 transition-opacity duration-300" style={{ opacity: open ? 1 : 0, pointerEvents: open ? 'auto' : 'none', background: 'rgba(0,0,0,.3)' }} onPointerUp={onClose} />
+      <div
+        role="dialog"
+        aria-label="Audio, subtitles and speed"
+        aria-hidden={!open}
+        className="absolute right-3 top-3 max-h-[calc(100%-24px)] w-[min(300px,calc(100%-24px))] overflow-y-auto rounded-[18px] bg-[rgba(16,17,20,.96)] px-2 py-4 [scrollbar-width:none]"
+        style={{
+          transform: `translateX(${open ? 0 : 340}px)`,
+          opacity: open ? 1 : 0,
+          pointerEvents: open ? 'auto' : 'none',
+          transition: 'transform 280ms cubic-bezier(.2,.8,.2,1), opacity 200ms',
+        }}
+      >
+        {s.audio.length > 1 && (
+          <div className="pb-2.5">
+            <Head>Audio</Head>
+            {s.audio.map((a) => <Row key={a.id} label={a.label} on={a.id === s.audioId} onClick={() => s.onAudio(a.id)} />)}
+          </div>
+        )}
+        {s.subtitles.length > 0 && (
+          <div className="pb-2.5">
+            <Head>Subtitles</Head>
+            <Row label="Off" on={s.subLabel === null} onClick={() => s.onSubtitle(null)} />
+            {s.subtitles.map((l) => <Row key={l} label={l} on={s.subLabel === l} onClick={() => s.onSubtitle(l)} />)}
+          </div>
+        )}
+        {s.levels.length > 1 && (
+          <div className="pb-2.5">
+            <Head>Quality</Head>
+            <Row label="Auto" on={s.levelId === -1} onClick={() => s.onLevel(-1)} />
+            {s.levels.map((l) => <Row key={l.id} label={l.label} on={s.levelId === l.id} onClick={() => s.onLevel(l.id)} />)}
+          </div>
+        )}
+        {s.versions.length > 1 && s.onVersion && (
+          <div className="pb-2.5">
+            <Head>Version</Head>
+            {s.versions.map((v, i) => <Row key={`${v}-${i}`} label={v} on={i === s.versionIndex} onClick={() => s.onVersion?.(i)} />)}
+          </div>
+        )}
+        <div>
+          <Head>Speed</Head>
+          {SPEEDS.map((v) => <Row key={v} label={v === 1 ? 'Normal' : `${v}x`} on={speed === v} onClick={() => onSpeed(v)} />)}
+        </div>
+      </div>
+    </>
+  );
+}

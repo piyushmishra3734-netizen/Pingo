@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import Hls from 'hls.js';
 import { Check, Settings2 } from 'lucide-react';
 
 import { cn } from '@pingo/ui';
 import { clearNowPlaying, showNowPlaying } from '../../native/media-controls.js';
+import { TvPlayerChrome } from './TvPlayerChrome.js';
 import type { StreamEntry, SubtitleOption } from '../sourceProbe.js';
 
 interface TvHlsPlayerProps {
@@ -39,6 +39,10 @@ interface TvHlsPlayerProps {
   preferAudio?: 'hi' | 'en' | 'any';
   /** Where the audio, subtitle and quality button goes. Without one there is no menu (the mini player). */
   slot?: HTMLElement | null;
+  /** One quiet line under the title, e.g. "2010 · Hindi". */
+  meta?: string | undefined;
+  /** What it is about, for the paused screen. */
+  about?: string | undefined;
 }
 
 /** Where a stream stopped when it gave up, so the next server picks up there. */
@@ -85,6 +89,8 @@ export function TvHlsPlayer({
   onEntryChange,
   preferAudio,
   slot,
+  meta,
+  about,
 }: TvHlsPlayerProps) {
   const hlsRef = useRef<Hls | null>(null);
   const preferRef = useRef(preferAudio);
@@ -97,6 +103,8 @@ export function TvHlsPlayer({
   const [subSrc, setSubSrc] = useState<string | null>(null);
   const [subBusy, setSubBusy] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  /** The same element, as state, so the controls re-render once it exists. */
+  const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
   const failRef = useRef(onFail);
   const playingRef = useRef(onPlaying);
   const [error, setError] = useState<string | null>(null);
@@ -564,8 +572,10 @@ export function TvHlsPlayer({
   return (
     <div className="relative h-full w-full bg-black">
       <video
-        ref={videoRef}
-        controls
+        ref={(el) => {
+          videoRef.current = el;
+          setVideoEl(el);
+        }}
         playsInline
         autoPlay
         muted
@@ -578,31 +588,37 @@ export function TvHlsPlayer({
         {subSrc && <track key={subSrc} kind="subtitles" src={subSrc} label={subLabel ?? 'Subtitles'} default />}
       </video>
 
-      {slot &&
-        createPortal(
-          <TrackMenu
-            audio={audioTracks}
-            audioId={audioId}
-            onAudio={(id) => {
-              if (hlsRef.current) hlsRef.current.audioTrack = id;
-              setAudioId(id);
-            }}
-            subtitles={subtitles}
-            subLabel={subLabel}
-            subBusy={subBusy}
-            onSubtitle={setSubLabel}
-            levels={levels}
-            levelId={levelId}
-            onLevel={(id) => {
-              if (hlsRef.current) hlsRef.current.currentLevel = id;
-              setLevelId(id);
-            }}
-            entries={entries}
-            entryIndex={entryIndex}
-            onEntry={onEntryChange}
-          />,
-          slot,
-        )}
+      {/*
+        PINGO TV's own controls instead of the browser's. The full player gets
+        everything; the small one over a chat gets play / pause and the line.
+      */}
+      <TvPlayerChrome
+        video={videoEl}
+        title={title}
+        meta={meta}
+        about={about}
+        compact={!slot}
+        settings={{
+          audio: audioTracks,
+          audioId,
+          onAudio: (id) => {
+            if (hlsRef.current) hlsRef.current.audioTrack = id;
+            setAudioId(id);
+          },
+          subtitles: subtitles.map((sub) => sub.label),
+          subLabel,
+          onSubtitle: setSubLabel,
+          levels,
+          levelId,
+          onLevel: (id) => {
+            if (hlsRef.current) hlsRef.current.currentLevel = id;
+            setLevelId(id);
+          },
+          versions: entries.map((entry) => [entry.label, entry.quality].filter(Boolean).join(' · ')),
+          versionIndex: entryIndex,
+          onVersion: onEntryChange,
+        }}
+      />
 
       {error && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/80 px-6">
