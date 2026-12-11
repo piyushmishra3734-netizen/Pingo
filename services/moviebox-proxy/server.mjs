@@ -28,6 +28,18 @@ import { Readable } from 'node:stream';
 const PORT = Number(process.env.PORT || 10000);
 const TMDB_TOKEN = (process.env.TMDB_TOKEN || process.env.TMDB_API_KEY || '').trim();
 
+/*
+ * The title lookup can go through Supabase's `tmdb` function instead of
+ * holding the TMDB token here. That function already has the secret, and its
+ * answer is a few kilobytes — the film's bytes are what this service exists to
+ * move off Supabase, not the metadata.
+ */
+const SUPABASE_URL = (process.env.SUPABASE_URL || 'https://gpijpmepzowwhvgkriqu.supabase.co').replace(/\/+$/, '');
+const SUPABASE_ANON_KEY = (
+  process.env.SUPABASE_ANON_KEY ||
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdwaWpwbWVwem93d2h2Z2tyaXF1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg4NTAwNzIsImV4cCI6MjEwNDQyNjA3Mn0.GcgRHHIalzDUyLpXzJS-FW6ocq1w8FMrgFSoqxaVIYs'
+).trim();
+
 const TMDB_BASE = 'https://api.themoviedb.org/3';
 const MOVIEBOX_API = 'https://h5-api.aoneroom.com/wefeed-h5api-bff';
 const MOVIEBOX_HOST = 'moviebox.ph';
@@ -65,17 +77,40 @@ async function withTimeout(work, ms) {
 }
 
 /** The title to search MovieBox by, and the IMDb id the fallback can use. */
-async function tmdbDetails(type, id, token) {
-  const isJwt = token.length > 40;
-  const url = new URL(`${TMDB_BASE}/${type}/${id}`);
+async function tmdbDetails(type, id) {
+  if (TMDB_TOKEN) {
+    const isJwt = TMDB_TOKEN.length > 40;
+    const url = new URL(`${TMDB_BASE}/${type}/${id}`);
+    url.searchParams.set('append_to_response', 'external_ids');
+    url.searchParams.set('language', 'en-US');
+    if (!isJwt) url.searchParams.set('api_key', TMDB_TOKEN);
+
+    const response = await withTimeout(
+      (signal) =>
+        fetch(url.toString(), {
+          headers: { accept: 'application/json', ...(isJwt ? { authorization: `Bearer ${TMDB_TOKEN}` } : {}) },
+          signal,
+        }),
+      12000,
+    );
+    if (!response?.ok) return null;
+    return response.json();
+  }
+
+  // No token here: ask Supabase's `tmdb` function, which has it.
+  const url = new URL(`${SUPABASE_URL}/functions/v1/tmdb`);
+  url.searchParams.set('endpoint', `/${type}/${id}`);
   url.searchParams.set('append_to_response', 'external_ids');
   url.searchParams.set('language', 'en-US');
-  if (!isJwt) url.searchParams.set('api_key', token);
 
   const response = await withTimeout(
     (signal) =>
       fetch(url.toString(), {
-        headers: { accept: 'application/json', ...(isJwt ? { authorization: `Bearer ${token}` } : {}) },
+        headers: {
+          accept: 'application/json',
+          apikey: SUPABASE_ANON_KEY,
+          authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        },
         signal,
       }),
     12000,
@@ -317,9 +352,8 @@ const server = createServer(async (req, res) => {
   const episode = Math.max(1, Number(url.searchParams.get('episode') ?? 1) || 1);
 
   if (!/^\d+$/.test(tmdbId)) return json(res, { error: 'tmdb_id is required' }, 400);
-  if (!TMDB_TOKEN) return json(res, { error: 'TMDB_TOKEN is not set' }, 503);
 
-  const details = await tmdbDetails(type, tmdbId, TMDB_TOKEN);
+  const details = await tmdbDetails(type, tmdbId);
   const title = details?.title || details?.name || details?.original_title || details?.original_name || '';
   if (!title) return json(res, { error: 'title not found' }, 404);
 
