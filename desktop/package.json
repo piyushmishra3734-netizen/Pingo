@@ -10,6 +10,9 @@
     "start": "electron .",
     "dist": "electron-builder --win nsis --publish never"
   },
+  "dependencies": {
+    "undici": "^7.30.0"
+  },
   "devDependencies": {
     "electron": "44.4.5",
     "electron-builder": "26.15.3"
@@ -18,7 +21,7 @@
     "appId": "chat.pingo.desktop",
     "productName": "PINGO",
     "copyright": "PINGO",
-    "files": ["main.cjs", "preload.cjs", "moviebox-proxy.mjs", "build/icon.png"],
+    "files": ["main.cjs", "preload.cjs", "moviebox-proxy.mjs", "build/icon.png", "node_modules/undici/**/*"],
     "directories": { "output": "dist" },
     "protocols": [{ "name": "PINGO", "schemes": ["pingo"] }],
     "win": { "target": "nsis", "icon": "build/icon.png" },
