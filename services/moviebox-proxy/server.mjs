@@ -339,6 +339,32 @@ const server = createServer(async (req, res) => {
 
   if (url.pathname === '/health') return json(res, { ok: true });
 
+  /*
+   * A one-request diagnosis: what IP this service egresses from, and what the
+   * CDN answers that IP. The CDN blocks some ranges with 426, and this is how
+   * that is told apart from a bad URL.
+   */
+  if (url.pathname === '/debug') {
+    const ip = await withTimeout(
+      (signal) => fetch('https://api.ipify.org?format=json', { signal }).then((r) => r.json()),
+      8000,
+    );
+    const probe = (url.searchParams.get('u') ?? '').trim();
+    let cdn = null;
+    if (probe) {
+      const response = await withTimeout(
+        (signal) =>
+          fetch(probe, {
+            headers: { 'user-agent': UA, referer: url.searchParams.get('r') ?? '' },
+            signal,
+          }),
+        12000,
+      );
+      cdn = response ? { status: response.status, type: response.headers.get('content-type') } : null;
+    }
+    return json(res, { ip, cdn });
+  }
+
   if (url.pathname === '/stream') {
     const target = (url.searchParams.get('u') ?? '').trim();
     const referer = (url.searchParams.get('r') ?? '').trim();
