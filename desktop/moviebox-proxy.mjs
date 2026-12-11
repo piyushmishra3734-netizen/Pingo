@@ -22,6 +22,7 @@
 
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
+import { Agent } from 'undici';
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
 const MOVIEBOX_API = 'https://h5-api.aoneroom.com/wefeed-h5api-bff';
@@ -40,6 +41,48 @@ const CORS = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, range',
   'Access-Control-Expose-Headers': 'content-length, content-range, accept-ranges',
 };
+
+/*
+ * DNS-over-HTTPS, because Jio and Airtel answer the CDN's hostname with a
+ * block page.
+ *
+ * The lookup goes to Cloudflare (1.1.1.1) and Google (8.8.8.8) by literal IP,
+ * so it needs no DNS of its own and cannot be blocked by the same resolver
+ * that is blocking the CDN. undici keeps the real hostname for the Host header
+ * and SNI, so the CDN still sees the name it expects.
+ */
+async function dohLookup(hostname) {
+  const endpoints = [
+    `https://1.1.1.1/dns-query?name=${encodeURIComponent(hostname)}&type=A`,
+    `https://8.8.8.8/resolve?name=${encodeURIComponent(hostname)}&type=A`,
+  ];
+  for (const endpoint of endpoints) {
+    try {
+      const response = await fetch(endpoint, { headers: { accept: 'application/dns-json' } });
+      if (!response.ok) continue;
+      const body = await response.json();
+      const ips = (body.Answer ?? []).filter((answer) => answer.type === 1).map((answer) => answer.data);
+      if (ips.length) return ips;
+    } catch {
+      // Try the next endpoint.
+    }
+  }
+  return [];
+}
+
+const dispatcher = new Agent({
+  connect: {
+    lookup(hostname, _options, callback) {
+      dohLookup(hostname)
+        .then((ips) => {
+          if (!ips.length) return callback(new Error(`no address for ${hostname}`));
+          // undici wants the `all: true` shape: an array of { address, family }.
+          callback(null, ips.map((address) => ({ address, family: 4 })));
+        })
+        .catch((error) => callback(error));
+    },
+  },
+});
 
 const json = (res, body, status = 200) => {
   res.writeHead(status, { ...CORS, 'Content-Type': 'application/json' });
@@ -73,6 +116,7 @@ async function tmdbDetails(type, id) {
           authorization: `Bearer ${SUPABASE_ANON_KEY}`,
         },
         signal,
+        dispatcher,
       }),
     12000,
   );
@@ -93,6 +137,7 @@ async function guestToken() {
           accept: 'application/json',
         },
         signal,
+        dispatcher,
       }),
     12000,
   );
@@ -123,6 +168,7 @@ async function search(keyword, bearer) {
         },
         body: JSON.stringify({ keyword, page: 1, perPage: 20, subjectType: 0 }),
         signal,
+        dispatcher,
       }),
     12000,
   );
@@ -206,6 +252,7 @@ async function playCheck(sid, dp, se, ep, bearer) {
           authorization: `Bearer ${bearer}`,
         },
         signal,
+        dispatcher,
       }),
     10000,
   );
@@ -226,6 +273,7 @@ async function playCheck(sid, dp, se, ep, bearer) {
           authorization: `Bearer ${bearer}`,
         },
         signal,
+        dispatcher,
       }),
     12000,
   );
@@ -256,6 +304,7 @@ async function proxyStream(req, res, target, referer) {
       ...(referer ? { referer } : {}),
       ...(range ? { range } : {}),
     },
+    dispatcher,
   });
   if (upstream.status >= 400) return json(res, { error: `upstream ${upstream.status}` }, 502);
 
