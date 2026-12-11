@@ -28,7 +28,6 @@ import { pushBackHandler } from '../../native/back-stack.js';
 import { TvFindingScreen } from './TvFindingScreen.js';
 import { TvSourceMenu } from './TvSourceMenu.js';
 import { TvShareSheet } from './TvShareSheet.js';
-import { TvRotateHint } from './TvRotateHint.js';
 import { enterImmersive, exitImmersive, isHandheld } from '../immersive.js';
 import { warmOrigin } from '../warm.js';
 import {
@@ -128,6 +127,9 @@ const FRAMEXTV_SITE = 'https://framextv.xyz';
  *   vidrock   movies only. A TV episode sat on "Loading..." past 20s in
  *             testing, so it is last and the fallback walks past it
  */
+/** The only message still shown over the picture. */
+const BACK_TO_EXIT = 'Press back again to exit';
+
 export const STREAM_PROVIDERS: StreamProvider[] = [
   /*
    * The Hindi source, and the only one here that is a library rather than an
@@ -629,7 +631,6 @@ export function TvStreamPlayer({
   /** Where the own player's audio, subtitle and quality button is drawn. */
   const [trackSlot, setTrackSlot] = useState<HTMLElement | null>(null);
   const [autoFallback, setAutoFallback] = useState<boolean>(true);
-  const [countdown, setCountdown] = useState<number | null>(null);
   /** Set when no source would play here, so the viewer is offered the real site. */
   const [showExternal, setShowExternal] = useState<boolean>(false);
   /** False until the picture is actually moving — the "finding" screen lasts that long. */
@@ -1080,8 +1081,6 @@ export function TvStreamPlayer({
 
   /* -- 2. A frame that never loads is left after the grace period ---------- */
   useEffect(() => {
-    setCountdown(null);
-
     if (!autoFallback || claimedRef.current || holdFrame) return;
     if (nextProvider && autoVisitedRef.current.has(nextProvider.id)) return;
 
@@ -1115,17 +1114,11 @@ export function TvStreamPlayer({
 
     const claim = () => {
       claimedRef.current = true;
-      setCountdown(null);
     };
 
     window.addEventListener('blur', claim);
     window.addEventListener('pointerdown', claim, true);
     window.addEventListener('keydown', claim, true);
-
-    setCountdown(Math.round(GRACE_MS / 1000));
-    const tick = setInterval(() => {
-      setCountdown((left) => (left === null ? null : Math.max(0, left - 1)));
-    }, 1000);
 
     const jump = setTimeout(() => {
       if (claimedRef.current) return;
@@ -1138,10 +1131,7 @@ export function TvStreamPlayer({
        * at all. A source that renders and then shows nothing is left to the
        * viewer, who has the Next Source button.
        */
-      if (loadedRef.current) {
-        setCountdown(null);
-        return;
-      }
+      if (loadedRef.current) return;
 
       if (nextProvider) {
         autoVisitedRef.current.add(nextProvider.id);
@@ -1159,7 +1149,6 @@ export function TvStreamPlayer({
     }, GRACE_MS);
 
     return () => {
-      clearInterval(tick);
       clearTimeout(jump);
       window.removeEventListener('blur', claim);
       window.removeEventListener('pointerdown', claim, true);
@@ -1179,15 +1168,6 @@ export function TvStreamPlayer({
     holdFrame,
     confirmedPage,
   ]);
-
-  // Reaching the end of the lineup means the fallback did its job; the next
-  // viewer interaction records whatever they settled on.
-  const keepThisOne = () => {
-    claimedRef.current = true;
-    setCountdown(null);
-    rememberChoice(provider.id);
-    notify(`Keeping ${provider.name}`, 1800);
-  };
 
   // A resolved playlist that dies is the same situation as a resolver that
   // A playlist that answered but will not play is the same as one that did not
@@ -1353,9 +1333,7 @@ export function TvStreamPlayer({
   /*
    * -- Sideways is full screen, on a phone --------------------------------------
    *
-   * Once the film is really playing on a phone held upright, a hint shows how
-   * to turn it (tapping the hint goes full screen and sideways at once). Turned
-   * sideways, the player is only the film: its bar, the panels under it and the
+   * Turned sideways, the player is only the film: its bar, the panels under it and the
    * phone's own status and back / home bars all go (immersive.ts). Back, or
    * turning upright again, brings them back.
    *
@@ -1388,23 +1366,6 @@ export function TvStreamPlayer({
   // Leaving the player always gives the phone its bars and rotation back.
   useEffect(() => () => void exitImmersive(), []);
 
-  const [rotateHint, setRotateHint] = useState<boolean>(false);
-  const hintShownRef = useRef<boolean>(false);
-  useEffect(() => {
-    if (mini || !handheld || landscape || !settled || !playing || hintShownRef.current) return;
-    hintShownRef.current = true;
-    setRotateHint(true);
-  }, [mini, handheld, landscape, settled, playing]);
-  // Turned sideways: the hint has done its job. (It times itself out otherwise.)
-  useEffect(() => {
-    if (landscape) setRotateHint(false);
-  }, [landscape]);
-  const closeRotateHint = useCallback(() => setRotateHint(false), []);
-  const goSideways = useCallback(() => {
-    setRotateHint(false);
-    setStepOut(false);
-    void enterImmersive(rootRef.current, true);
-  }, []);
 
   /*
    * -- Full screen, on a computer ---------------------------------------------
@@ -1581,7 +1542,7 @@ export function TvStreamPlayer({
       }
       if (Date.now() < armedUntil) return false;
       armedUntil = Date.now() + 2500;
-      notify('Press back again to exit', 2500);
+      notify(BACK_TO_EXIT, 2500);
       return true;
     };
     const onPop = () => {
@@ -1822,47 +1783,17 @@ export function TvStreamPlayer({
                 immersive || cinema ? 'h-full flex-1' : mini ? 'aspect-video flex-1 lg:aspect-auto' : 'aspect-video flex-none lg:aspect-auto lg:flex-1',
               )}
             >
-              {rotateHint && !mini && !immersive && <TvRotateHint onTap={goSideways} onClose={closeRotateHint} />}
-              {/* Notification Toast */}
-              {notification && !mini && (
-                <div className="absolute left-3 top-3 z-30 flex max-w-[calc(100%-9.5rem)] items-center gap-2 rounded-xl bg-black/85 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-md border border-white/20 shadow-xl animate-fadeIn">
-                  <Zap className="size-3.5 text-brand" />
-                  <span>{notification}</span>
+              {/*
+                No pop-ups over the picture. Source switches happen quietly; the
+                one line still shown is the answer to a press of Back.
+              */}
+              {notification === BACK_TO_EXIT && !mini && (
+                <div className="pointer-events-none absolute inset-x-0 bottom-6 z-30 flex justify-center animate-fadeIn">
+                  <span className="rounded-full bg-black/70 px-4 py-2 text-[13px] font-medium text-white">{notification}</span>
                 </div>
               )}
 
-              {/* Fallback countdown: honest about what is about to happen */}
-              {!mini && countdown !== null && countdown > 0 && nextProvider && autoFallback && (
-                <div className="absolute bottom-3 left-3 right-3 sm:left-auto sm:right-4 z-20 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-[#12141c]/90 px-3 py-2.5 backdrop-blur-xl border border-white/10 shadow-2xl">
-                  <div className="flex items-center gap-2 text-xs text-white">
-                    <AlertCircle className="size-4 text-amber-400 shrink-0" />
-                    <span>
-                      Not starting? Trying <strong>{nextProvider.name}</strong> in {countdown}s
-                    </span>
-                  </div>
-                  <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
-                    <button
-                      type="button"
-                      onClick={keepThisOne}
-                      className="rounded-lg bg-brand px-3 py-1 text-xs font-bold text-on-brand shadow-sm transition-transform active:scale-95"
-                    >
-                      It&apos;s playing, keep this
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        judgeLeaving();
-                        autoVisitedRef.current.add(nextProvider.id);
-                        selectSource(nextProvider.id, true);
-                        notify(`Switched to ${nextProvider.name}`);
-                      }}
-                      className="rounded-lg bg-white/10 px-2 py-1 text-xs text-text-secondary hover:text-white"
-                    >
-                      Switch now
-                    </button>
-                  </div>
-                </div>
-              )}
+              {/* The fallback still moves on from a frame that never loads; it just does not announce it. */}
 
               {/* No source would play here: hand over the provider's own page */}
               {mini && showExternal && (
@@ -2091,27 +2022,6 @@ export function TvStreamPlayer({
                 </div>
               )}
 
-              {/* "Not playing? Change the source": points at the Source menu right above it. */}
-              {!mini && hintOpen && !showExternal && (
-                <div role="status" className={cn('absolute z-30 w-[min(17rem,calc(100%-1.5rem))] animate-fadeIn', cinema ? 'top-[7.4rem]' : 'top-[3.4rem]', cinema && panel ? 'right-[calc(min(390px,100%)+0.75rem)]' : 'right-3')}>
-                  <span aria-hidden className="absolute -top-1.5 right-6 size-3 rotate-45 rounded-[2px] bg-white" />
-                  <div className="relative flex items-start gap-2.5 rounded-xl bg-white px-3.5 py-3 text-[#111] shadow-2xl">
-                    <RefreshCw className="mt-0.5 size-4 shrink-0 text-brand" />
-                    <p className="text-[12.5px] leading-snug">
-                      <strong className="font-bold">Not playing?</strong> Pick another server from{' '}
-                      <strong className="font-bold">Source</strong> above.
-                    </p>
-                    <button
-                      type="button"
-                      aria-label="Got it"
-                      onClick={() => setHintOpen(false)}
-                      className="-mr-1 -mt-1 grid size-6 shrink-0 place-items-center rounded-full text-black/50 hover:bg-black/5 hover:text-black"
-                    >
-                      <X className="size-3.5" />
-                    </button>
-                  </div>
-                </div>
-              )}
 
               {/* The corner of the picture: chat (full screen only), audio and subtitles (own player only), then the source. */}
               {!mini && (
