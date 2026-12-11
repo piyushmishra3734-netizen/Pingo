@@ -1366,3 +1366,7 @@ video {
 .lock-shake { animation: lock-shake 380ms ease-in-out; }
 @media (prefers-reduced-motion: reduce) { .lock-shake { animation: none; } }
 
+
+/* ---- PINGO TV: the starting screen ------------------------------------------ */
+@keyframes tv-drift { from { transform: scale(1); } to { transform: scale(1.07); } }
+@keyframes tv-line { from { left: -40%; } to { left: 100%; } }

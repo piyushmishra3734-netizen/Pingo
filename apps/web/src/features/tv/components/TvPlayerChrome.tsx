@@ -17,7 +17,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  *
  * - A tap shows or hides it; while the film plays it hides itself after 3 s.
  * - Double tap on the left or right third goes back or forward 10 s, with a
- *   soft light on that side and a short vibration.
+ *   soft light on that side and a short vibration; more taps add 10 s each.
+ * - Hold anywhere: 2x until let go.
+ * - Swipe up or down: brightness on the left half (the picture's own, not the
+ *   phone's), volume on the right. Pinch: fill the screen or fit it.
  * - Touching the line makes it thicker and shows the time above the finger;
  *   the middle glyphs step aside so the eye is on the time.
  * - Paused for a few seconds, the picture dims and the title and what it is
@@ -115,6 +118,24 @@ function TuneGlyph() {
   );
 }
 
+function SunGlyph() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" />
+    </svg>
+  );
+}
+
+function VolumeGlyph({ muted }: { muted: boolean }) {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="#fff" stroke="none" />
+      {muted ? <path d="M16 9.5l5 5M21 9.5l-5 5" /> : <path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" />}
+    </svg>
+  );
+}
+
 function CheckGlyph() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -151,7 +172,15 @@ export function TvPlayerChrome({
   const [shown, setShown] = useState(true);
   const [sheet, setSheet] = useState(false);
   const [scrub, setScrub] = useState<number | null>(null);
-  const [jump, setJump] = useState<'back' | 'fwd' | null>(null);
+  /** The side a double tap jumped, and how far all the taps in that run have gone. */
+  const [jump, setJump] = useState<{ side: 'back' | 'fwd'; total: number } | null>(null);
+  /** Held down: playing at 2x until let go. */
+  const [fast, setFast] = useState(false);
+  /** A swipe on the left (brightness) or right (volume), and where it is. */
+  const [level, setLevel] = useState<{ kind: 'bright' | 'vol'; v: number } | null>(null);
+  /** A pinch: the film fills the screen, or fits it. */
+  const [fit, setFit] = useState<'contain' | 'cover'>('contain');
+  const [fitNote, setFitNote] = useState(false);
   const [info, setInfo] = useState(false);
   const [speed, setSpeed] = useState(1);
 
@@ -159,6 +188,21 @@ export function TvPlayerChrome({
   const tapTimer = useRef<number | undefined>(undefined);
   const jumpTimer = useRef<number | undefined>(undefined);
   const lastTap = useRef<{ t: number; x: number } | null>(null);
+  const seekRun = useRef<{ side: 'back' | 'fwd'; until: number; total: number } | null>(null);
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const gesture = useRef<{ sx: number; sy: number; mode: 'none' | 'hold' | 'swipe' | 'pinch'; base: number; dist: number; side: 'bright' | 'vol' }>({
+    sx: 0,
+    sy: 0,
+    mode: 'none',
+    base: 0,
+    dist: 0,
+    side: 'vol',
+  });
+  const holdTimer = useRef<number | undefined>(undefined);
+  const levelTimer = useRef<number | undefined>(undefined);
+  const fitTimer = useRef<number | undefined>(undefined);
+  const bright = useRef(1);
+  const rateBeforeFast = useRef(1);
   const trackRef = useRef<HTMLDivElement>(null);
 
   /* What the element is doing. */
@@ -210,9 +254,19 @@ export function TvPlayerChrome({
     () => () => {
       window.clearTimeout(tapTimer.current);
       window.clearTimeout(jumpTimer.current);
+      window.clearTimeout(holdTimer.current);
+      window.clearTimeout(levelTimer.current);
+      window.clearTimeout(fitTimer.current);
     },
     [],
   );
+
+  /* Brightness is the picture's own, so it goes with this player and never touches the phone's setting. */
+  useEffect(() => {
+    if (!video) return;
+    video.style.objectFit = fit;
+    video.style.transition = 'filter 120ms linear';
+  }, [video, fit]);
 
   const wake = () => {
     if (video && video.muted) video.muted = false;
@@ -236,10 +290,10 @@ export function TvPlayerChrome({
     [video],
   );
 
-  const flash = (side: 'back' | 'fwd') => {
-    setJump(side);
+  const flash = (side: 'back' | 'fwd', total = 10) => {
+    setJump({ side, total });
     window.clearTimeout(jumpTimer.current);
-    jumpTimer.current = window.setTimeout(() => setJump(null), 650);
+    jumpTimer.current = window.setTimeout(() => setJump(null), 700);
   };
 
   /* Keyboard, for a computer. */
@@ -266,9 +320,117 @@ export function TvPlayerChrome({
     return () => window.removeEventListener('keydown', onKey);
   }, [compact, toggle, seekBy, poke]);
 
-  /* A tap shows or hides; two quick taps on a side jump 10 s. */
-  const onSurface = (e: React.PointerEvent<HTMLDivElement>) => {
+  /*
+   * The surface: what a finger does on the picture.
+   *
+   * - tap: show or hide the controls
+   * - two quick taps on a side: 10 s that way; every further tap on the same
+   *   side while the light is up adds another 10 s
+   * - hold: 2x until let go
+   * - swipe up or down: brightness on the left half, volume on the right
+   * - pinch: fill the screen, or fit it
+   */
+  const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const g = gesture.current;
+    if (pointers.current.size === 2) {
+      window.clearTimeout(holdTimer.current);
+      const [p1, p2] = [...pointers.current.values()];
+      g.mode = 'pinch';
+      g.dist = Math.hypot(p1!.x - p2!.x, p1!.y - p2!.y);
+      return;
+    }
+    g.sx = e.clientX;
+    g.sy = e.clientY;
+    g.mode = 'none';
+    window.clearTimeout(holdTimer.current);
+    if (compact || !video || video.paused || sheet || info) return;
+    holdTimer.current = window.setTimeout(() => {
+      if (gesture.current.mode !== 'none' || !video) return;
+      gesture.current.mode = 'hold';
+      rateBeforeFast.current = video.playbackRate;
+      video.playbackRate = 2;
+      setFast(true);
+      setShown(false);
+      buzz();
+    }, 450);
+  };
+
+  const onMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pointers.current.has(e.pointerId)) return;
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const g = gesture.current;
+    if (g.mode === 'pinch' && pointers.current.size === 2) {
+      const [p1, p2] = [...pointers.current.values()];
+      const ratio = Math.hypot(p1!.x - p2!.x, p1!.y - p2!.y) / (g.dist || 1);
+      const next = ratio > 1.15 ? 'cover' : ratio < 0.87 ? 'contain' : null;
+      if (next && next !== fit) {
+        setFit(next);
+        setFitNote(true);
+        window.clearTimeout(fitTimer.current);
+        fitTimer.current = window.setTimeout(() => setFitNote(false), 900);
+        buzz();
+      }
+      return;
+    }
+    if (compact || !video) return;
+    const dx = e.clientX - g.sx;
+    const dy = e.clientY - g.sy;
+    if (g.mode === 'none') {
+      if (Math.hypot(dx, dy) > 10) window.clearTimeout(holdTimer.current);
+      if (e.pointerType === 'mouse' || Math.abs(dy) < 14 || Math.abs(dy) < Math.abs(dx) * 1.4) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      g.mode = 'swipe';
+      g.side = g.sx - rect.left < rect.width / 2 ? 'bright' : 'vol';
+      g.base = g.side === 'bright' ? bright.current : video.muted ? 0 : video.volume;
+    }
+    if (g.mode !== 'swipe') return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const v = Math.max(g.side === 'bright' ? 0.2 : 0, Math.min(1, g.base - dy / (rect.height * 0.8)));
+    if (g.side === 'bright') {
+      bright.current = v;
+      video.style.filter = v < 0.999 ? `brightness(${v.toFixed(3)})` : '';
+    } else {
+      video.volume = v;
+      video.muted = v === 0;
+    }
+    setLevel({ kind: g.side, v });
+    window.clearTimeout(levelTimer.current);
+  };
+
+  const onUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pointers.current.has(e.pointerId)) return;
+    pointers.current.delete(e.pointerId);
+    window.clearTimeout(holdTimer.current);
+    const g = gesture.current;
+    if (g.mode === 'pinch') {
+      if (pointers.current.size === 0) g.mode = 'none';
+      return;
+    }
+    if (g.mode === 'hold') {
+      if (video) video.playbackRate = rateBeforeFast.current;
+      setFast(false);
+      g.mode = 'none';
+      return;
+    }
+    if (g.mode === 'swipe') {
+      levelTimer.current = window.setTimeout(() => setLevel(null), 700);
+      g.mode = 'none';
+      return;
+    }
+    tap(e);
+  };
+
+  const onCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    pointers.current.delete(e.pointerId);
+    window.clearTimeout(holdTimer.current);
+    if (gesture.current.mode === 'hold' && video) video.playbackRate = rateBeforeFast.current;
+    setFast(false);
+    gesture.current.mode = 'none';
+  };
+
+  const tap = (e: React.PointerEvent<HTMLDivElement>) => {
     wake();
     if (sheet) {
       setSheet(false);
@@ -281,14 +443,29 @@ export function TvPlayerChrome({
     }
     const rect = e.currentTarget.getBoundingClientRect();
     const x = (e.clientX - rect.left) / rect.width;
+    const side: 'back' | 'fwd' = x > 0.5 ? 'fwd' : 'back';
+    const edge = x < 0.38 || x > 0.62;
     const now = performance.now();
+
+    // Still inside a run of jumps on this side: every tap is another 10 s.
+    const run = seekRun.current;
+    if (!compact && run && now < run.until && edge && run.side === side) {
+      window.clearTimeout(tapTimer.current);
+      run.total += 10;
+      run.until = now + 700;
+      seekBy(side === 'fwd' ? 10 : -10);
+      flash(side, run.total);
+      buzz();
+      return;
+    }
+
     const prev = lastTap.current;
     lastTap.current = { t: now, x };
-    if (!compact && prev && now - prev.t < 280 && (x < 0.38 || x > 0.62) && Math.abs(prev.x - x) < 0.2) {
+    if (!compact && prev && now - prev.t < 280 && edge && Math.abs(prev.x - x) < 0.2) {
       window.clearTimeout(tapTimer.current);
-      const fwd = x > 0.5;
-      seekBy(fwd ? 10 : -10);
-      flash(fwd ? 'fwd' : 'back');
+      seekBy(side === 'fwd' ? 10 : -10);
+      seekRun.current = { side, until: now + 700, total: 10 };
+      flash(side, 10);
       buzz();
       lastTap.current = null;
       return;
@@ -337,7 +514,14 @@ export function TvPlayerChrome({
   return (
     <div className="absolute inset-0 z-[5] select-none overflow-hidden text-white" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
       {/* The surface: taps and double taps. */}
-      <div className="absolute inset-0" onPointerUp={onSurface} />
+      <div
+        className="absolute inset-0 touch-none"
+        onPointerDown={onDown}
+        onPointerMove={onMove}
+        onPointerUp={onUp}
+        onPointerCancel={onCancel}
+        onContextMenu={(e) => e.preventDefault()}
+      />
 
       {/* Paused: the picture dims and the title comes up. */}
       <div
@@ -366,16 +550,53 @@ export function TvPlayerChrome({
             className="pointer-events-none absolute inset-y-0 flex w-[42%] items-center justify-center transition-opacity duration-300"
             style={{
               [side === 'back' ? 'left' : 'right']: 0,
-              opacity: jump === side ? 1 : 0,
+              opacity: jump?.side === side ? 1 : 0,
               background: `radial-gradient(ellipse 90% 100% at ${side === 'back' ? '0%' : '100%'} 50%, rgba(255,255,255,.2), rgba(255,255,255,0) 72%)`,
             }}
           >
             <span className="flex flex-col items-center gap-2 text-[15px] font-semibold tracking-[-0.01em] [text-shadow:0_1px_10px_rgba(0,0,0,.4)]">
               <SkipGlyph back={side === 'back'} size={40} />
-              10 seconds
+              <span key={jump?.side === side ? jump.total : 0} className="tabular-nums">
+                {jump?.side === side ? jump.total : 10} seconds
+              </span>
             </span>
           </div>
         ))}
+
+      {/* Held: 2x, said once at the top. */}
+      <div
+        aria-hidden={!fast}
+        className="pointer-events-none absolute left-1/2 top-[clamp(14px,2.4vw,22px)] flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-black/55 px-3.5 py-1.5 text-[13px] font-semibold tracking-[-0.01em] transition-[opacity,transform] duration-200"
+        style={{ opacity: fast ? 1 : 0, transform: `translate(-50%, ${fast ? 0 : -6}px)` }}
+      >
+        2x
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden>
+          <path d="M1 1.5v9l6-4.5zM8.5 1.5v9l6-4.5z" fill="#fff" />
+        </svg>
+      </div>
+
+      {/* A swipe: one thin line on that side, filling as it goes. */}
+      {!compact && (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute top-1/2 flex -translate-y-1/2 flex-col items-center gap-2.5 transition-opacity duration-200"
+          style={{ [level?.kind === 'bright' ? 'left' : 'right']: '7%', opacity: level ? 1 : 0 }}
+        >
+          <span className="relative h-[120px] w-1 overflow-hidden rounded-full bg-white/25">
+            <span className="absolute inset-x-0 bottom-0 rounded-full bg-white" style={{ height: `${Math.round((level?.v ?? 0) * 100)}%` }} />
+          </span>
+          {level?.kind === 'bright' ? <SunGlyph /> : <VolumeGlyph muted={(level?.v ?? 1) === 0} />}
+        </div>
+      )}
+
+      {/* A pinch: said quietly in the middle. */}
+      <p
+        aria-hidden
+        className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-[14px] font-semibold tracking-[-0.01em] transition-opacity duration-200 [text-shadow:0_1px_10px_rgba(0,0,0,.5)]"
+        style={{ opacity: fitNote ? 1 : 0 }}
+      >
+        {fit === 'cover' ? 'Filled to screen' : 'Fit to screen'}
+      </p>
 
       {/* Waiting for bytes: a quiet ring, only when nothing else is in the middle. */}
       {waiting && playing && !ui && (
@@ -388,15 +609,18 @@ export function TvPlayerChrome({
         <div className="absolute inset-x-0 bottom-0 h-[170px] bg-[linear-gradient(0deg,rgba(0,0,0,.72),rgba(0,0,0,0))]" />
 
         {!compact && (
-          <div className="absolute left-[clamp(16px,3vw,28px)] top-[clamp(14px,2.4vw,22px)] max-w-[60%]">
+          <div
+            className="absolute left-[clamp(16px,3vw,28px)] top-[clamp(14px,2.4vw,22px)] max-w-[60%] transition-transform duration-300"
+            style={{ transform: `translateY(${ui ? 0 : -6}px)`, transitionTimingFunction: ease }}
+          >
             <p className="truncate text-[16px] font-semibold leading-tight tracking-[-0.01em]">{title}</p>
             {meta && <p className="mt-[3px] truncate text-[12.5px] text-white/55">{meta}</p>}
           </div>
         )}
 
         <div
-          className="absolute inset-0 flex items-center justify-center transition-opacity duration-150"
-          style={{ gap: compact ? 0 : 'clamp(48px, 10vw, 92px)', opacity: thick ? 0 : 1 }}
+          className="absolute inset-0 flex items-center justify-center transition-[opacity,transform] duration-300"
+          style={{ gap: compact ? 0 : 'clamp(48px, 10vw, 92px)', opacity: thick ? 0 : 1, transform: `scale(${ui ? 1 : 0.94})`, transitionTimingFunction: ease }}
         >
           {!compact && (
             <button type="button" aria-label="Back 10 seconds" className={cn(ui)} onClick={() => { seekBy(-10); poke(); buzz(); }}>
@@ -404,7 +628,15 @@ export function TvPlayerChrome({
             </button>
           )}
           <button type="button" aria-label={playing ? 'Pause' : 'Play'} className={cn(ui)} onClick={() => { toggle(); poke(); }}>
-            {playing ? <PauseGlyph size={compact ? 40 : 48} /> : <PlayGlyph size={compact ? 40 : 48} />}
+            <span className="relative grid place-items-center">
+              {/* Both drawn, one shown: the swap is a short scale and fade, not a jump. */}
+              <span className="col-start-1 row-start-1 transition-[opacity,transform] duration-200" style={{ opacity: playing ? 1 : 0, transform: `scale(${playing ? 1 : 0.7})`, transitionTimingFunction: ease }}>
+                <PauseGlyph size={compact ? 40 : 48} />
+              </span>
+              <span className="col-start-1 row-start-1 transition-[opacity,transform] duration-200" style={{ opacity: playing ? 0 : 1, transform: `scale(${playing ? 0.7 : 1})`, transitionTimingFunction: ease }}>
+                <PlayGlyph size={compact ? 40 : 48} />
+              </span>
+            </span>
           </button>
           {!compact && (
             <button type="button" aria-label="Forward 10 seconds" className={cn(ui)} onClick={() => { seekBy(10); poke(); buzz(); }}>
@@ -413,7 +645,10 @@ export function TvPlayerChrome({
           )}
         </div>
 
-        <div className="absolute inset-x-[clamp(16px,3vw,28px)] bottom-[clamp(10px,2vw,20px)] flex items-center gap-4">
+        <div
+          className="absolute inset-x-[clamp(16px,3vw,28px)] bottom-[clamp(10px,2vw,20px)] flex items-center gap-4 transition-transform duration-300"
+          style={{ transform: `translateY(${ui ? 0 : 6}px)`, transitionTimingFunction: ease }}
+        >
           {!compact && <span className="min-w-[52px] text-[13px] font-medium tabular-nums text-white/90">{fmt(shownAt)}</span>}
           <div
             ref={trackRef}

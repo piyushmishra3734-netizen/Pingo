@@ -26,6 +26,7 @@ import { TvLogo } from './TvLogo.js';
 import { setPopupGuard } from '../../native/popup-guard.js';
 import { pushBackHandler } from '../../native/back-stack.js';
 import { TvFindingScreen } from './TvFindingScreen.js';
+import { getTmdbBackdropUrl } from '../api/tmdb.js';
 import { TvSourceMenu } from './TvSourceMenu.js';
 import { TvShareSheet } from './TvShareSheet.js';
 import { enterImmersive, exitImmersive, isHandheld } from '../immersive.js';
@@ -1596,6 +1597,32 @@ export function TvStreamPlayer({
     return () => window.clearTimeout(t);
   }, [provider.id, season, episode, reloadKey]);
 
+  /* The starting screen: the film's own picture and name, and a way on if it is slow. */
+  const playerMeta = [
+    (media.release_date || media.first_air_date || '').slice(0, 4),
+    isTv ? `S${season} · E${episode}` : '',
+    provider.isHindi ? 'Hindi' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const finding = (
+    <TvFindingScreen
+      compact={mini}
+      slow={slow}
+      title={title}
+      meta={playerMeta}
+      backdrop={media.backdrop_path ? getTmdbBackdropUrl(media.backdrop_path, 'w1280') : undefined}
+      onNext={
+        nextProvider
+          ? () => {
+              autoVisitedRef.current.add(nextProvider.id);
+              selectSource(nextProvider.id, true);
+            }
+          : undefined
+      }
+    />
+  );
+
   return (
     <div ref={rootRef} className={cn(mini ? 'relative h-full w-full bg-black' : 'fixed inset-0 z-[230] flex bg-black animate-fadeIn')}>
       {/* Main Player Box */}
@@ -1797,10 +1824,8 @@ export function TvStreamPlayer({
 
               {/* No source would play here: hand over the provider's own page */}
               {mini && showExternal && (
-                <div className="absolute inset-0 z-40 grid place-items-center bg-[#090a0f]/95 px-3 text-center">
-                  <p className="text-[11.5px] leading-snug text-white/80">
-                    This one will not start in the small window. Open it full screen to pick another server.
-                  </p>
+                <div className="absolute inset-0 z-40 grid place-items-center bg-black/90 px-4 text-center">
+                  <p className="text-[12px] font-medium text-white/75">Won&apos;t play here. Open it full screen.</p>
                 </div>
               )}
               {!mini && showExternal && (
@@ -1897,13 +1922,7 @@ export function TvStreamPlayer({
                       onEntryChange={setEntryIndex}
                       preferAudio={audioPref}
                       slot={mini ? null : trackSlot}
-                      meta={[
-                        (media.release_date || media.first_air_date || '').slice(0, 4),
-                        isTv ? `S${season} · E${episode}` : '',
-                        provider.isHindi ? 'Hindi' : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
+                      meta={playerMeta}
                       about={media.overview || undefined}
                       onFail={handleStreamFailure}
                       onPlaying={() => {
@@ -1914,10 +1933,10 @@ export function TvStreamPlayer({
                   ) : null}
 
                   {/* The finding screen lasts until the film is actually moving. */}
-                  {!settled && <TvFindingScreen compact={mini} slow={slow} />}
+                  {!settled && finding}
                 </>
               ) : holdFrame ? (
-                <TvFindingScreen compact={mini} slow={slow} />
+                finding
               ) : (
                 <>
                 <iframe
@@ -1943,7 +1962,7 @@ export function TvStreamPlayer({
                     }
                   }}
                 />
-                {!settled && <TvFindingScreen compact={mini} slow={slow} />}
+                {!settled && finding}
                 </>
               )}
 
@@ -2006,29 +2025,7 @@ export function TvStreamPlayer({
                 </div>
               )}
 
-              {/* The small window gets just the switch: icon only, a short list. */}
-              {mini && (
-                <div className="absolute bottom-1.5 right-1.5 z-30">
-                  <TvSourceMenu
-                    compact
-                    items={visibleChips.map((p) => ({
-                      id: p.id,
-                      name: p.name,
-                      status: probes[p.id]?.status,
-                      badge: p.badge,
-                    }))}
-                    activeId={activeId}
-                    autoMode={autoMode}
-                    onAuto={handleAutoSource}
-                    onPick={handleSelectProvider}
-                    hiddenCount={0}
-                    showAll={false}
-                    onToggleAll={() => undefined}
-                    openUrl={activeStream ?? activeEmbed ?? streamUrl}
-                    openName={provider.name}
-                  />
-                </div>
-              )}
+              {/* The small window has no source switch: it picks on its own, and full screen has the menu. */}
 
 
               {/* The corner of the picture: chat (full screen only), audio and subtitles (own player only), then the source. */}

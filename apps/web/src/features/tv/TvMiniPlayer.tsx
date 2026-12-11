@@ -1,7 +1,6 @@
 import { Maximize2, X } from 'lucide-react';
 import React, { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { cn } from '@pingo/ui';
 
 import { closeMini, updateMini, useMini } from './mini-player.js';
 import { TvLogo } from './components/TvLogo.js';
@@ -161,31 +160,31 @@ export function TvMiniPlayer() {
           />
         </Suspense>
 
-        {/* The top edge: drag by it, and the controls live on it. */}
+        {/*
+          The top edge is the handle: invisible, a finger drags the window by it.
+          Two small buttons in its corner, and nothing else over the film.
+        */}
         <div
           onPointerDown={onDown}
           onPointerMove={onMove}
           onPointerUp={onUp}
           onPointerCancel={onUp}
-          className={cn('absolute inset-x-0 top-0 z-50 flex cursor-grab touch-none items-center gap-1.5 bg-gradient-to-b from-black/80 to-transparent px-2 pt-1.5 pb-5 active:cursor-grabbing')}
-        >
-          <TvLogo markOnly className="[&_img]:h-5" />
-          <span className="min-w-0 flex-1 truncate text-[11.5px] font-semibold text-white">
-            {title}
-            {type === 'tv' && <span className="text-white/65"> · S{target.season} E{target.episode}</span>}
-          </span>
-          <button type="button" aria-label="Open full screen" onPointerDown={(e) => e.stopPropagation()} onClick={expand} className="grid size-7 place-items-center rounded-full text-white/90 transition hover:bg-white/15">
-            <Maximize2 className="size-3.5" />
+          aria-hidden
+          className="absolute inset-x-0 top-0 z-50 h-9 cursor-grab touch-none active:cursor-grabbing"
+        />
+        <div className="absolute right-1.5 top-1.5 z-[51] flex gap-1">
+          <button type="button" aria-label="Open full screen" onClick={expand} className="grid size-7 place-items-center rounded-full bg-black/45 text-white transition-transform active:scale-90">
+            <Maximize2 className="size-3.5" strokeWidth={2} />
           </button>
-          <button type="button" aria-label="Close mini player" onPointerDown={(e) => e.stopPropagation()} onClick={closeMini} className="grid size-7 place-items-center rounded-full text-white/90 transition hover:bg-white/15">
-            <X className="size-4" />
+          <button type="button" aria-label="Close mini player" onClick={closeMini} className="grid size-7 place-items-center rounded-full bg-black/45 text-white transition-transform active:scale-90">
+            <X className="size-3.5" strokeWidth={2.2} />
           </button>
         </div>
       </div>
 
       {target.along && (
-        <p className="truncate bg-[#12141c] px-3 py-1.5 text-[11.5px] text-white/70">
-          Watching along with {target.along.name}
+        <p className="truncate bg-black px-3 py-1.5 text-[11.5px] font-medium text-white/60">
+          With {target.along.name}
           {friend ? ` · ${watchingLine(friend)}` : ' · press play together'}
         </p>
       )}
