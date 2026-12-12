@@ -183,6 +183,16 @@ export function TvPlayerChrome({
   const [fitNote, setFitNote] = useState(false);
   const [info, setInfo] = useState(false);
   const [speed, setSpeed] = useState(1);
+  /** The player at the top of an upright phone: smaller glyphs, and the paused screen without the summary. */
+  const [small, setSmall] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(([entry]) => setSmall((entry?.contentRect.height ?? 999) < 300));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const hideTimer = useRef<number | undefined>(undefined);
   const tapTimer = useRef<number | undefined>(undefined);
@@ -304,6 +314,9 @@ export function TvPlayerChrome({
       if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
       if (e.key === ' ' || e.key === 'k') {
         e.preventDefault();
+        // A focused button would also take the Space (on key up) and undo this toggle.
+        const focused = document.activeElement as HTMLElement | null;
+        if (focused && focused !== document.body && rootRef.current?.contains(focused)) focused.blur();
         toggle();
         poke();
       } else if (e.key === 'ArrowRight' || e.key === 'l') {
@@ -332,6 +345,12 @@ export function TvPlayerChrome({
    */
   const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
+    // The "up" must come back here wherever the finger or mouse ends up, or a hold never ends.
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* not capturable: the window listeners below still end a hold */
+    }
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const g = gesture.current;
     if (pointers.current.size === 2) {
@@ -345,7 +364,8 @@ export function TvPlayerChrome({
     g.sy = e.clientY;
     g.mode = 'none';
     window.clearTimeout(holdTimer.current);
-    if (compact || !video || video.paused || sheet || info) return;
+    // Hold for 2x is a phone gesture. With a mouse, a slow click is not a request to go faster.
+    if (compact || !video || video.paused || sheet || info || e.pointerType === 'mouse') return;
     holdTimer.current = window.setTimeout(() => {
       if (gesture.current.mode !== 'none' || !video) return;
       gesture.current.mode = 'hold';
@@ -399,6 +419,52 @@ export function TvPlayerChrome({
     window.clearTimeout(levelTimer.current);
   };
 
+  /** Ends a hold for 2x, however it ended: the finger lifted, the window lost focus, or the speed was set. */
+  const endFast = useCallback(
+    (restore = true) => {
+      window.clearTimeout(holdTimer.current);
+      if (gesture.current.mode === 'hold') {
+        gesture.current.mode = 'none';
+        if (restore && video) video.playbackRate = rateBeforeFast.current;
+      }
+      setFast(false);
+    },
+    [video],
+  );
+
+  // A hold whose "up" never reached the surface still ends: anywhere the pointer lifts, or the window goes away.
+  useEffect(() => {
+    if (!fast) return;
+    const stop = () => endFast();
+    const hidden = () => {
+      if (document.visibilityState === 'hidden') endFast();
+    };
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+    window.addEventListener('blur', stop);
+    document.addEventListener('visibilitychange', hidden);
+    return () => {
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+      window.removeEventListener('blur', stop);
+      document.removeEventListener('visibilitychange', hidden);
+    };
+  }, [fast, endFast]);
+
+  // The speed the panel ticks is the element's own; if anything else changes it during a hold, the 2x tag goes.
+  useEffect(() => {
+    if (!video) return;
+    const onRate = () => {
+      if (gesture.current.mode === 'hold') {
+        if (video.playbackRate !== 2) endFast(false);
+        return;
+      }
+      setSpeed(video.playbackRate);
+    };
+    video.addEventListener('ratechange', onRate);
+    return () => video.removeEventListener('ratechange', onRate);
+  }, [video, endFast]);
+
   const onUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!pointers.current.has(e.pointerId)) return;
     pointers.current.delete(e.pointerId);
@@ -409,9 +475,7 @@ export function TvPlayerChrome({
       return;
     }
     if (g.mode === 'hold') {
-      if (video) video.playbackRate = rateBeforeFast.current;
-      setFast(false);
-      g.mode = 'none';
+      endFast();
       return;
     }
     if (g.mode === 'swipe') {
@@ -424,9 +488,7 @@ export function TvPlayerChrome({
 
   const onCancel = (e: React.PointerEvent<HTMLDivElement>) => {
     pointers.current.delete(e.pointerId);
-    window.clearTimeout(holdTimer.current);
-    if (gesture.current.mode === 'hold' && video) video.playbackRate = rateBeforeFast.current;
-    setFast(false);
+    endFast();
     gesture.current.mode = 'none';
   };
 
@@ -512,7 +574,7 @@ export function TvPlayerChrome({
   const hasSettings = !!settings;
 
   return (
-    <div className="absolute inset-0 z-[5] select-none overflow-hidden text-white" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
+    <div ref={rootRef} className="absolute inset-0 z-[5] select-none overflow-hidden text-white" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
       {/* The surface: taps and double taps. */}
       <div
         className="absolute inset-0 touch-none"
@@ -535,9 +597,9 @@ export function TvPlayerChrome({
           style={{ opacity: info ? 1 : 0 }}
         >
           <p className="text-[13px] font-medium text-white/55">You&apos;re watching</p>
-          <p className="mt-2 text-[clamp(26px,4.2vw,38px)] font-bold leading-none tracking-[-0.035em]">{title}</p>
+          <p className={`mt-2 font-bold leading-none tracking-[-0.035em] ${small ? 'text-[24px]' : 'text-[clamp(26px,4.2vw,38px)]'}`}>{title}</p>
           {meta && <p className="mt-2.5 text-[13px] text-white/55">{meta}</p>}
-          {about && <p className="mt-3.5 line-clamp-3 text-[14px] leading-relaxed text-white/78">{about}</p>}
+          {about && !small && <p className="mt-3.5 line-clamp-3 text-[14px] leading-relaxed text-white/78">{about}</p>}
         </div>
       )}
 
@@ -624,23 +686,23 @@ export function TvPlayerChrome({
         >
           {!compact && (
             <button type="button" aria-label="Back 10 seconds" className={cn(ui)} onClick={() => { seekBy(-10); poke(); buzz(); }}>
-              <SkipGlyph back size={44} />
+              <SkipGlyph back size={small ? 36 : 44} />
             </button>
           )}
           <button type="button" aria-label={playing ? 'Pause' : 'Play'} className={cn(ui)} onClick={() => { toggle(); poke(); }}>
             <span className="relative grid place-items-center">
               {/* Both drawn, one shown: the swap is a short scale and fade, not a jump. */}
               <span className="col-start-1 row-start-1 transition-[opacity,transform] duration-200" style={{ opacity: playing ? 1 : 0, transform: `scale(${playing ? 1 : 0.7})`, transitionTimingFunction: ease }}>
-                <PauseGlyph size={compact ? 40 : 48} />
+                <PauseGlyph size={compact || small ? 40 : 48} />
               </span>
               <span className="col-start-1 row-start-1 transition-[opacity,transform] duration-200" style={{ opacity: playing ? 0 : 1, transform: `scale(${playing ? 0.7 : 1})`, transitionTimingFunction: ease }}>
-                <PlayGlyph size={compact ? 40 : 48} />
+                <PlayGlyph size={compact || small ? 40 : 48} />
               </span>
             </span>
           </button>
           {!compact && (
             <button type="button" aria-label="Forward 10 seconds" className={cn(ui)} onClick={() => { seekBy(10); poke(); buzz(); }}>
-              <SkipGlyph size={44} />
+              <SkipGlyph size={small ? 36 : 44} />
             </button>
           )}
         </div>
@@ -700,7 +762,12 @@ export function TvPlayerChrome({
 
       {/* Settings: one panel, text and a tick. */}
       {!compact && settings && (
-        <SettingsPanel open={sheet} onClose={() => setSheet(false)} settings={settings} speed={speed} onSpeed={(v) => { if (video) video.playbackRate = v; setSpeed(v); }} />
+        <SettingsPanel open={sheet} onClose={() => setSheet(false)} settings={settings} speed={speed} onSpeed={(v) => {
+            rateBeforeFast.current = v;
+            endFast(false);
+            if (video) video.playbackRate = v;
+            setSpeed(v);
+          }} />
       )}
     </div>
   );
@@ -756,6 +823,7 @@ function SettingsPanel({
         role="dialog"
         aria-label="Audio, subtitles and speed"
         aria-hidden={!open}
+        inert={!open}
         className="absolute right-3 top-3 max-h-[calc(100%-24px)] w-[min(300px,calc(100%-24px))] overflow-y-auto rounded-[18px] bg-[rgba(16,17,20,.96)] px-2 py-4 [scrollbar-width:none]"
         style={{
           transform: `translateX(${open ? 0 : 340}px)`,
