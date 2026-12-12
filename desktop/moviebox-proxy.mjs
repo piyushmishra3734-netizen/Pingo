@@ -124,7 +124,20 @@ async function tmdbDetails(type, id) {
   return response.json();
 }
 
+/** MovieBox's guest token, kept for a while: asking for it on every film added a round trip to each. */
+let keptToken = null;
+let keptTokenAt = 0;
 async function guestToken() {
+  if (keptToken && Date.now() - keptTokenAt < 20 * 60_000) return keptToken;
+  const fresh = await fetchGuestToken();
+  if (fresh) {
+    keptToken = fresh;
+    keptTokenAt = Date.now();
+  }
+  return fresh;
+}
+
+async function fetchGuestToken() {
   const response = await withTimeout(
     (signal) =>
       fetch(`${MOVIEBOX_API}/home?host=${MOVIEBOX_HOST}`, {
@@ -199,7 +212,27 @@ function yearOf(value) {
   return match ? Number(match[0]) : 0;
 }
 
-function score(item, title, type, season, year) {
+const DUBS = [
+  ['hindi', 'hi'], ['english', 'en'], ['tamil', 'ta'], ['telugu', 'te'], ['malayalam', 'ml'], ['kannada', 'kn'],
+  ['bengali', 'bn'], ['bangla', 'bn'], ['marathi', 'mr'], ['punjabi', 'pa'], ['gujarati', 'gu'], ['urdu', 'ur'],
+  ['korean', 'ko'], ['japanese', 'ja'], ['chinese', 'zh'], ['spanish', 'es'], ['french', 'fr'], ['indonesian', 'id'], ['arabic', 'ar'],
+];
+
+/** The dub a title is, from the tag in its name ("Leo [Tamil]"); untagged, the film's own language. */
+export function dubOf(title, originalLanguage) {
+  for (const [, inside] of (title ?? '').matchAll(/\[([^\]]+)\]/g)) {
+    const lower = inside.toLowerCase();
+    for (const [word, code] of DUBS) if (lower.includes(word)) return code;
+  }
+  return originalLanguage || null;
+}
+
+const languageName = (code) => {
+  const hit = DUBS.find(([, c]) => c === code);
+  return hit ? hit[0][0].toUpperCase() + hit[0].slice(1) : 'Hindi';
+};
+
+function score(item, title, type, season, year, lang = 'hi') {
   const raw = item.title ?? '';
   const wanted = normalize(title);
   const candidate = normalize(raw);
@@ -211,7 +244,9 @@ function score(item, title, type, season, year) {
   else if (candidate.includes(wanted) || wanted.includes(candidate)) value += 30;
   else return -1;
 
-  if (/hindi/i.test(raw)) value += 40;
+  // A title tagged with the asked-for dub is that dub for certain.
+  const word = DUBS.find(([, c]) => c === lang)?.[0];
+  if (word && raw.toLowerCase().includes(`[${word}`)) value += 40;
 
   const itemYear = yearOf(item.releaseDate);
   if (year && itemYear) {
@@ -343,6 +378,9 @@ async function handle(req, res) {
   const type = (url.searchParams.get('type') ?? 'movie').trim() === 'tv' ? 'tv' : 'movie';
   const season = Math.max(1, Number(url.searchParams.get('season') ?? 1) || 1);
   const episode = Math.max(1, Number(url.searchParams.get('episode') ?? 1) || 1);
+  // The viewer's language: "hi", "en" or "any". Older apps send nothing, and wanted Hindi.
+  const langAsked = (url.searchParams.get('lang') ?? '').trim();
+  const lang = /^([a-z]{2}|any)$/.test(langAsked) ? langAsked : 'hi';
 
   if (!/^\d+$/.test(tmdbId)) return json(res, { error: 'tmdb_id is required' }, 400);
 
@@ -355,9 +393,12 @@ async function handle(req, res) {
 
   const year = yearOf(details?.release_date || details?.first_air_date);
   const wanted = type === 'tv' ? 2 : 1;
+  const original = details?.original_language || '';
   const ranked = (await search(title, bearer))
     .filter((item) => item.subjectType === wanted && item.subjectId && item.detailPath)
-    .map((item) => ({ item, score: score(item, title, type, season, year) }))
+    // MovieBox keeps every dub as its own title: only the asked-for one counts.
+    .filter((item) => lang === 'any' || dubOf(item.title, original) === lang)
+    .map((item) => ({ item, score: score(item, title, type, season, year, lang) }))
     .filter((entry) => entry.score >= 50)
     .sort((a, b) => b.score - a.score);
 
@@ -373,7 +414,11 @@ async function handle(req, res) {
     return json(res, {
       sources: [
         {
-          name: 'Hindi Dub',
+          name: (() => {
+            const name = languageName(dubOf(item.title, original) ?? lang);
+            return name === 'Hindi' ? 'Hindi Dub' : name;
+          })(),
+          language: dubOf(item.title, original) ?? lang,
           url: proxy,
           type: 'hls',
           format: 'mp4',
@@ -401,6 +446,8 @@ export function startMovieBoxProxy() {
     });
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
+      // Warm it: the guest token is fetched now, so the first film does not wait for it.
+      void guestToken().catch(() => undefined);
       resolve({ server, port: server.address().port });
     });
   });

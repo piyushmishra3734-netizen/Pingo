@@ -62,6 +62,8 @@ public class MovieBoxProxyPlugin: CAPPlugin, CAPBridgedPlugin {
                 if case .ready = state, let value = listener.port?.rawValue {
                     self.port = value
                     call.resolve(["port": Int(value)])
+                    // Warm it: the guest token is fetched now, so the first film does not wait for it.
+                    self.queue.async { _ = self.guestToken() }
                 }
             }
             listener.start(queue: queue)
@@ -228,6 +230,9 @@ public class MovieBoxProxyPlugin: CAPPlugin, CAPBridgedPlugin {
         let type = query["type"] == "tv" ? "tv" : "movie"
         let season = max(1, Int(query["season"] ?? "1") ?? 1)
         let episode = max(1, Int(query["episode"] ?? "1") ?? 1)
+        // The viewer's language: "hi", "en" or "any". Older apps send nothing, and wanted Hindi.
+        var lang = query["lang"] ?? "hi"
+        if lang.range(of: #"^([a-z]{2}|any)$"#, options: .regularExpression) == nil { lang = "hi" }
 
         guard let details = tmdbDetails(type: type, id: tmdbId) else {
             respondJSON(connection, status: 404, body: "{\"error\":\"title not found\"}")
@@ -250,6 +255,7 @@ public class MovieBoxProxyPlugin: CAPPlugin, CAPBridgedPlugin {
 
         let year = yearOf((details["release_date"] as? String) ?? (details["first_air_date"] as? String))
         let wantedType = type == "tv" ? 2 : 1
+        let original = details["original_language"] as? String ?? ""
 
         var ranked: [(item: [String: Any], score: Int)] = []
         for item in search(title, bearer: bearer) {
@@ -257,7 +263,10 @@ public class MovieBoxProxyPlugin: CAPPlugin, CAPBridgedPlugin {
                   let subjectId = item["subjectId"] as? String,
                   let detailPath = item["detailPath"] as? String
             else { continue }
-            let value = score(item, title: title, type: type, season: season, year: year)
+            // MovieBox keeps every dub as its own title ("Leo [Tamil]"): only the asked-for one counts.
+            let dub = Self.dubOf(item["title"] as? String ?? "", original: original)
+            if lang != "any" && dub != lang { continue }
+            let value = score(item, title: title, type: type, season: season, year: year, lang: lang)
             if value < 50 { continue }
             ranked.append((item, value))
         }
@@ -276,7 +285,11 @@ public class MovieBoxProxyPlugin: CAPPlugin, CAPBridgedPlugin {
             let referer = check["referer"] as? String ?? ""
             let proxy = "http://127.0.0.1:\(port)/stream?u=\(encode(streamURL))&r=\(encode(referer))"
             var source: [String: Any] = [
-                "name": "Hindi Dub",
+                "name": {
+                    let name = Self.languageName(Self.dubOf(entry.item["title"] as? String ?? "", original: original) ?? lang)
+                    return name == "Hindi" ? "Hindi Dub" : name
+                }(),
+                "language": Self.dubOf(entry.item["title"] as? String ?? "", original: original) ?? lang,
                 "url": proxy,
                 "type": "hls",
                 "format": "mp4",
@@ -309,7 +322,21 @@ public class MovieBoxProxyPlugin: CAPPlugin, CAPBridgedPlugin {
         return syncJSON(request)
     }
 
+    /** MovieBox's guest token, kept for a while: asking for it on every film added a round trip to each. */
+    private var keptToken: String?
+    private var keptTokenAt = Date.distantPast
+
     private func guestToken() -> String? {
+        if let kept = keptToken, Date().timeIntervalSince(keptTokenAt) < 20 * 60 { return kept }
+        let fresh = fetchGuestToken()
+        if let fresh {
+            keptToken = fresh
+            keptTokenAt = Date()
+        }
+        return fresh
+    }
+
+    private func fetchGuestToken() -> String? {
         guard let url = URL(string: "\(Self.movieBoxAPI)/home?host=\(Self.movieBoxHost)") else { return nil }
         var request = URLRequest(url: url)
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
@@ -443,7 +470,30 @@ public class MovieBoxProxyPlugin: CAPPlugin, CAPBridgedPlugin {
         return Int(value[range]) ?? 0
     }
 
-    private func score(_ item: [String: Any], title: String, type: String, season: Int, year: Int) -> Int {
+    private static let dubs: [(String, String)] = [
+        ("hindi", "hi"), ("english", "en"), ("tamil", "ta"), ("telugu", "te"), ("malayalam", "ml"), ("kannada", "kn"),
+        ("bengali", "bn"), ("bangla", "bn"), ("marathi", "mr"), ("punjabi", "pa"), ("gujarati", "gu"), ("urdu", "ur"),
+        ("korean", "ko"), ("japanese", "ja"), ("chinese", "zh"), ("spanish", "es"), ("french", "fr"), ("indonesian", "id"), ("arabic", "ar"),
+    ]
+
+    /** The dub a title is, from the tag in its name; untagged, the film's own language. */
+    static func dubOf(_ title: String, original: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: #"\[([^\]]+)\]"#) else { return original.isEmpty ? nil : original }
+        let range = NSRange(title.startIndex..., in: title)
+        for match in regex.matches(in: title, range: range) {
+            guard let inside = Range(match.range(at: 1), in: title) else { continue }
+            let lower = title[inside].lowercased()
+            for (word, code) in dubs where lower.contains(word) { return code }
+        }
+        return original.isEmpty ? nil : original
+    }
+
+    static func languageName(_ code: String) -> String {
+        guard let word = dubs.first(where: { $0.1 == code })?.0 else { return "Hindi" }
+        return word.prefix(1).uppercased() + word.dropFirst()
+    }
+
+    private func score(_ item: [String: Any], title: String, type: String, season: Int, year: Int, lang: String) -> Int {
         let raw = item["title"] as? String ?? ""
         let wanted = normalize(title)
         let candidate = normalize(raw)
@@ -455,7 +505,8 @@ public class MovieBoxProxyPlugin: CAPPlugin, CAPBridgedPlugin {
         else if candidate.contains(wanted) || wanted.contains(candidate) { value = 30 }
         else { return -1 }
 
-        if raw.lowercased().contains("hindi") { value += 40 }
+        // A title tagged with the asked-for dub is that dub for certain.
+        if let word = Self.dubs.first(where: { $0.1 == lang })?.0, raw.lowercased().contains("[" + word) { value += 40 }
 
         let itemYear = yearOf(item["releaseDate"] as? String)
         if year > 0 && itemYear > 0 {

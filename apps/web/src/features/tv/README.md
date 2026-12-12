@@ -175,6 +175,23 @@ The flow, in the shell that has a proxy:
    fetches it with the Referer the CDN demands and copies the bytes straight to
    the socket.
 
+### Started early, waited for, and asked in the viewer's language
+
+- The phone's proxy is one shared start (`ensureMovieBoxProxy` in
+  `native-proxy.ts`), begun as PINGO TV opens. The probe **waits** for it (up
+  to 6 s) instead of reading a port that may not be there yet: a film opened
+  before the start had answered used to read as "MovieBox has nothing", and
+  only a second try worked. A port that no longer answers (the system closed
+  the server while the app slept) is restarted once and asked again.
+- On start the proxy fetches MovieBox's guest token in the background and
+  keeps it for 20 minutes, so a film does not pay for that round trip.
+- MovieBox keeps every dub as its own title: `Leo [Tamil]`, `Leo [Hindi]`,
+  `Inception` (no tag: the film's own language). The probe sends `lang`
+  (`hi`, `en` or `any`, the viewer's audio choice) and the proxy only
+  considers titles in that dub. The app checks the answer's `subject` as well,
+  so an older proxy that hands back another dub under the name "Hindi Dub" is
+  not used.
+
 ### Why a proxy, and not the URL MovieBox returns
 
 MovieBox answers with a signed MP4 URL, and that URL is not playable from a

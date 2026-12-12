@@ -142,6 +142,12 @@ public class MovieBoxProxyPlugin extends Plugin {
             acceptThread.setDaemon(true);
             acceptThread.start();
 
+            // Warm it: the DNS answer and MovieBox's guest token are fetched now, while PINGO TV opens,
+            // so the first film does not wait for them.
+            Thread warm = new Thread(this::guestToken, "pingo-moviebox-warm");
+            warm.setDaemon(true);
+            warm.start();
+
             JSObject ret = new JSObject();
             ret.put("port", port);
             call.resolve(ret);
@@ -369,6 +375,9 @@ public class MovieBoxProxyPlugin extends Plugin {
         String type = "tv".equals(query.get("type")) ? "tv" : "movie";
         int season = Math.max(1, parseInt(query.get("season"), 1));
         int episode = Math.max(1, parseInt(query.get("episode"), 1));
+        // The viewer's language: "hi", "en" or "any". Older apps send nothing, and wanted Hindi.
+        String lang = query.get("lang");
+        if (lang == null || !lang.matches("[a-z]{2}|any")) lang = "hi";
 
         if (tmdbId == null || !tmdbId.matches("\\d+")) {
             writeJson(out, 400, "{\"error\":\"tmdb_id is required\"}");
@@ -396,6 +405,7 @@ public class MovieBoxProxyPlugin extends Plugin {
                 details.optString("release_date", null),
                 details.optString("first_air_date", null)));
         int wantedType = "tv".equals(type) ? 2 : 1;
+        String originalLanguage = details.optString("original_language", "");
 
         List<JSONObject> ranked = new ArrayList<>();
         for (JSONObject item : search(title, bearer)) {
@@ -403,8 +413,12 @@ public class MovieBoxProxyPlugin extends Plugin {
             String subjectId = item.optString("subjectId", null);
             String detailPath = item.optString("detailPath", null);
             if (subjectId == null || detailPath == null) continue;
-            int score = score(item, title, type, season, year);
+            // MovieBox keeps every dub as its own title ("Leo [Tamil]", "Leo [Hindi]"): only the asked-for one counts.
+            String dub = dubOf(item.optString("title", ""), originalLanguage);
+            if (!"any".equals(lang) && !lang.equals(dub)) continue;
+            int score = score(item, title, type, season, year, lang);
             if (score < 50) continue;
+            item.put("__dub", dub == null ? "" : dub);
             item.put("__score", score);
             ranked.add(item);
         }
@@ -429,7 +443,9 @@ public class MovieBoxProxyPlugin extends Plugin {
 
             String proxy = "http://127.0.0.1:" + port + "/stream?u=" + encode(streamUrl) + "&r=" + encode(referer);
             JSONObject source = new JSONObject();
-            source.put("name", "Hindi Dub");
+            String dubName = languageName(item.optString("__dub", lang));
+            source.put("name", "Hindi".equals(dubName) ? "Hindi Dub" : dubName);
+            source.put("language", item.optString("__dub", lang));
             source.put("url", proxy);
             source.put("type", "hls");
             source.put("format", "mp4");
@@ -481,7 +497,23 @@ public class MovieBoxProxyPlugin extends Plugin {
         }
     }
 
+    /** MovieBox's guest token, kept for a while: asking for it on every film added a round trip to each. */
+    private static volatile String cachedToken;
+    private static volatile long cachedTokenAt;
+    private static final long TOKEN_FOR_MS = 20 * 60_000L;
+
     private String guestToken() {
+        String kept = cachedToken;
+        if (kept != null && System.currentTimeMillis() - cachedTokenAt < TOKEN_FOR_MS) return kept;
+        String fresh = fetchGuestToken();
+        if (fresh != null) {
+            cachedToken = fresh;
+            cachedTokenAt = System.currentTimeMillis();
+        }
+        return fresh;
+    }
+
+    private String fetchGuestToken() {
         try {
             Request request = new Request.Builder()
                     .url(MOVIEBOX_API + "/home?host=" + MOVIEBOX_HOST)
@@ -652,7 +684,31 @@ public class MovieBoxProxyPlugin extends Plugin {
         return match.find() ? Integer.parseInt(match.group(0)) : 0;
     }
 
-    private static int score(JSONObject item, String title, String type, int season, int year) {
+    private static final String[][] DUBS = {
+        { "hindi", "hi" }, { "english", "en" }, { "tamil", "ta" }, { "telugu", "te" }, { "malayalam", "ml" },
+        { "kannada", "kn" }, { "bengali", "bn" }, { "bangla", "bn" }, { "marathi", "mr" }, { "punjabi", "pa" },
+        { "gujarati", "gu" }, { "urdu", "ur" }, { "korean", "ko" }, { "japanese", "ja" }, { "chinese", "zh" },
+        { "spanish", "es" }, { "french", "fr" }, { "indonesian", "id" }, { "arabic", "ar" },
+    };
+
+    /** The dub a title is, from the tag in its name; untagged, the film's own language. */
+    static String dubOf(String title, String originalLanguage) {
+        java.util.regex.Matcher tag = java.util.regex.Pattern.compile("\\[([^\\]]+)\\]").matcher(title);
+        while (tag.find()) {
+            String inside = tag.group(1).toLowerCase(Locale.ROOT);
+            for (String[] dub : DUBS) if (inside.contains(dub[0])) return dub[1];
+        }
+        return originalLanguage == null || originalLanguage.isEmpty() ? null : originalLanguage;
+    }
+
+    private static String languageName(String code) {
+        for (String[] dub : DUBS) {
+            if (dub[1].equals(code)) return Character.toUpperCase(dub[0].charAt(0)) + dub[0].substring(1);
+        }
+        return "Hindi";
+    }
+
+    private static int score(JSONObject item, String title, String type, int season, int year, String lang) {
         String raw = item.optString("title", "");
         String wanted = normalize(title);
         String candidate = normalize(raw);
@@ -664,7 +720,10 @@ public class MovieBoxProxyPlugin extends Plugin {
         else if (candidate.contains(wanted) || wanted.contains(candidate)) value = 30;
         else return -1;
 
-        if (raw.toLowerCase(Locale.ROOT).contains("hindi")) value += 40;
+        // A title tagged with the asked-for dub is that dub for certain; an untagged one only by its language.
+        String wantedWord = null;
+        for (String[] dub : DUBS) if (dub[1].equals(lang)) wantedWord = dub[0];
+        if (wantedWord != null && raw.toLowerCase(Locale.ROOT).contains("[" + wantedWord)) value += 40;
 
         int itemYear = yearOf(item.optString("releaseDate", null));
         if (year > 0 && itemYear > 0) {

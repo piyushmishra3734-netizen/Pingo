@@ -1,3 +1,4 @@
+import { ensureMovieBoxProxy, restartMovieBoxProxy } from './native-proxy.js';
 import type { MediaType } from './types.js';
 
 /**
@@ -330,57 +331,115 @@ export async function probeResolver(
 }
 
 /**
- * The Hindi source: a TMDB id in, a Hindi stream (or an embed) out.
+ * Which dub a MovieBox title is, from the tag in its name: "Dangal [Hindi]",
+ * "Leo [Tamil]", "Inception" (no tag: the film's own language).
+ */
+const DUBS: Record<string, string> = {
+  hindi: 'hi',
+  english: 'en',
+  tamil: 'ta',
+  telugu: 'te',
+  malayalam: 'ml',
+  kannada: 'kn',
+  bengali: 'bn',
+  bangla: 'bn',
+  marathi: 'mr',
+  punjabi: 'pa',
+  gujarati: 'gu',
+  urdu: 'ur',
+  korean: 'ko',
+  japanese: 'ja',
+  chinese: 'zh',
+  spanish: 'es',
+  french: 'fr',
+  indonesian: 'id',
+  arabic: 'ar',
+};
+const LANGUAGE_NAMES: Record<string, string> = { hi: 'Hindi', en: 'English', ta: 'Tamil', te: 'Telugu', ml: 'Malayalam', kn: 'Kannada', bn: 'Bengali', mr: 'Marathi', pa: 'Punjabi', ko: 'Korean', ja: 'Japanese' };
+
+export function dubOf(subject: string, originalLanguage?: string): string | undefined {
+  const tags = [...subject.matchAll(/\[([^\]]+)\]/g)].map((m) => m[1]!.toLowerCase());
+  for (const tag of tags) {
+    for (const [word, code] of Object.entries(DUBS)) if (tag.includes(word)) return code;
+  }
+  // No tag: the title in its own language.
+  return originalLanguage || undefined;
+}
+
+/** Whether a dub is what the viewer asked for. "any" takes anything that plays. */
+export function dubFits(dub: string | undefined, want: AudioPreference): boolean {
+  if (want === 'any') return true;
+  return dub === want;
+}
+
+/** Where the MovieBox proxy is: the desktop app's, or the phone's (started and waited for). */
+async function movieBoxBase(): Promise<string | null> {
+  const desktop = (window as unknown as { pingoDesktop?: { movieboxPort?: number } }).pingoDesktop;
+  if (desktop?.movieboxPort) return `http://127.0.0.1:${desktop.movieboxPort}`;
+  const port = await Promise.race([
+    ensureMovieBoxProxy(),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 6000)),
+  ]);
+  return port ? `http://127.0.0.1:${port}` : null;
+}
+
+/**
+ * The Hindi source: a TMDB id in, a dubbed stream out, in the language the
+ * viewer chose.
  *
- * This is not a resolver like FrameXTV — the work happens in a Supabase
- * function, which is where the TMDB secret and the MovieBox guest token live.
- * The function answers with the `{ sources: [...] }` shape the player already
- * speaks, and the URL it hands back is the `pingo-tv` worker, because the CDN
- * behind MovieBox refuses a request without the player's own Referer.
+ * It runs only where a proxy runs on the viewer's own machine (the desktop app,
+ * the Android and iOS shells), because the CDN behind MovieBox refuses
+ * datacenter ranges. In a browser there is no proxy and it reports empty, which
+ * keeps a film's bytes off Supabase entirely.
  *
- * `type: "embed"` is the fallback: MovieBox had no Hindi dub, so the function
- * named the embed the lineup already trusts. That is a page, not a playlist, so
- * it is reported as `reachable` with an `embedUrl` rather than `ready`.
+ * The proxy is asked for `lang` (newer builds pick by it), and the answer is
+ * checked here as well: MovieBox carries the same film as "[Hindi]", "[Tamil]",
+ * "[Telugu]" and so on, and an older proxy could hand back a dub the viewer
+ * did not ask for under the name "Hindi Dub". That answer is not used.
  */
 export async function probeHindiSource(
   tmdbId: number | string,
   type: MediaType,
   season: number,
   episode: number,
+  want: AudioPreference = 'hi',
+  originalLanguage?: string,
 ): Promise<SourceProbe> {
   const started = Date.now();
-  /*
-   * The desktop app's own loopback server, and nothing else.
-   *
-   * The CDN behind MovieBox blocks datacenter ranges (Render/AWS 426,
-   * Cloudflare 429) and allows a residential connection. Electron and the
-   * native Android/iOS shells start a proxy on the viewer's own machine, so
-   * that is the only place this source can run — and the only place it should.
-   *
-   * There is deliberately no Supabase fallback: a browser has no local proxy,
-   * so the source reports empty and the player moves on. That keeps a film's
-   * bytes off Supabase entirely, which is the point of the local proxy.
-   */
-  const desktop = (window as unknown as { pingoDesktop?: { movieboxPort?: number } }).pingoDesktop;
-  const localBase = desktop?.movieboxPort ? `http://127.0.0.1:${desktop.movieboxPort}` : null;
-  if (!localBase) return { id: 'moviebox-hindi', status: 'empty', ms: 0 };
+  let localBase = await movieBoxBase();
+  if (!localBase) return { id: 'moviebox-hindi', status: 'empty', ms: Date.now() - started };
 
   const query = new URLSearchParams({
     tmdb_id: String(tmdbId),
     type,
     season: String(season),
     episode: String(episode),
+    lang: want,
   });
 
-  const endpoint = `${localBase}/?${query}`;
+  type Answer = { sources?: { name?: string; url?: string; type?: string; format?: string; quality?: string; subject?: string }[] };
+  let networkFailed = false;
+  const ask = (base: string) =>
+    withTimeout(async (signal) => {
+      try {
+        const response = await fetch(`${base}/?${query}`, { headers: { accept: 'application/json' }, signal });
+        if (!response.ok) return null;
+        return (await response.json()) as Answer;
+      } catch (failed) {
+        // The server is not there at all (closed while the app slept), not merely slow.
+        if (!signal.aborted) networkFailed = true;
+        throw failed;
+      }
+    }, PROBE_TIMEOUT_MS);
 
-  const result = await withTimeout(async (signal) => {
-    const response = await fetch(endpoint, { headers: { accept: 'application/json' }, signal });
-    if (!response.ok) return null;
-    return (await response.json()) as {
-      sources?: { name?: string; url?: string; type?: string; format?: string; quality?: string }[];
-    };
-  }, PROBE_TIMEOUT_MS);
+  let result = await ask(localBase);
+  if (!result && networkFailed) {
+    const port = await restartMovieBoxProxy();
+    if (port) {
+      localBase = `http://127.0.0.1:${port}`;
+      result = await ask(localBase);
+    }
+  }
 
   const source = result?.sources?.[0];
   if (!source?.url) return { id: 'moviebox-hindi', status: 'empty', ms: Date.now() - started };
@@ -388,6 +447,11 @@ export async function probeHindiSource(
   if (source.type === 'embed') {
     return { id: 'moviebox-hindi', status: 'reachable', embedUrl: source.url, ms: Date.now() - started };
   }
+
+  // The dub it really is, by its name, and whether that is the one asked for.
+  const dub = source.subject ? dubOf(source.subject, originalLanguage) : want === 'any' ? undefined : want;
+  if (source.subject && !dubFits(dub, want)) return { id: 'moviebox-hindi', status: 'empty', ms: Date.now() - started };
+  const language = (dub && LANGUAGE_NAMES[dub]) || (want === 'en' ? 'English' : 'Hindi');
 
   return {
     id: 'moviebox-hindi',
@@ -397,12 +461,12 @@ export async function probeHindiSource(
     entries: [
       {
         url: source.url,
-        label: source.name ?? 'Hindi Dub',
-        audio: ['Hindi'],
+        label: language === 'Hindi' ? 'Hindi Dub' : language,
+        audio: [language],
         ...(source.quality ? { quality: source.quality } : {}),
       },
     ],
-    audio: ['Hindi'],
+    audio: [language],
     ...(source.quality ? { quality: source.quality } : {}),
     format: source.format === 'mp4' ? 'mp4' : 'hls',
     ms: Date.now() - started,

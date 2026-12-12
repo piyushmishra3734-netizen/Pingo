@@ -940,7 +940,7 @@ export function TvStreamPlayer({
       // answer up by the id the lineup uses, not by the resolver's name.
       const answer =
         p.probe === 'hindi'
-          ? probeHindiSource(media.id, mediaType, season, episode)
+          ? probeHindiSource(media.id, mediaType, season, episode, audioPrefValue.current, media.original_language)
           : p.probe === 'netmirror'
             ? probeNetMirrorSource(media.id, mediaType, season, episode)
             : probeResolver(p.apiProvider!, mediaType, media.id, season, episode);
@@ -1033,7 +1033,7 @@ export function TvStreamPlayer({
 
     const answer =
       provider.probe === 'hindi'
-        ? probeHindiSource(media.id, mediaType, season, episode)
+        ? probeHindiSource(media.id, mediaType, season, episode, audioPrefValue.current, media.original_language)
         : provider.probe === 'netmirror'
           ? probeNetMirrorSource(media.id, mediaType, season, episode)
           : probeResolver(provider.apiProvider!, mediaType, media.id, season, episode);
