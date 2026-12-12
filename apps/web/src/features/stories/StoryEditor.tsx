@@ -24,6 +24,7 @@ import type { StoryFrom } from './StoryUpload.js';
 import { SCALE_MAX, SCALE_MIN, coverScale, framedRect, initialFrame, paletteOf, washOf, type Box } from './media-frame.js';
 import { Blue, ClipSheet, Field, MusicSheet, Panel, type Song } from '../music/sheets.js';
 import { claimAudio } from '../../lib/audio-focus.js';
+import { MENTION_SEARCH_MIN, fetchMentionSuggestions, type MentionPerson } from './mention-suggestions.js';
 
 /**
  * Making one story, Instagram's way: the picture fills the frame, the tools sit
@@ -734,9 +735,8 @@ interface SheetsProps {
 
 function EditorSheets(p: SheetsProps) {
   const close = () => p.setKind(null);
-  const [q, setQ] = useState('');
   const [text, setText] = useState('');
-  useEffect(() => { setQ(''); setText(''); }, [p.kind]);
+  useEffect(() => { setText(''); }, [p.kind]);
 
   switch (p.kind) {
     case 'discard':
@@ -770,23 +770,7 @@ function EditorSheets(p: SheetsProps) {
         </Panel>
       );
     }
-    case 'mention': {
-      const people = p.users.filter((u) => !q || `${u.name} ${u.handle ?? ''}`.toLowerCase().includes(q.toLowerCase())).slice(0, 40);
-      return (
-        <Panel title="Mention" onClose={close}>
-          <SheetSearch value={q} onChange={setQ} autoFocus />
-          <div className="overflow-y-auto px-3.5 pb-6">
-            {people.map((u) => (
-              <button key={u.id} type="button" onClick={() => { p.add({ type: 'men', d: { text: u.handle ?? u.name, uid: u.id } }); close(); }} className="flex w-full items-center gap-3 py-[9px] text-left">
-                {u.avatarUrl ? <img src={u.avatarUrl} alt="" className="size-11 rounded-full object-cover" /> : <span className="grid size-11 place-items-center rounded-full bg-white/10 font-bold">{u.name[0]}</span>}
-                <span className="min-w-0"><b className="block truncate text-[14px]">{u.handle ?? u.name}</b><span className="text-[13px] text-[#8e8e8e]">{u.name}</span></span>
-              </button>
-            ))}
-            {people.length === 0 && <p className="py-6 text-center text-[#8e8e8e]">Nobody by that name</p>}
-          </div>
-        </Panel>
-      );
-    }
+    case 'mention': return <MentionSheet {...p} close={close} />;
     case 'link': case 'tag':
       return (
         <Panel title={p.kind === 'link' ? 'Add link' : 'Add hashtag'} onClose={close}>
@@ -833,6 +817,71 @@ function EditorSheets(p: SheetsProps) {
       return <SendTo views={p.ping?.views} {...(p.ping?.locked ? { locked: p.ping.locked } : {})} onClose={close} onSend={(ids, story) => { close(); void p.onSend(ids, story); }} />;
   }
   return null;
+}
+
+/**
+ * Mention sheet: friends until two letters are typed, then a search of everyone
+ * the server lets the caller see. One letter narrows the friends already shown.
+ */
+function MentionSheet(p: SheetsProps & { close: () => void }) {
+  const [q, setQ] = useState('');
+  // 'loading' until the first answer; null: no Supabase in this build; undefined: the call failed.
+  const [friends, setFriends] = useState<MentionPerson[] | null | undefined | 'loading'>('loading');
+  const [found, setFound] = useState<{ q: string; people: MentionPerson[] | null | undefined }>();
+  const term = q.trim();
+  const searching = term.length >= MENTION_SEARCH_MIN;
+
+  useEffect(() => {
+    let live = true;
+    void fetchMentionSuggestions(null).then((r) => { if (live) setFriends(r); });
+    return () => { live = false; };
+  }, []);
+
+  const offline = friends === null;
+  useEffect(() => {
+    if (!searching || offline) return;
+    let live = true;
+    const t = setTimeout(() => {
+      void fetchMentionSuggestions(term).then((r) => { if (live) setFound({ q: term, people: r }); });
+    }, 250);
+    return () => { live = false; clearTimeout(t); };
+  }, [term, searching, offline]);
+
+  const matches = (u: { name: string; handle?: string }) => !term || `${u.name} ${u.handle ?? ''}`.toLowerCase().includes(term.toLowerCase());
+  let people: { id: string; name: string; handle?: string; avatarUrl?: string }[] = [];
+  let note = term ? 'Nobody by that name' : 'No friends yet. Search to find people.';
+  if (offline) {
+    // No Supabase in this build (demo, dev lab): the old local list.
+    people = p.users.filter(matches).slice(0, 40);
+  } else if (searching && found?.q === term) {
+    if (found.people) people = found.people; else note = "Couldn't load people. Try again.";
+  } else if (friends === 'loading') {
+    note = 'Loading...';
+  } else if (friends === undefined) {
+    note = "Couldn't load your friends. Search to find people.";
+  } else {
+    // Friends, narrowed by one letter, or shown while a search is on its way.
+    people = friends.filter(matches);
+    if (searching) note = 'Searching...';
+  }
+
+  return (
+    <Panel title="Mention" onClose={p.close}>
+      <SheetSearch value={q} onChange={setQ} autoFocus />
+      <div className="overflow-y-auto px-3.5 pb-6">
+        {!term && !offline && people.length > 0 && <p className="pb-1 text-[13px] font-semibold text-[#8e8e8e]">Friends</p>}
+        {people.map((u) => (
+          <button key={u.id} type="button" onClick={() => { p.add({ type: 'men', d: { text: u.handle ?? u.name, uid: u.id } }); p.close(); }} className="flex w-full items-center gap-3 py-[9px] text-left">
+            {u.avatarUrl ? <img src={u.avatarUrl} alt="" className="size-11 rounded-full object-cover" /> : <span className="grid size-11 place-items-center rounded-full bg-white/10 font-bold">{u.name[0]}</span>}
+            <span className="min-w-0"><b className="block truncate text-[14px]">{u.handle ?? u.name}</b><span className="text-[13px] text-[#8e8e8e]">{u.name}</span></span>
+          </button>
+        ))}
+        {people.length === 0 && (
+          <p className="py-6 text-center text-[#8e8e8e]">{note}</p>
+        )}
+      </div>
+    </Panel>
+  );
 }
 
 function StickerTray(p: SheetsProps & { close: () => void }) {
