@@ -1147,6 +1147,21 @@ export type Database = {
     Views: { [_ in never]: never };
     Functions: {
       /**
+       * People for the story "Mention" sheet. Nothing typed: the caller's
+       * friends only. Two or more characters: anyone the caller may see whose
+       * username starts with, or display name contains, the text. Friends first.
+       */
+      mention_suggestions: {
+        Args: { q?: string | null; max_rows?: number };
+        Returns: {
+          id: string;
+          display_name: string | null;
+          username: string | null;
+          avatar_url: string | null;
+          is_friend: boolean;
+        }[];
+      };
+      /**
        * Records who invited the caller, once they have a real account. Returns
        * `{ ok, reason }` rather than raising: opening your own link, or a
        * second link after already being attributed, are ordinary events.
