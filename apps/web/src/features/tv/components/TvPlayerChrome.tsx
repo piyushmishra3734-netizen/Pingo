@@ -153,6 +153,8 @@ export function TvPlayerChrome({
   about,
   compact = false,
   settings,
+  hideTitle = false,
+  onActivity,
 }: {
   video: HTMLVideoElement | null;
   title: string;
@@ -163,6 +165,10 @@ export function TvPlayerChrome({
   /** The small player over a chat: play / pause and the line, nothing else. */
   compact?: boolean;
   settings?: ChromeSettings | undefined;
+  /** The page shows the title itself (full screen on a computer has its own bar). */
+  hideTitle?: boolean;
+  /** The mouse moved over the film: the page's own bar wakes with these controls. */
+  onActivity?: (() => void) | undefined;
 }) {
   const [playing, setPlaying] = useState(false);
   const [at, setAt] = useState(0);
@@ -240,17 +246,25 @@ export function TvPlayerChrome({
   }, [video]);
 
   /* Hides itself while the film plays and nothing is being touched. */
+  /** The mouse is over a control: nothing hides under it. */
+  const overControls = useRef(false);
+  const hideLater = useCallback(() => {
+    window.clearTimeout(hideTimer.current);
+    hideTimer.current = window.setTimeout(function check() {
+      if (overControls.current) hideTimer.current = window.setTimeout(check, 800);
+      else setShown(false);
+    }, HIDE_MS);
+  }, []);
   const poke = useCallback(() => {
     setShown(true);
-    window.clearTimeout(hideTimer.current);
-    hideTimer.current = window.setTimeout(() => setShown(false), HIDE_MS);
-  }, []);
+    hideLater();
+  }, [hideLater]);
   useEffect(() => {
     window.clearTimeout(hideTimer.current);
-    if (playing && !sheet && scrub === null) hideTimer.current = window.setTimeout(() => setShown(false), HIDE_MS);
+    if (playing && !sheet && scrub === null) hideLater();
     else setShown(true);
     return () => window.clearTimeout(hideTimer.current);
-  }, [playing, sheet, scrub]);
+  }, [playing, sheet, scrub, hideLater]);
 
   /* Paused a while: the title comes up. */
   useEffect(() => {
@@ -295,7 +309,10 @@ export function TvPlayerChrome({
     (delta: number) => {
       if (!video) return;
       const end = Number.isFinite(video.duration) ? video.duration : Infinity;
-      video.currentTime = Math.max(0, Math.min(end - 0.5, video.currentTime + delta));
+      const to = Math.max(0, Math.min(end - 0.5, video.currentTime + delta));
+      video.currentTime = to;
+      // The element answers with the new time only after it has seeked; the line should not jump back meanwhile.
+      setAt(to);
     },
     [video],
   );
@@ -545,22 +562,41 @@ export function TvPlayerChrome({
     if (!rect || !duration) return 0;
     return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
   };
+  // A ref as well as state: a quick click's "up" can arrive before React has re-rendered with the "down".
+  const scrubbing = useRef(false);
+  const [hover, setHover] = useState<number | null>(null);
   const onTrackDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
+    if (e.button !== 0) return;
     wake();
     if (!duration) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* the window still gets the up */
+    }
+    scrubbing.current = true;
     setScrub(fractionAt(e.clientX) * duration);
   };
   const onTrackMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (scrub === null) return;
-    setScrub(fractionAt(e.clientX) * duration);
+    if (scrubbing.current) {
+      setScrub(fractionAt(e.clientX) * duration);
+      return;
+    }
+    if (e.pointerType === 'mouse' && duration) setHover(fractionAt(e.clientX));
   };
   const onTrackUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (scrub === null || !video) return;
-    video.currentTime = fractionAt(e.clientX) * duration;
+    if (!scrubbing.current || !video) return;
+    scrubbing.current = false;
+    const to = fractionAt(e.clientX) * duration;
+    video.currentTime = to;
+    setAt(to);
     setScrub(null);
     poke();
+  };
+  const onTrackCancel = () => {
+    scrubbing.current = false;
+    setScrub(null);
   };
 
   const shownAt = scrub ?? at;
@@ -568,13 +604,23 @@ export function TvPlayerChrome({
   const b = duration ? Math.min(100, (buffered / duration) * 100) : 0;
   const ui = (shown || !playing) && !info;
   const thick = scrub !== null;
+  const hovering = hover !== null && !thick;
   const ease = 'cubic-bezier(.2,.8,.2,1)';
 
   // Speed is always there, so the panel always has something in it.
   const hasSettings = !!settings;
 
   return (
-    <div ref={rootRef} className="absolute inset-0 z-[5] select-none overflow-hidden text-white" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
+    <div
+      ref={rootRef}
+      className="absolute inset-0 z-[5] select-none overflow-hidden text-white"
+      style={{ fontFamily: 'Inter, system-ui, sans-serif', cursor: ui ? 'default' : 'none' }}
+      onPointerMove={(e) => {
+        if (e.pointerType !== 'mouse') return;
+        poke();
+        onActivity?.();
+      }}
+    >
       {/* The surface: taps and double taps. */}
       <div
         className="absolute inset-0 touch-none"
@@ -670,7 +716,7 @@ export function TvPlayerChrome({
         <div className="absolute inset-x-0 top-0 h-[130px] bg-[linear-gradient(180deg,rgba(0,0,0,.6),rgba(0,0,0,0))]" />
         <div className="absolute inset-x-0 bottom-0 h-[170px] bg-[linear-gradient(0deg,rgba(0,0,0,.72),rgba(0,0,0,0))]" />
 
-        {!compact && (
+        {!compact && !hideTitle && (
           <div
             className="absolute left-[clamp(16px,3vw,28px)] top-[clamp(14px,2.4vw,22px)] max-w-[60%] transition-transform duration-300"
             style={{ transform: `translateY(${ui ? 0 : -6}px)`, transitionTimingFunction: ease }}
@@ -683,6 +729,12 @@ export function TvPlayerChrome({
         <div
           className="absolute inset-0 flex items-center justify-center transition-[opacity,transform] duration-300"
           style={{ gap: compact ? 0 : 'clamp(48px, 10vw, 92px)', opacity: thick ? 0 : 1, transform: `scale(${ui ? 1 : 0.94})`, transitionTimingFunction: ease }}
+          onPointerOver={(e) => {
+            if (e.pointerType === 'mouse' && (e.target as HTMLElement).closest('button')) overControls.current = true;
+          }}
+          onPointerOut={() => {
+            overControls.current = false;
+          }}
         >
           {!compact && (
             <button type="button" aria-label="Back 10 seconds" className={cn(ui)} onClick={() => { seekBy(-10); poke(); buzz(); }}>
@@ -710,6 +762,12 @@ export function TvPlayerChrome({
         <div
           className="absolute inset-x-[clamp(16px,3vw,28px)] bottom-[clamp(10px,2vw,20px)] flex items-center gap-4 transition-transform duration-300"
           style={{ transform: `translateY(${ui ? 0 : 6}px)`, transitionTimingFunction: ease }}
+          onPointerEnter={(e) => {
+            if (e.pointerType === 'mouse') overControls.current = true;
+          }}
+          onPointerLeave={() => {
+            overControls.current = false;
+          }}
         >
           {!compact && <span className="min-w-[52px] text-[13px] font-medium tabular-nums text-white/90">{fmt(shownAt)}</span>}
           <div
@@ -724,8 +782,9 @@ export function TvPlayerChrome({
             onPointerDown={onTrackDown}
             onPointerMove={onTrackMove}
             onPointerUp={onTrackUp}
-            onPointerCancel={() => setScrub(null)}
-            className={cn(ui, 'relative h-7 flex-1 touch-none')}
+            onPointerCancel={onTrackCancel}
+            onPointerLeave={() => setHover(null)}
+            className={cn(ui, 'relative h-7 flex-1 cursor-pointer touch-none')}
           >
             {[
               { w: 100, c: 'rgba(255,255,255,.18)' },
@@ -735,13 +794,25 @@ export function TvPlayerChrome({
               <span
                 key={i}
                 className="absolute left-0 top-1/2 -translate-y-1/2 rounded-full transition-[height] duration-150"
-                style={{ width: `${r.w}%`, height: thick ? 6 : 3, background: r.c, transitionTimingFunction: ease }}
+                style={{ width: `${r.w}%`, height: thick ? 6 : hovering ? 5 : 3, background: r.c, transitionTimingFunction: ease }}
               />
             ))}
             <span
               className="absolute top-1/2 -ml-[6.5px] -mt-[6.5px] size-[13px] rounded-full bg-white shadow-[0_1px_6px_rgba(0,0,0,.4)] transition-transform duration-150"
-              style={{ left: `${p}%`, transform: `scale(${thick ? 1.25 : 0})`, transitionTimingFunction: ease }}
+              style={{ left: `${p}%`, transform: `scale(${thick ? 1.25 : hovering ? 1 : 0})`, transitionTimingFunction: ease }}
             />
+            {/* A computer: where the mouse is on the line, and the time there. */}
+            {hovering && (
+              <>
+                <span className="pointer-events-none absolute top-1/2 h-[5px] -translate-y-1/2 rounded-full bg-white/25" style={{ left: `${Math.min(p, hover * 100)}%`, width: `${Math.abs(hover * 100 - p)}%` }} />
+                <span
+                  className="pointer-events-none absolute bottom-[26px] -translate-x-1/2 rounded-md bg-black/70 px-2 py-1 text-[12.5px] font-semibold tabular-nums"
+                  style={{ left: `${hover * 100}%` }}
+                >
+                  {fmt(hover * duration)}
+                </span>
+              </>
+            )}
             {thick && (
               <span
                 className="absolute bottom-[30px] -translate-x-1/2 text-[15px] font-semibold tabular-nums tracking-[-0.01em] [text-shadow:0_1px_10px_rgba(0,0,0,.5)]"
@@ -775,7 +846,7 @@ export function TvPlayerChrome({
 
 /** Buttons take taps only while the controls are showing. */
 function cn(ui: boolean, extra = ''): string {
-  return `${ui ? 'pointer-events-auto' : 'pointer-events-none'} outline-none active:scale-[0.94] transition-transform duration-150 ${extra}`;
+  return `${ui ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none'} outline-none hover:opacity-90 active:scale-[0.94] transition-[transform,opacity] duration-150 ${extra}`;
 }
 
 function SettingsPanel({
@@ -807,7 +878,7 @@ function SettingsPanel({
     <button
       type="button"
       onClick={onClick}
-      className={`flex w-full items-center justify-between rounded-[10px] px-3.5 py-[11px] text-left text-[14.5px] font-medium transition-colors ${on ? 'bg-white/[0.07]' : 'active:bg-white/[0.05]'}`}
+      className={`flex w-full cursor-pointer items-center justify-between rounded-[10px] px-3.5 py-[11px] text-left text-[14.5px] font-medium transition-colors ${on ? 'bg-white/[0.07]' : 'hover:bg-white/[0.05] active:bg-white/[0.05]'}`}
     >
       <span className="truncate">{label}</span>
       {on ? <CheckGlyph /> : hint ? <span className="text-[13px] text-white/45">{hint}</span> : null}

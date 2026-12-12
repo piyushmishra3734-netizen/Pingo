@@ -43,6 +43,10 @@ interface TvHlsPlayerProps {
   meta?: string | undefined;
   /** What it is about, for the paused screen. */
   about?: string | undefined;
+  /** The page shows the title itself. */
+  hideTitle?: boolean;
+  /** The mouse moved over the film. */
+  onActivity?: (() => void) | undefined;
 }
 
 /** Where a stream stopped when it gave up, so the next server picks up there. */
@@ -91,6 +95,8 @@ export function TvHlsPlayer({
   slot,
   meta,
   about,
+  hideTitle = false,
+  onActivity,
 }: TvHlsPlayerProps) {
   const hlsRef = useRef<Hls | null>(null);
   const preferRef = useRef(preferAudio);
@@ -598,6 +604,8 @@ export function TvHlsPlayer({
         meta={meta}
         about={about}
         compact={!slot}
+        hideTitle={hideTitle}
+        onActivity={onActivity}
         settings={{
           audio: audioTracks,
           audioId,

@@ -1457,6 +1457,26 @@ export function TvStreamPlayer({
     };
   }, [cinema, wakeBar]);
   const barShown = bar || panel !== null;
+  /*
+   * PINGO's own player (a <video> it plays) hears the mouse itself and has its
+   * own controls. The clear sheet that listens for a frame's mouse would lie
+   * over them and eat the first click on the seek line, so it stays away.
+   */
+  const ownPlayer = provider.kind === 'hls' && Boolean(activeStream);
+
+  // Full screen is the film only: the page under it must not scroll, or Windows draws its scroll arrows over the film.
+  useEffect(() => {
+    if (!cinema) return;
+    const html = document.documentElement;
+    const body = document.body;
+    const before = [html.style.overflow, body.style.overflow];
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    return () => {
+      html.style.overflow = before[0] ?? '';
+      body.style.overflow = before[1] ?? '';
+    };
+  }, [cinema]);
 
   /*
    * -- Back, the way a streaming app does it ----------------------------------
@@ -1923,6 +1943,8 @@ export function TvStreamPlayer({
                       preferAudio={audioPref}
                       slot={mini ? null : trackSlot}
                       meta={playerMeta}
+                      hideTitle={cinema}
+                      {...(cinema ? { onActivity: wakeBar } : {})}
                       about={media.overview || undefined}
                       onFail={handleStreamFailure}
                       onPlaying={() => {
@@ -1974,7 +1996,7 @@ export function TvStreamPlayer({
                   panel={panel}
                   isTv={isTv}
                   onWake={wakeBar}
-                  listening={(listening || !bar) && !panel}
+                  listening={(listening || !bar) && !panel && !ownPlayer}
                   onBack={() => leave(onClose)}
                   onPanel={togglePanel}
                   onShare={() => setSharing(true)}
