@@ -47,6 +47,8 @@ interface TvHlsPlayerProps {
   hideTitle?: boolean;
   /** The mouse moved over the film. */
   onActivity?: (() => void) | undefined;
+  /** The full-screen button in the controls (the page decides what full screen means here). */
+  fullscreen?: { on: boolean; toggle: () => void } | undefined;
 }
 
 /** Where a stream stopped when it gave up, so the next server picks up there. */
@@ -97,6 +99,7 @@ export function TvHlsPlayer({
   about,
   hideTitle = false,
   onActivity,
+  fullscreen,
 }: TvHlsPlayerProps) {
   const hlsRef = useRef<Hls | null>(null);
   const preferRef = useRef(preferAudio);
@@ -618,6 +621,7 @@ export function TvHlsPlayer({
         compact={!slot}
         hideTitle={hideTitle}
         onActivity={onActivity}
+        fullscreen={fullscreen}
         settings={{
           audio: audioTracks,
           audioId,

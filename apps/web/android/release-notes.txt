@@ -1,3 +1,5 @@
 PINGO TV: MovieBox starts faster and finds the dub in your language
+PINGO TV: choose from every quality MovieBox has for a film
+PINGO TV: opens with no internet too, to a Downloads page (downloading comes soon)
 PINGO TV: a smoother player on computers, and a pause during loading stays paused
 Stories: mention friends first, search for anyone else

@@ -42,6 +42,8 @@ import { TvMediaDetailsModal } from './components/TvMediaDetailsModal.js';
 import { TmdbAttribution } from './components/TmdbAttribution.js';
 import { fullscreenOnPlay } from './immersive.js';
 import { warmTvBasics } from './warm.js';
+import { OfflineTv } from './OfflineTv.js';
+import { useOffline } from './downloads.js';
 
 // Lazy-load the heavy players for code-splitting
 const TvTrailerPlayer = React.lazy(() => import('./components/TvTrailerPlayer.js'));
@@ -244,6 +246,13 @@ export function PingoTv() {
 
   // The bar floats over the hero, and turns solid once the page has moved under it.
   const [scrolled, setScrolled] = useState(false);
+
+  /*
+   * No internet: the downloads instead of a home page that cannot load. The
+   * player keeps going if it is open (a film playing from what it already has).
+   */
+  const offline = useOffline();
+  if (offline && route.kind !== 'watch') return <OfflineTv />;
 
   return (
     <div className="tv-theme relative flex h-full min-h-0 w-full flex-col overflow-hidden">

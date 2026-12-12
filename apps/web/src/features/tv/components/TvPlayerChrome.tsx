@@ -118,6 +118,19 @@ function TuneGlyph() {
   );
 }
 
+/** Full screen: four corners out; leaving it: four corners in. */
+function FullGlyph({ on }: { on: boolean }) {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      {on ? (
+        <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+      ) : (
+        <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+      )}
+    </svg>
+  );
+}
+
 function SunGlyph() {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
@@ -155,6 +168,7 @@ export function TvPlayerChrome({
   settings,
   hideTitle = false,
   onActivity,
+  fullscreen,
 }: {
   video: HTMLVideoElement | null;
   title: string;
@@ -169,6 +183,8 @@ export function TvPlayerChrome({
   hideTitle?: boolean;
   /** The mouse moved over the film: the page's own bar wakes with these controls. */
   onActivity?: (() => void) | undefined;
+  /** Full screen, in the corner where every player keeps it. Left out in the small player. */
+  fullscreen?: { on: boolean; toggle: () => void } | undefined;
 }) {
   const [playing, setPlaying] = useState(false);
   const [at, setAt] = useState(0);
@@ -826,6 +842,17 @@ export function TvPlayerChrome({
           {!compact && hasSettings && settings && (
             <button type="button" aria-label="Audio, subtitles and speed" className={cn(ui, 'ml-1.5 grid size-8 place-items-center')} onClick={() => setSheet(true)}>
               <TuneGlyph />
+            </button>
+          )}
+          {!compact && fullscreen && (
+            <button
+              type="button"
+              aria-label={fullscreen.on ? 'Exit full screen' : 'Full screen'}
+              title={fullscreen.on ? 'Exit full screen' : 'Full screen'}
+              className={cn(ui, 'ml-1 grid size-8 place-items-center')}
+              onClick={() => { fullscreen.toggle(); poke(); }}
+            >
+              <FullGlyph on={fullscreen.on} />
             </button>
           )}
         </div>
