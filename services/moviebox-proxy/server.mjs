@@ -291,11 +291,16 @@ async function playCheck(sid, dp, se, ep, bearer) {
   const streams = (body.data?.streams ?? []).filter((s) => Boolean(s.url));
   if (!body.data?.hasResource || !streams.length) return null;
 
-  const best = [...streams].sort((a, b) => Number(b.resolutions ?? 0) - Number(a.resolutions ?? 0))[0];
+  // Every quality the API offered, best first — the player's menu is built
+  // from these.
   return {
-    resolution: best.resolutions ?? null,
-    duration: best.duration ?? null,
-    url: best.url,
+    streams: streams
+      .map((stream) => ({
+        url: stream.url,
+        resolution: stream.resolutions ?? null,
+        duration: stream.duration ?? null,
+      }))
+      .sort((a, b) => Number(b.resolution ?? 0) - Number(a.resolution ?? 0)),
     referer,
   };
 }
@@ -441,20 +446,16 @@ const server = createServer(async (req, res) => {
     if (!check) continue;
 
     const base = `${req.headers['x-forwarded-proto'] || 'https'}://${req.headers.host}`;
-    const proxy = `${base}/stream?u=${encodeURIComponent(check.url)}&r=${encodeURIComponent(check.referer)}`;
-    return json(res, {
-      sources: [
-        {
-          name: 'Hindi Dub',
-          url: proxy,
-          type: 'hls',
-          format: 'mp4',
-          ...(check.resolution ? { quality: `${check.resolution}p` } : {}),
-          ...(check.duration ? { duration: check.duration } : {}),
-          subject: item.title,
-        },
-      ],
-    });
+    const sources = check.streams.map((stream) => ({
+      name: 'Hindi Dub',
+      url: `${base}/stream?u=${encodeURIComponent(stream.url)}&r=${encodeURIComponent(check.referer)}`,
+      type: 'hls',
+      format: 'mp4',
+      ...(stream.resolution ? { quality: `${stream.resolution}p` } : {}),
+      ...(stream.duration ? { duration: stream.duration } : {}),
+      subject: item.title,
+    }));
+    return json(res, { sources });
   }
 
   const embed =

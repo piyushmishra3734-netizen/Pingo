@@ -279,29 +279,42 @@ public class MovieBoxProxyPlugin: CAPPlugin, CAPBridgedPlugin {
             guard let subjectId = entry.item["subjectId"] as? String,
                   let detailPath = entry.item["detailPath"] as? String,
                   let check = playCheck(subjectId: subjectId, detailPath: detailPath, se: se, ep: ep, bearer: bearer),
-                  let streamURL = check["url"] as? String
+                  let streams = check["streams"] as? [[String: Any]],
+                  !streams.isEmpty
             else { continue }
 
             let referer = check["referer"] as? String ?? ""
-            let proxy = "http://127.0.0.1:\(port)/stream?u=\(encode(streamURL))&r=\(encode(referer))"
-            var source: [String: Any] = [
-                "name": {
-                    let name = Self.languageName(Self.dubOf(entry.item["title"] as? String ?? "", original: original) ?? lang)
-                    return name == "Hindi" ? "Hindi Dub" : name
-                }(),
-                "language": Self.dubOf(entry.item["title"] as? String ?? "", original: original) ?? lang,
-                "url": proxy,
-                "type": "hls",
-                "format": "mp4",
-                "subject": (entry.item["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
-            ]
-            if let resolution = check["resolutions"] as? String, !resolution.isEmpty {
-                source["quality"] = "\(resolution)p"
+            let subject = (entry.item["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let dub = Self.dubOf(subject, original: original) ?? lang
+            let name = Self.languageName(dub)
+
+            /*
+             * Every quality the API offered, best first — not only the best
+             * one. The player's quality menu is built from these.
+             */
+            var sources: [[String: Any]] = []
+            for stream in streams {
+                guard let streamURL = stream["url"] as? String, !streamURL.isEmpty else { continue }
+                let proxy = "http://127.0.0.1:\(port)/stream?u=\(encode(streamURL))&r=\(encode(referer))"
+                var source: [String: Any] = [
+                    "name": name == "Hindi" ? "Hindi Dub" : name,
+                    "language": dub,
+                    "url": proxy,
+                    "type": "hls",
+                    "format": "mp4",
+                    "subject": subject,
+                ]
+                if let resolution = stream["resolutions"] as? String, !resolution.isEmpty {
+                    source["quality"] = "\(resolution)p"
+                }
+                if let duration = stream["duration"] as? Int, duration > 0 {
+                    source["duration"] = duration
+                }
+                sources.append(source)
             }
-            if let duration = check["duration"] as? Int, duration > 0 {
-                source["duration"] = duration
-            }
-            let body = try? JSONSerialization.data(withJSONObject: ["sources": [source]])
+            if sources.isEmpty { continue }
+
+            let body = try? JSONSerialization.data(withJSONObject: ["sources": sources])
             respond(connection, status: 200, headers: ["Content-Type": "application/json"], body: body ?? Data())
             return
         }
@@ -417,16 +430,20 @@ public class MovieBoxProxyPlugin: CAPPlugin, CAPBridgedPlugin {
               let streams = data["streams"] as? [[String: Any]]
         else { return nil }
 
-        let best = streams
+        let playable = streams
             .filter { ($0["url"] as? String)?.isEmpty == false }
-            .max { (Int($0["resolutions"] as? String ?? "0") ?? 0) < (Int($1["resolutions"] as? String ?? "0") ?? 0) }
-        guard let best, let streamURL = best["url"] as? String else { return nil }
+            .sorted { (Int($0["resolutions"] as? String ?? "0") ?? 0) > (Int($1["resolutions"] as? String ?? "0") ?? 0) }
+        guard !playable.isEmpty else { return nil }
 
         return [
-            "url": streamURL,
+            "streams": playable.map { stream in
+                [
+                    "url": stream["url"] as? String ?? "",
+                    "resolutions": stream["resolutions"] as? String ?? "",
+                    "duration": stream["duration"] as? Int ?? 0,
+                ]
+            },
             "referer": referer,
-            "resolutions": best["resolutions"] as? String ?? "",
-            "duration": best["duration"] as? Int ?? 0,
         ]
     }
 

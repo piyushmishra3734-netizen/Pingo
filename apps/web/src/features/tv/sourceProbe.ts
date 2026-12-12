@@ -441,7 +441,8 @@ export async function probeHindiSource(
     }
   }
 
-  const source = result?.sources?.[0];
+  const sources = (result?.sources ?? []).filter((entry) => Boolean(entry.url));
+  const source = sources[0];
   if (!source?.url) return { id: 'moviebox-hindi', status: 'empty', ms: Date.now() - started };
 
   if (source.type === 'embed') {
@@ -453,19 +454,26 @@ export async function probeHindiSource(
   if (source.subject && !dubFits(dub, want)) return { id: 'moviebox-hindi', status: 'empty', ms: Date.now() - started };
   const language = (dub && LANGUAGE_NAMES[dub]) || (want === 'en' ? 'English' : 'Hindi');
 
+  /*
+   * Every quality the proxy offered, best first. The player's quality menu is
+   * built from `entries`, so a film with 360p, 480p and 1080p shows all three
+   * instead of silently pinning the highest.
+   */
+  const entries = sources.map((entry) => ({
+    url: entry.url!,
+    // The quality is the label: every entry is the same dub, and "480p" is
+    // what the viewer is choosing between.
+    label: entry.quality ?? (language === 'Hindi' ? 'Hindi Dub' : language),
+    audio: [language],
+    ...(entry.quality ? { quality: entry.quality } : {}),
+  }));
+
   return {
     id: 'moviebox-hindi',
     status: 'ready',
     url: source.url,
-    urls: [source.url],
-    entries: [
-      {
-        url: source.url,
-        label: language === 'Hindi' ? 'Hindi Dub' : language,
-        audio: [language],
-        ...(source.quality ? { quality: source.quality } : {}),
-      },
-    ],
+    urls: sources.map((entry) => entry.url!),
+    entries,
     audio: [language],
     ...(source.quality ? { quality: source.quality } : {}),
     format: source.format === 'mp4' ? 'mp4' : 'hls',

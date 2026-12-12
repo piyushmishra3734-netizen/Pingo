@@ -437,26 +437,39 @@ public class MovieBoxProxyPlugin extends Plugin {
                     bearer);
             if (check == null) continue;
 
-            String streamUrl = check.optString("url", null);
-            String referer = check.optString("referer", null);
-            if (streamUrl == null) continue;
+            JSONArray streams = check.optJSONArray("streams");
+            if (streams == null || streams.length() == 0) continue;
+            String referer = check.optString("referer", "");
 
-            String proxy = "http://127.0.0.1:" + port + "/stream?u=" + encode(streamUrl) + "&r=" + encode(referer);
-            JSONObject source = new JSONObject();
-            String dubName = languageName(item.optString("__dub", lang));
-            source.put("name", "Hindi".equals(dubName) ? "Hindi Dub" : dubName);
-            source.put("language", item.optString("__dub", lang));
-            source.put("url", proxy);
-            source.put("type", "hls");
-            source.put("format", "mp4");
-            String resolution = check.optString("resolutions", null);
-            if (resolution != null && !resolution.isEmpty()) source.put("quality", resolution + "p");
-            long duration = check.optLong("duration", 0);
-            if (duration > 0) source.put("duration", duration);
-            source.put("subject", item.optString("title", "").trim());
-
+            /*
+             * Every quality the API offered, best first — not only the best
+             * one. The player's quality menu is built from these, so a film
+             * with 360p, 480p and 1080p shows all three.
+             */
             JSONArray sources = new JSONArray();
-            sources.put(source);
+            for (int j = 0; j < streams.length(); j++) {
+                JSONObject stream = streams.optJSONObject(j);
+                if (stream == null) continue;
+                String streamUrl = stream.optString("url", null);
+                if (streamUrl == null || streamUrl.isEmpty()) continue;
+
+                String proxy = "http://127.0.0.1:" + port + "/stream?u=" + encode(streamUrl) + "&r=" + encode(referer);
+                JSONObject source = new JSONObject();
+                String dubName = languageName(item.optString("__dub", lang));
+                source.put("name", "Hindi".equals(dubName) ? "Hindi Dub" : dubName);
+                source.put("language", item.optString("__dub", lang));
+                source.put("url", proxy);
+                source.put("type", "hls");
+                source.put("format", "mp4");
+                String resolution = stream.optString("resolutions", null);
+                if (resolution != null && !resolution.isEmpty()) source.put("quality", resolution + "p");
+                long duration = stream.optLong("duration", 0);
+                if (duration > 0) source.put("duration", duration);
+                source.put("subject", item.optString("title", "").trim());
+                sources.put(source);
+            }
+            if (sources.length() == 0) continue;
+
             JSONObject body = new JSONObject();
             body.put("sources", sources);
             writeJson(out, 200, body.toString());
@@ -626,24 +639,21 @@ public class MovieBoxProxyPlugin extends Plugin {
                 JSONArray streams = data.optJSONArray("streams");
                 if (streams == null || streams.length() == 0) return null;
 
-                JSONObject best = null;
-                int bestResolution = -1;
+                JSONArray out = new JSONArray();
                 for (int i = 0; i < streams.length(); i++) {
                     JSONObject stream = streams.optJSONObject(i);
                     if (stream == null || stream.optString("url", "").isEmpty()) continue;
-                    int resolution = parseInt(stream.optString("resolutions", "0"), 0);
-                    if (resolution > bestResolution) {
-                        bestResolution = resolution;
-                        best = stream;
-                    }
+                    JSONObject one = new JSONObject();
+                    one.put("url", stream.optString("url"));
+                    one.put("resolutions", stream.optString("resolutions", ""));
+                    one.put("duration", stream.optLong("duration", 0));
+                    out.put(one);
                 }
-                if (best == null) return null;
+                if (out.length() == 0) return null;
 
                 JSONObject result = new JSONObject();
-                result.put("url", best.optString("url"));
+                result.put("streams", out);
                 result.put("referer", referer);
-                result.put("resolutions", best.optString("resolutions", ""));
-                result.put("duration", best.optLong("duration", 0));
                 return result;
             }
         } catch (Exception failed) {

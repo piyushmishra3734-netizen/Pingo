@@ -318,11 +318,20 @@ async function playCheck(sid, dp, se, ep, bearer) {
   const streams = (body.data?.streams ?? []).filter((s) => Boolean(s.url));
   if (!body.data?.hasResource || !streams.length) return null;
 
-  const best = [...streams].sort((a, b) => Number(b.resolutions ?? 0) - Number(a.resolutions ?? 0))[0];
+  /*
+   * Every quality the API offered, best first — not only the best one.
+   *
+   * The player's quality menu is built from these, so a film that has 360p,
+   * 480p and 1080p shows all three instead of silently pinning the highest.
+   */
   return {
-    resolution: best.resolutions ?? null,
-    duration: best.duration ?? null,
-    url: best.url,
+    streams: streams
+      .map((stream) => ({
+        url: stream.url,
+        resolution: stream.resolutions ?? null,
+        duration: stream.duration ?? null,
+      }))
+      .sort((a, b) => Number(b.resolution ?? 0) - Number(a.resolution ?? 0)),
     referer,
   };
 }
@@ -410,24 +419,19 @@ async function handle(req, res) {
     if (!check) continue;
 
     const base = `http://127.0.0.1:${res.socket?.localPort ?? 0}`;
-    const proxy = `${base}/stream?u=${encodeURIComponent(check.url)}&r=${encodeURIComponent(check.referer)}`;
-    return json(res, {
-      sources: [
-        {
-          name: (() => {
-            const name = languageName(dubOf(item.title, original) ?? lang);
-            return name === 'Hindi' ? 'Hindi Dub' : name;
-          })(),
-          language: dubOf(item.title, original) ?? lang,
-          url: proxy,
-          type: 'hls',
-          format: 'mp4',
-          ...(check.resolution ? { quality: `${check.resolution}p` } : {}),
-          ...(check.duration ? { duration: check.duration } : {}),
-          subject: item.title,
-        },
-      ],
-    });
+    const dub = dubOf(item.title, original) ?? lang;
+    const name = languageName(dub);
+    const sources = check.streams.map((stream) => ({
+      name: name === 'Hindi' ? 'Hindi Dub' : name,
+      language: dub,
+      url: `${base}/stream?u=${encodeURIComponent(stream.url)}&r=${encodeURIComponent(check.referer)}`,
+      type: 'hls',
+      format: 'mp4',
+      ...(stream.resolution ? { quality: `${stream.resolution}p` } : {}),
+      ...(stream.duration ? { duration: stream.duration } : {}),
+      subject: item.title,
+    }));
+    return json(res, { sources });
   }
 
   const embed =

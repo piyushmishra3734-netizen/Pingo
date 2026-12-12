@@ -745,7 +745,7 @@ export function TrackMenu({
             </Section>
           )}
           {hasEntries && onEntry && (
-            <Section title="Version">
+            <Section title={entries.every((entry) => entry.quality) ? 'Quality' : 'Version'}>
               {entries.map((entry, index) => (
                 <Row
                   key={entry.url}
