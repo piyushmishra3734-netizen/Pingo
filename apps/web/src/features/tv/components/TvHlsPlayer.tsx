@@ -272,7 +272,19 @@ export function TvHlsPlayer({
       });
     };
 
-    const onCanPlay = () => startPlayback();
+    /*
+     * Started once, then the viewer is in charge. "canplay" fires again after
+     * every seek; starting playback there undid a pause made while the seek was
+     * still loading, and the film carried on by itself.
+     */
+    let started = false;
+    const onStarted = () => {
+      started = true;
+    };
+    video.addEventListener('playing', onStarted, { once: true });
+    const onCanPlay = () => {
+      if (!started) startPlayback();
+    };
     video.addEventListener('canplay', onCanPlay);
     video.addEventListener('loadeddata', onCanPlay);
 
