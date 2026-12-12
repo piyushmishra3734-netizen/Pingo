@@ -1,2 +1,3 @@
-PINGO TV: a new player with its own controls. Hold for 2x, swipe for brightness and volume, pinch to fill
-PINGO TV: MovieBox works on more networks, including Jio and Airtel
+PINGO TV: MovieBox starts faster and finds the dub in your language
+PINGO TV: a smoother player on computers, and a pause during loading stays paused
+Stories: mention friends first, search for anyone else
