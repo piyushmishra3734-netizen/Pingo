@@ -9,7 +9,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ClipSheet, MusicSheet, Panel, type Song } from '../../music/sheets.js';
 import { CAMERA_KIT_GROUPS, CAMERA_KIT_TOKEN } from './camera-kit.js';
 import { claimAudio } from '../../../lib/audio-focus.js';
-import { INFO_FILTERS, drawInfo, hasBattery, loadWeather, snapRect, watchBattery, type InfoData, type InfoKey } from '../info-filters.js';
+import {
+  INFO_FILTERS, SAMPLE_DATA, clamp, defaultLook, drawInfo, hasBattery, loadInfoFonts, loadLooks, loadWeather, saveLooks, snapRect, watchBattery,
+  type InfoBox, type InfoData, type InfoKey, type InfoLook,
+} from '../info-filters.js';
 
 /**
  * The camera.
@@ -132,8 +135,15 @@ export function SnapCamera({ onShot, onGallery, onClose, preferred = 'user', son
   const [infoData, setInfoData] = useState<InfoData>({});
   const [infoShown, setInfoShown] = useState(false);
   const info: InfoKey = infoList[infoI]?.key ?? 'none';
-  const infoNow = useRef<{ key: InfoKey; data: InfoData }>({ key: 'none', data: {} });
-  infoNow.current = { key: info, data: infoData };
+  /** Each filter's style, place and size, as it was last left. */
+  const [looks, setLooks] = useState<Partial<Record<InfoKey, InfoLook>>>(loadLooks);
+  const infoLook = looks[info] ?? defaultLook(info);
+  /** The look while a finger is on the sticker: changed every frame, written back to state when it lets go. */
+  const liveLook = useRef<InfoLook | undefined>(undefined);
+  const infoNow = useRef<{ key: InfoKey; data: InfoData; look: InfoLook }>({ key: 'none', data: {}, look: defaultLook('none') });
+  infoNow.current = { key: info, data: infoData, look: liveLook.current ?? infoLook };
+  const [infoLabel, setInfoLabel] = useState<string>();
+  const [fontsIn, setFontsIn] = useState(false);
   /** The canvas the info filter is drawn on over the viewfinder, and the still held up while the camera flips. */
   const overlay = useRef<HTMLCanvasElement>(null);
   const freeze = useRef<HTMLCanvasElement>(null);
@@ -327,52 +337,178 @@ export function SnapCamera({ onShot, onGallery, onClose, preferred = 'user', son
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [info]);
 
-  // The info filter on the viewfinder: redrawn each second so the clock keeps time.
-  useEffect(() => {
-    const c = overlay.current, host = view.current; if (!c || !host) return;
-    const paint = () => {
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const w = host.clientWidth, h = host.clientHeight;
-      const cw = Math.round(w * dpr), ch = Math.round(h * dpr);
-      if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
-      const g = c.getContext('2d'); if (!g) return;
-      g.setTransform(1, 0, 0, 1, 0, 0);
-      g.clearRect(0, 0, cw, ch);
-      if (info === 'none') return;
-      const v = videoRef.current;
-      const r = snapRect(w, h, v?.videoWidth || 1080, v?.videoHeight || 1920);
-      g.scale(dpr, dpr); g.translate(r.x, r.y);
-      drawInfo(g, r.w, r.h, info, infoData);
-    };
-    paint();
-    const ro = new ResizeObserver(paint); ro.observe(host);
-    const tick = info === 'none' ? undefined : window.setInterval(paint, 1000);
-    return () => { ro.disconnect(); window.clearInterval(tick); };
-  }, [info, infoData, started, facing]);
+  useEffect(() => { void loadInfoFonts().then(() => setFontsIn(true)); }, []);
 
+  /*
+   * The info filter on the viewfinder: redrawn each second so the clock keeps
+   * time, and on every frame while a finger moves it. Where it landed is kept
+   * (in viewfinder pixels) so a touch can tell whether it is on the sticker.
+   */
+  const box = useRef<{ x: number; y: number; w: number; h: number } | undefined>(undefined);
+  const pop = useRef(1);
+  const guide = useRef(false);
+  const frameOf = () => {
+    const host = view.current, v = videoRef.current;
+    return snapRect(host?.clientWidth ?? 1, host?.clientHeight ?? 1, v?.videoWidth || 1080, v?.videoHeight || 1920);
+  };
+  const paint = () => {
+    const c = overlay.current, host = view.current; if (!c || !host) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = host.clientWidth, h = host.clientHeight;
+    const cw = Math.round(w * dpr), ch = Math.round(h * dpr);
+    if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
+    const g = c.getContext('2d'); if (!g) return;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, cw, ch);
+    const { key, data, look: l } = infoNow.current;
+    if (key === 'none') { box.current = undefined; return; }
+    const r = frameOf();
+    g.scale(dpr, dpr);
+    if (guide.current) {
+      // The centre line a dragged sticker snaps to.
+      g.fillStyle = 'rgba(255,255,255,.7)'; g.fillRect(r.x + r.w / 2 - 0.75, 0, 1.5, h);
+    }
+    g.translate(r.x, r.y);
+    const b: InfoBox | undefined = drawInfo(g, r.w, r.h, key, data, l, new Date(), pop.current);
+    const k = r.w / 1080;
+    box.current = b && { x: r.x + b.x * k, y: r.y + b.y * k, w: b.w * k, h: b.h * k };
+  };
+  const paintNow = useRef(paint);
+  paintNow.current = paint;
+  useEffect(() => {
+    const host = view.current; if (!host) return;
+    const run = () => paintNow.current();
+    run();
+    const ro = new ResizeObserver(run); ro.observe(host);
+    const tick = info === 'none' ? undefined : window.setInterval(run, 1000);
+    return () => { ro.disconnect(); window.clearInterval(tick); };
+  }, [info, infoData, infoLook, fontsIn, started, facing]);
+
+  const flashLabel = (text: string) => { setInfoLabel(text); setInfoShown(true); };
   const pickInfo = (i: number, dir: 1 | -1 = 1) => {
-    setInfoI(i); setInfoShown(true); navigator.vibrate?.(8);
+    setInfoI(i); navigator.vibrate?.(8);
+    flashLabel(infoList[i]?.name ?? '');
     overlay.current?.animate?.([{ transform: `translateX(${dir * 30}%)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    if (infoList[i]?.key !== 'none') {
+      try {
+        if (!localStorage.getItem('pingo.cameraInfoHint')) {
+          localStorage.setItem('pingo.cameraInfoHint', '1');
+          window.setTimeout(() => say('Tap it for another style. Drag to move, pinch to resize.', 3200), 500);
+        }
+      } catch { /* private mode */ }
+    }
   };
   useEffect(() => {
     if (!infoShown) return;
     const t = window.setTimeout(() => setInfoShown(false), 1500);
     return () => window.clearTimeout(t);
-  }, [infoShown, infoI]);
+  }, [infoShown, infoLabel, infoI]);
+
+  const keepLook = (key: InfoKey, l: InfoLook) => {
+    setLooks((all) => { const next = { ...all, [key]: l }; saveLooks(next); return next; });
+  };
+  /** Tap on the sticker: its next style, with a small pop. */
+  const nextStyle = () => {
+    const f = infoList[infoI]; if (!f || f.styles.length < 2) return;
+    const l = { ...infoLook, style: (infoLook.style + 1) % f.styles.length };
+    keepLook(info, l);
+    infoNow.current = { ...infoNow.current, look: l };
+    navigator.vibrate?.(8);
+    flashLabel(`${f.name} · ${f.styles[l.style]}`);
+    const t0 = performance.now();
+    const step = (t: number) => {
+      const p = Math.min(1, (t - t0) / 260);
+      pop.current = 1 + 0.1 * Math.sin(Math.PI * p);
+      paintNow.current();
+      if (p < 1) requestAnimationFrame(step); else pop.current = 1;
+    };
+    requestAnimationFrame(step);
+  };
 
   /*
-   * Swipe across the viewfinder for the next info filter, as on a Snapchat
-   * snap. Only a clear sideways flick counts, so a tap, a double tap to flip
-   * or a slow drag is left alone.
+   * Touches on the viewfinder. A finger that lands on the sticker moves it
+   * (snapping to the centre line with a tick), two fingers resize it, and a
+   * quick tap on it changes its style - the way info stickers work on a snap.
+   * Anywhere else, a clear sideways flick moves to the next info filter, as on
+   * Snapchat; a tap, a double tap to flip or a slow drag is left alone.
    */
-  const swipe = useRef<{ x: number; y: number; t: number } | undefined>(undefined);
-  const onViewDown = (e: React.PointerEvent) => { if (e.pointerType !== 'mouse' || e.button === 0) swipe.current = { x: e.clientX, y: e.clientY, t: Date.now() }; };
+  const touches = useRef(new Map<number, { x: number; y: number }>());
+  const gesture = useRef<
+    | { kind: 'swipe'; x: number; y: number; t: number }
+    | { kind: 'move'; x: number; y: number; t: number; from: InfoLook; moved: boolean; snapped: boolean }
+    | { kind: 'pinch'; dist: number; from: InfoLook }
+    | undefined
+  >(undefined);
+  const lastSticker = useRef(0);
+  const spread = () => { const [a, b] = [...touches.current.values()]; return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0; };
+  const hit = (x: number, y: number) => {
+    const b = box.current, host = view.current?.getBoundingClientRect(); if (!b || !host) return false;
+    const px = x - host.left, py = y - host.top, pad = 18;
+    return px > b.x - pad && px < b.x + b.w + pad && py > b.y - pad && py < b.y + b.h + pad;
+  };
+  const onViewDown = (e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const hold = () => { try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* already gone */ } };
+    if (info !== 'none' && touches.current.size === 2) {
+      gesture.current = { kind: 'pinch', dist: spread(), from: liveLook.current ?? infoLook };
+      lastSticker.current = Date.now(); hold();
+      return;
+    }
+    if (touches.current.size > 1) return;
+    if (info !== 'none' && hit(e.clientX, e.clientY)) {
+      gesture.current = { kind: 'move', x: e.clientX, y: e.clientY, t: Date.now(), from: infoLook, moved: false, snapped: false };
+      lastSticker.current = Date.now(); hold();
+    } else gesture.current = { kind: 'swipe', x: e.clientX, y: e.clientY, t: Date.now() };
+  };
+  const onViewMove = (e: React.PointerEvent) => {
+    if (!touches.current.has(e.pointerId)) return;
+    touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const gs = gesture.current; if (!gs || gs.kind === 'swipe') return;
+    const r = frameOf();
+    if (gs.kind === 'pinch') {
+      const d = spread(); if (!d || !gs.dist) return;
+      liveLook.current = { ...gs.from, s: clamp(gs.from.s * (d / gs.dist), 0.45, 2.2) };
+    } else {
+      const dx = e.clientX - gs.x, dy = e.clientY - gs.y;
+      if (!gs.moved && Math.hypot(dx, dy) < 7) return;
+      gs.moved = true;
+      let x = clamp(gs.from.x + dx / r.w, 0.04, 0.96);
+      const y = clamp(gs.from.y + dy / r.h, 0.06, 0.94);
+      const near = Math.abs((x - 0.5) * r.w) < 10;
+      if (near) x = 0.5;
+      if (near && !gs.snapped) navigator.vibrate?.(6);
+      gs.snapped = near; guide.current = near;
+      liveLook.current = { ...gs.from, x, y };
+    }
+    infoNow.current = { ...infoNow.current, look: liveLook.current };
+    requestAnimationFrame(() => paintNow.current());
+  };
   const onViewUp = (e: React.PointerEvent) => {
-    const from = swipe.current; swipe.current = undefined; if (!from) return;
-    const dx = e.clientX - from.x, dy = e.clientY - from.y;
-    if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.5 || Date.now() - from.t > 700) return;
-    const dir = dx < 0 ? 1 : -1;
-    pickInfo((infoI + dir + infoList.length) % infoList.length, dir);
+    touches.current.delete(e.pointerId);
+    const gs = gesture.current;
+    if (!gs) return;
+    if (gs.kind === 'pinch') {
+      if (touches.current.size > 0) return;
+    }
+    gesture.current = undefined;
+    guide.current = false;
+    if (gs.kind === 'swipe') {
+      const dx = e.clientX - gs.x, dy = e.clientY - gs.y;
+      if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.5 || Date.now() - gs.t > 700) return;
+      const dir = dx < 0 ? 1 : -1;
+      pickInfo((infoI + dir + infoList.length) % infoList.length, dir);
+      return;
+    }
+    const done = liveLook.current; liveLook.current = undefined;
+    if (gs.kind === 'move' && !gs.moved) { if (Date.now() - gs.t < 400) nextStyle(); return; }
+    if (done) keepLook(info, done);
+    paintNow.current();
+  };
+  const onViewCancel = (e: React.PointerEvent) => {
+    touches.current.delete(e.pointerId);
+    gesture.current = undefined; guide.current = false;
+    if (liveLook.current) { keepLook(info, liveLook.current); liveLook.current = undefined; }
   };
 
   /*
@@ -500,7 +636,7 @@ export function SnapCamera({ onShot, onGallery, onClose, preferred = 'user', son
     g.drawImage(src, (W - w * k) / 2, (H - h * k) / 2, w * k, h * k);
     g.restore();
     // The info filter goes into the snap exactly as it sits on the viewfinder.
-    drawInfo(g, W, H, infoNow.current.key, infoNow.current.data);
+    drawInfo(g, W, H, infoNow.current.key, infoNow.current.data, infoNow.current.look);
   };
 
   const snap = async () => {
@@ -717,8 +853,8 @@ export function SnapCamera({ onShot, onGallery, onClose, preferred = 'user', son
           shot and editing it happen in one frame. */}
       <div ref={view} className="absolute inset-x-0 top-0 bottom-[132px] overflow-hidden rounded-b-[16px] bg-[#111]"
         style={{ touchAction: 'none' }}
-        onDoubleClick={() => void flip()} onClick={() => setDualOpen(false)}
-        onPointerDown={onViewDown} onPointerUp={onViewUp} onPointerCancel={() => { swipe.current = undefined; }}>
+        onDoubleClick={() => { if (Date.now() - lastSticker.current > 700) void flip(); }} onClick={() => setDualOpen(false)}
+        onPointerDown={onViewDown} onPointerMove={onViewMove} onPointerUp={onViewUp} onPointerCancel={onViewCancel}>
         {/* Always mounted: with Camera Kit on it is hidden but still the full-resolution source for the shutter. */}
         {/* Mirrored with transform, not the -scale-x utility: LookStyle writes an
             inline `scale` for zoom, which silently undid that flip, so the selfie
@@ -793,7 +929,7 @@ export function SnapCamera({ onShot, onGallery, onClose, preferred = 'user', son
 
       {/* the info filter's name and where it sits in the row, for a moment after a swipe */}
       <div aria-live="polite" className={cn('pointer-events-none absolute inset-x-0 bottom-[282px] z-10 flex flex-col items-center gap-1.5 transition-opacity duration-300', infoShown ? 'opacity-100' : 'opacity-0')}>
-        <span className="media-glass rounded-full px-3 py-1 text-[12.5px] font-semibold">{infoList[infoI]?.name}</span>
+        <span className="media-glass rounded-full px-3 py-1 text-[12.5px] font-semibold">{infoLabel ?? infoList[infoI]?.name}</span>
         <span className="flex gap-1">
           {infoList.map((f, i) => <i key={f.key} className={cn('block h-1.5 rounded-full bg-white transition-all duration-300', i === infoI ? 'w-4' : 'w-1.5 opacity-45')} />)}
         </span>
@@ -859,7 +995,7 @@ export function SnapCamera({ onShot, onGallery, onClose, preferred = 'user', son
       {sheet === 'music' && <MusicSheet close={() => setSheet(null)} onPreview={(s) => { if (s) playSong(s); else player.current?.pause(); }} chooseSong={(s) => { setSong(s); playSong(s); setSheet('clip'); }} />}
       {sheet === 'clip' && <ClipSheet close={() => setSheet(null)} {...(song ? { song } : {})} setSong={(s) => { setSong(s); playSong(s); }} />}
       {sheet === 'search' && <LensSearch lenses={lenses} current={current} live={thumb.current} onPick={(i) => { setSheet(null); goTo(i); }} onClose={() => setSheet(null)} />}
-      {sheet === 'info' && <InfoPicker list={infoList} current={infoI} data={infoData} live={thumb.current} onPick={(i) => { setSheet(null); pickInfo(i, i >= infoI ? 1 : -1); }} onClose={() => setSheet(null)} />}
+      {sheet === 'info' && <InfoPicker list={infoList} current={infoI} data={infoData} looks={looks} live={thumb.current} onPick={(i) => { setSheet(null); pickInfo(i, i >= infoI ? 1 : -1); }} onClose={() => setSheet(null)} />}
       {/* the style that lets the looks reach the Camera Kit canvas */}
       <LookStyle host={view} look={look} zoom={cssZoom} />
     </div>
@@ -904,36 +1040,47 @@ function Tile({ l, big, live }: { l: Lens; big?: boolean; live?: string | undefi
   return <img data-live-thumb="" src={live ?? photo} alt="" className="size-full object-cover" style={{ filter: l.css }} draggable={false} decoding="async" />;
 }
 
-/** One info filter's preview: what the camera sees, with the filter drawn on it by the same code the snap uses. */
-function InfoTile({ k, data, live }: { k: InfoKey; data: InfoData; live?: string | undefined }) {
+/**
+ * One info filter's preview: what the camera sees, with the filter drawn on it
+ * by the same code the snap uses. Weather and battery show sample numbers
+ * until the real ones are in, so no tile is ever empty.
+ */
+function InfoTile({ k, data, look, live }: { k: InfoKey; data: InfoData; look?: InfoLook | undefined; live?: string | undefined }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const [fonts, setFonts] = useState(false);
+  useEffect(() => { void loadInfoFonts().then(() => setFonts(true)); }, []);
   useEffect(() => {
     const c = ref.current; const g = c?.getContext('2d'); if (!c || !g) return;
     g.clearRect(0, 0, c.width, c.height);
-    drawInfo(g, c.width, c.height, k, data);
-  }, [k, data]);
+    const shown = { weather: data.weather ?? SAMPLE_DATA.weather, battery: data.battery ?? SAMPLE_DATA.battery };
+    // The style it was left in, at a size that reads on a small tile.
+    const l = { ...defaultLook(k), ...(look && { style: look.style }) };
+    drawInfo(g, c.width, c.height, k, shown, { ...l, s: k === 'stamp' ? 1.3 : 1.15 });
+  }, [k, data, look, fonts]);
   return (
     <span className="relative block aspect-[9/16] w-full overflow-hidden rounded-[14px] bg-gradient-to-br from-[#2b2346] to-[#0d0d12]">
       {live && <img data-live-thumb="" src={live} alt="" className="absolute inset-0 size-full object-cover opacity-80" draggable={false} />}
-      <canvas ref={ref} width={180} height={320} className="absolute inset-0 size-full" />
+      <canvas ref={ref} width={270} height={480} className="absolute inset-0 size-full" />
       {k === 'none' && <CircleOff size={22} className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-white/85" />}
     </span>
   );
 }
 
-function InfoPicker({ list, current, data, live, onPick, onClose }: {
-  list: { key: InfoKey; name: string }[]; current: number; data: InfoData; live?: string | undefined; onPick: (i: number) => void; onClose: () => void;
+function InfoPicker({ list, current, data, looks, live, onPick, onClose }: {
+  list: { key: InfoKey; name: string; styles: string[] }[]; current: number; data: InfoData; looks: Partial<Record<InfoKey, InfoLook>>;
+  live?: string | undefined; onPick: (i: number) => void; onClose: () => void;
 }) {
   return (
     <Panel title="Info filters" onClose={onClose}>
-      <p className="-mt-1 shrink-0 px-4 pb-3 text-center text-[12.5px] text-white/55">Swipe across the camera to change them too</p>
-      <div className="grid grid-cols-3 content-start gap-x-2.5 gap-y-3.5 overflow-y-auto px-3.5 pb-4">
+      <p className="-mt-1 shrink-0 px-4 pb-3 text-center text-[12.5px] text-white/55">Swipe across the camera to change them. Tap one on the camera for another style.</p>
+      <div className="grid grid-cols-3 content-start gap-x-2.5 gap-y-3.5 overflow-y-auto px-3.5 pb-6">
         {list.map((f, i) => (
-          <button key={f.key} type="button" onClick={() => onPick(i)} className="flex min-w-0 flex-col items-center gap-1.5 text-[12px] font-semibold text-white/85">
+          <button key={f.key} type="button" onClick={() => onPick(i)} className="flex min-w-0 flex-col items-center gap-1 text-[12px] font-semibold text-white/85">
             <span className={cn('block w-full rounded-[16px] p-[2.5px]', i === current ? 'bg-white' : 'bg-white/10')}>
-              <InfoTile k={f.key} data={data} live={live} />
+              <InfoTile k={f.key} data={data} look={looks[f.key]} live={live} />
             </span>
             <span className="w-full truncate text-center">{f.name}</span>
+            {f.styles.length > 1 && <span className="-mt-0.5 text-[10.5px] font-medium text-white/45">{f.styles.length} styles</span>}
           </button>
         ))}
       </div>
