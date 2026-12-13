@@ -143,9 +143,9 @@ export function TvHeroBanner({ items, onPlayStream, onOpenDetails, paused = fals
       }}
     >
       {/* Phone: the poster, filling the width. Desktop: the backdrop. */}
-      <div key={current.id} className="absolute inset-0 -z-10 animate-fade-in">
-        {poster && <img src={poster} alt="" draggable={false} className="h-full w-full object-cover object-top md:hidden" />}
-        {backdrop && <img src={backdrop} alt="" draggable={false} className={cn('h-full w-full object-cover object-[50%_20%]', poster ? 'hidden md:block' : '')} />}
+      <div key={current.id} className="tvm-crossfade absolute inset-0 -z-10 overflow-hidden">
+        {poster && <img src={poster} alt="" draggable={false} className="tvm-drift h-full w-full object-cover object-top md:hidden" />}
+        {backdrop && <img src={backdrop} alt="" draggable={false} className={cn('tvm-drift h-full w-full object-cover object-[50%_20%]', poster ? 'hidden md:block' : '')} />}
       </div>
 
       {/*
@@ -163,7 +163,7 @@ export function TvHeroBanner({ items, onPlayStream, onOpenDetails, paused = fals
             tabIndex={-1}
             allow="autoplay; encrypted-media"
             referrerPolicy="strict-origin-when-cross-origin"
-            src={`https://www.youtube-nocookie.com/embed/${trailer}?autoplay=1&mute=1&controls=0&loop=1&playlist=${trailer}&modestbranding=1&playsinline=1&rel=0&iv_load_policy=3&disablekb=1&fs=0&enablejsapi=1`}
+            src={`https://www.youtube-nocookie.com/embed/${trailer}?autoplay=1&mute=1&controls=0&loop=1&playlist=${trailer}&modestbranding=1&playsinline=1&rel=0&iv_load_policy=3&cc_load_policy=0&disablekb=1&fs=0&enablejsapi=1`}
             onLoad={() => window.setTimeout(() => setRolling(true), 1400)}
             className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 border-0"
             style={{ width: 'max(100cqw, 177.78cqh)', height: 'max(100cqh, 56.25cqw)' }}
@@ -198,8 +198,8 @@ export function TvHeroBanner({ items, onPlayStream, onOpenDetails, paused = fals
         </button>
       )}
 
-      <div className="absolute inset-x-0 bottom-0 flex flex-col items-center gap-3 px-5 pb-9 text-center md:max-w-[640px] md:items-start md:px-10 md:pb-14 md:text-left lg:pl-[76px]">
-        <h1 className="line-clamp-2 text-balance text-[34px] font-extrabold leading-[1.02] tracking-[-0.03em] text-white md:text-[56px]">{title}</h1>
+      <div key={current.id} className="tvm-stagger absolute inset-x-0 bottom-0 flex flex-col items-center gap-3 px-5 pb-9 text-center md:max-w-[640px] md:items-start md:px-10 md:pb-14 md:text-left lg:pl-[76px]">
+        <h1 className="line-clamp-2 text-balance text-[34px] font-extrabold leading-[1.02] tracking-[-0.03em] text-white [text-shadow:0_2px_24px_rgb(0_0_0/0.45)] md:text-[56px]">{title}</h1>
 
         <div className="flex flex-wrap items-center justify-center gap-2 text-[12px] font-semibold md:justify-start">
           {year && <span className="rounded border border-white/35 bg-black/30 px-2 py-0.5 text-white">{year}</span>}
@@ -224,16 +224,16 @@ export function TvHeroBanner({ items, onPlayStream, onOpenDetails, paused = fals
           <button
             type="button"
             onClick={() => onPlayStream(current)}
-            className="flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-md bg-brand px-6 text-[15px] font-bold text-white transition hover:brightness-110 active:scale-[0.97] md:h-12 md:flex-none md:px-8"
+            className="tvm-sheen tvm-press flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-md bg-brand px-6 text-[15px] font-bold text-white shadow-[0_10px_30px_-10px_var(--color-brand)] hover:brightness-110 md:h-12 md:flex-none md:px-8"
           >
             <Play className="size-5 fill-white" /> Watch Now
           </button>
           <button
             type="button"
             onClick={() => toggleWatchlist(current)}
-            className="flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-md border border-white/25 bg-black/45 px-5 text-[15px] font-semibold text-white backdrop-blur-sm transition hover:bg-black/65 active:scale-[0.97] md:h-12 md:flex-none md:px-7"
+            className="tvm-press flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-md border border-white/25 bg-white/[0.08] px-5 text-[15px] font-semibold text-white backdrop-blur-md hover:bg-white/[0.16] md:h-12 md:flex-none md:px-7"
           >
-            {saved ? <Check className="size-5" strokeWidth={2.6} /> : <Plus className="size-5" strokeWidth={2.4} />}
+            {saved ? <Check key="on" className="tvm-tick size-5" strokeWidth={2.6} /> : <Plus className="size-5" strokeWidth={2.4} />}
             <span className="truncate">{saved ? 'In Watchlist' : 'Add to Watchlist'}</span>
           </button>
           <button
@@ -256,8 +256,11 @@ export function TvHeroBanner({ items, onPlayStream, onOpenDetails, paused = fals
                 aria-selected={i === active}
                 aria-label={`Show ${s.title || s.name}`}
                 onClick={() => setActive(i)}
-                className={cn('h-1 rounded-full transition-all duration-300', i === active ? 'w-6 bg-white' : 'w-1.5 bg-white/35 hover:bg-white/60')}
-              />
+                className={cn('relative h-1 overflow-hidden rounded-full transition-all duration-500 ease-out', i === active ? 'w-7 bg-white/30' : 'w-1.5 bg-white/35 hover:bg-white/60')}
+              >
+                {/* The live slide's dot fills over the time it stays up. */}
+                {i === active && <span key={active} className={cn('absolute inset-0 rounded-full bg-white', !trailer && 'tvm-fill')} style={!trailer ? { animationDuration: `${AUTO_MS}ms` } : undefined} />}
+              </button>
             ))}
           </div>
         )}

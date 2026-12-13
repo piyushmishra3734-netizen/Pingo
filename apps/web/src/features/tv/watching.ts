@@ -14,11 +14,16 @@ import { useSyncExternalStore } from 'react';
  *
  * ## What "watch along" can and cannot do
  *
- * The picture comes from third-party embedded players that give a page no
- * clock to read and no controls to drive, so this cannot hold two people at
- * the same second the way music can. Watch along puts a friend in the same
- * title, season and episode, follows them when they move on to the next one,
- * and leaves the play button to each of you.
+ * Watch along always puts a friend in the same title, season and episode, and
+ * follows them when they move on to the next one.
+ *
+ * When the film plays in PINGO's own player (MovieBox and the resolver
+ * sources: a `<video>` this page drives), the payload also says where in it
+ * this person is and when (`x`, `t`, `z`), and a friend watching along is held
+ * at the same second: their play, pause and seek are followed
+ * (`watch-sync.ts`), the way listening along follows a song. A third-party
+ * embedded player gives a page no clock to read and no controls to drive, so
+ * on one of those it stays title and episode only.
  */
 
 export interface Watching {
@@ -37,6 +42,19 @@ export interface Watching {
   p?: string;
   /** Whom this person is watching along with, so two people do not follow each other in a circle. */
   w?: string;
+  /** Seconds into the film at `t`. Only from PINGO's own player; a third-party page has no clock to read. */
+  x?: number;
+  /** When `x` was true, in epoch milliseconds. */
+  t?: number;
+  /** 1 while paused at `x`. */
+  z?: 1;
+}
+
+/** Where this person's own player is: seconds in, when, and whether it is paused. */
+export interface Playhead {
+  x: number;
+  t: number;
+  z?: 1;
 }
 
 const SHARE_KEY = 'pingo:tv-share-watching:v1';
@@ -86,9 +104,27 @@ export function setMyWatching(w: Watching | undefined) {
   mineListeners.forEach((fn) => fn());
 }
 
+/*
+ * The playhead of PINGO's own player. Set by `TvHlsPlayer` on play, pause and
+ * seek (settled for a moment, so dragging the seek line is one word), cleared
+ * when that player goes. One player plays at a time; `owner` keeps a player
+ * that is closing from clearing the one that replaced it.
+ */
+let playhead: Playhead | undefined;
+let owner: object | undefined;
+
+export function setMyPlayhead(by: object, p: Playhead | undefined) {
+  if (!p && owner !== by) return;
+  owner = p ? by : undefined;
+  if (JSON.stringify(playhead) === JSON.stringify(p)) return;
+  playhead = p;
+  if (mine) mineListeners.forEach((fn) => fn());
+}
+
 /** What this person is watching, to publish; nothing when it is switched off. */
 export function myWatching(): Watching | undefined {
-  return mine && shareWatchingOn() ? mine : undefined;
+  if (!mine || !shareWatchingOn()) return undefined;
+  return { ...mine, ...(playhead ?? {}) };
 }
 
 /** Calls `fn` when what this person is watching, or the switch, changes. */
@@ -109,6 +145,7 @@ const friendListeners = new Set<() => void>();
 
 const clip = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const int = (v: unknown, max: number) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max ? v : undefined);
+const num = (v: unknown, max: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max ? v : undefined);
 
 /** Reads somebody else's payload: drawn straight from another client, so nothing is trusted. */
 export function parseWatching(raw: unknown): Watching | undefined {
@@ -122,6 +159,8 @@ export function parseWatching(raw: unknown): Watching | undefined {
   const e = int(r.e, 5000);
   const w = clip(r.w, 64);
   const p = clip(r.p, 24);
+  const x = num(r.x, 12 * 3600);
+  const t = num(r.t, 8.64e15);
   return {
     n,
     y: r.y,
@@ -131,6 +170,7 @@ export function parseWatching(raw: unknown): Watching | undefined {
     ...(e ? { e } : {}),
     ...(w ? { w } : {}),
     ...(/^[A-Za-z0-9_-]{1,24}$/.test(p) ? { p } : {}),
+    ...(x !== undefined && t !== undefined ? { x, t, ...(r.z === 1 ? { z: 1 as const } : {}) } : {}),
   };
 }
 

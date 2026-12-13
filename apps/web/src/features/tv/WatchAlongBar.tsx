@@ -11,8 +11,8 @@ import { useWatching, watchingLine } from './watching.js';
  * episode here. The sibling of the music note (`music/ListenAlongBar`), in the
  * same paper, so one habit works for both.
  *
- * It opens the same episode and follows them to the next one; pressing play
- * is each person's own (see `watching.ts` for why).
+ * It opens the same episode and follows them to the next one; in PINGO's own
+ * player it also holds the same second (see `watching.ts`).
  */
 export function WatchAlongBar({ userId, name, myId, top }: { userId: string; name: string; myId: string | undefined; top: number }) {
   const tv = useWatching(userId);

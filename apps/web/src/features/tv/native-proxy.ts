@@ -21,19 +21,20 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
  * as PINGO TV opens, and the probe waits for it.
  */
 interface MovieBoxProxyPlugin {
-  start(): Promise<{ port: number }>;
+  /** `warm`: this build fetches a film ahead and has `/warm` (older builds answer without it). */
+  start(): Promise<{ port: number; warm?: boolean }>;
   stop(): Promise<void>;
 }
 
 const MovieBoxProxy = registerPlugin<MovieBoxProxyPlugin>('MovieBoxProxy');
 
-type Shell = { pingoDesktop?: { movieboxPort?: number } };
+type Shell = { pingoDesktop?: { movieboxPort?: number; movieboxWarm?: boolean } };
 
 let starting: Promise<number | null> | null = null;
 
-function publish(port: number) {
+function publish(port: number, warm: boolean) {
   const w = window as unknown as Shell;
-  w.pingoDesktop = { ...w.pingoDesktop, movieboxPort: port };
+  w.pingoDesktop = { ...w.pingoDesktop, movieboxPort: port, movieboxWarm: warm };
 }
 
 /**
@@ -46,9 +47,9 @@ export function ensureMovieBoxProxy(): Promise<number | null> {
   if (!Capacitor.isNativePlatform()) return Promise.resolve(null);
   if (!starting) {
     starting = MovieBoxProxy.start()
-      .then(({ port }) => {
+      .then(({ port, warm }) => {
         if (port > 0) {
-          publish(port);
+          publish(port, warm === true);
           return port;
         }
         starting = null;

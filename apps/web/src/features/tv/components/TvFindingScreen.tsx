@@ -47,8 +47,8 @@ export function TvFindingScreen({
         </div>
       ) : (
         <div className="absolute left-[7%] top-1/2 max-w-[min(520px,80%)] -translate-y-1/2">
-          {title && <p className="text-[clamp(30px,5vw,46px)] font-bold leading-none tracking-[-0.04em]">{title}</p>}
-          {meta && <p className="mt-2.5 text-[13px] text-white/55">{meta}</p>}
+          {title && <p className="tvm-page text-[clamp(30px,5vw,46px)] font-bold leading-none tracking-[-0.04em]">{title}</p>}
+          {meta && <p className="tvm-page mt-2.5 text-[13px] text-white/55 [animation-delay:120ms]">{meta}</p>}
           <span className="relative mt-6 block h-[2px] w-[140px] overflow-hidden rounded-full bg-white/15">
             <span className="absolute inset-y-0 w-2/5 rounded-full bg-white motion-safe:animate-[tv-line_1.3s_cubic-bezier(.4,0,.2,1)_infinite]" />
           </span>

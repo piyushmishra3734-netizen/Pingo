@@ -31,7 +31,7 @@ export function TvMediaRail({ title, sub, items, onSelect, isTop10 = false, land
   };
 
   return (
-    <section aria-label={title} className="group/rail relative mt-7 first:mt-0">
+    <section aria-label={title} className="tvm-rail group/rail relative mt-7 first:mt-0">
       <div className="mb-2 flex items-end justify-between gap-3 px-4 md:px-10">
         <div className="min-w-0">
           <h2 className="truncate text-[17px] font-semibold tracking-tight text-white/95 md:text-[22px]">{title}</h2>
@@ -49,18 +49,18 @@ export function TvMediaRail({ title, sub, items, onSelect, isTop10 = false, land
 
       <div
         ref={scrollRef}
-        className="flex snap-x snap-proximity gap-2.5 overflow-x-auto scroll-px-4 px-4 pb-1 md:gap-3.5 md:scroll-px-10 md:px-10 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex snap-x snap-proximity gap-2.5 overflow-x-auto scroll-px-4 px-4 pb-3 pt-1.5 md:gap-3.5 md:scroll-px-10 md:px-10 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {shown.map((media, i) => {
           const key = `${media.media_type || 'm'}-${media.id}-${i}`;
           if (isTop10) {
             return (
-              <div key={key} className="relative flex shrink-0 snap-start items-end">
+              <div key={key} className="tvm-card-in group/rank relative flex shrink-0 snap-start items-end">
                 {/* The rank, hollow and bleeding off behind the poster: the Top 10 signature. */}
                 <span
                   aria-hidden
-                  className="pointer-events-none -mr-5 select-none text-[112px] font-black leading-[0.78] tracking-[-0.09em] md:-mr-7 md:text-[150px]"
-                  style={{ color: 'transparent', WebkitTextStroke: '2px rgba(255,255,255,0.42)' }}
+                  className="pointer-events-none -mr-5 select-none bg-gradient-to-b from-white/70 via-white/25 to-transparent bg-clip-text text-[112px] font-black leading-[0.78] tracking-[-0.09em] transition-transform duration-500 group-hover/rank:-translate-y-1 md:-mr-7 md:text-[150px]"
+                  style={{ color: 'transparent', WebkitTextStroke: '1.5px rgba(255,255,255,0.5)' }}
                 >
                   {i + 1}
                 </span>
@@ -72,13 +72,13 @@ export function TvMediaRail({ title, sub, items, onSelect, isTop10 = false, land
           }
           if (landscape) {
             return (
-              <div key={key} className="w-[220px] shrink-0 snap-start md:w-[270px]">
+              <div key={key} className="tvm-card-in w-[220px] shrink-0 snap-start md:w-[270px]">
                 <TvLandscapeCard media={media} onSelect={onSelect} caption={caption?.(media)} play={playMark} />
               </div>
             );
           }
           return (
-            <div key={key} className="w-[108px] shrink-0 snap-start md:w-[150px]">
+            <div key={key} className="tvm-card-in w-[108px] shrink-0 snap-start md:w-[150px]">
               <TvMediaCard media={media} onSelect={onSelect} showTitle={false} />
             </div>
           );

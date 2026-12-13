@@ -156,6 +156,7 @@ export function TvMiniPlayer() {
             initialEpisode={target.episode}
             {...(target.source ? { initialSource: target.source } : {})}
             onSourceChange={setSourceNow}
+            {...(target.along ? { alongId: target.along.id } : {})}
             onClose={closeMini}
           />
         </Suspense>
@@ -185,7 +186,7 @@ export function TvMiniPlayer() {
       {target.along && (
         <p className="truncate bg-black px-3 py-1.5 text-[11.5px] font-medium text-white/60">
           With {target.along.name}
-          {friend ? ` · ${watchingLine(friend)}` : ' · press play together'}
+          {friend ? ` · ${watchingLine(friend)}` : ' · waiting for them'}
         </p>
       )}
     </div>

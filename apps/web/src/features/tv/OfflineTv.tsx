@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Capacitor } from '@capacitor/core';
-import { Download, Film, Play, Trash2, Wifi, WifiOff, X } from 'lucide-react';
+import { ArrowLeft, Download, Film, Play, RotateCw, Trash2, Wifi, WifiOff, X } from 'lucide-react';
 import { TvLogo } from './components/TvLogo.js';
 import { TvHlsPlayer } from './components/TvHlsPlayer.js';
+import { ensureMovieBoxProxy } from './native-proxy.js';
 import { enterImmersive, exitImmersive, isHandheld } from './immersive.js';
-import { formatBytes, removeTvDownload, useOffline, useTvDownloads, type TvDownload } from './downloads.js';
+import { cancelDownload, deleteDownload, formatBytes, localUrl, retryDownload, useOffline, useTvDownloads, type DownloadRow, type TvDownload } from './downloads.js';
 
 /**
  * PINGO TV with no internet: the films and episodes kept on the phone, the
@@ -14,20 +14,25 @@ import { formatBytes, removeTvDownload, useOffline, useTvDownloads, type TvDownl
  * come from the phone. With nothing downloaded yet it says what will appear
  * here, rather than showing rows that cannot load.
  */
-export function OfflineTv() {
+export function OfflineTv({ onClose }: { onClose?: () => void } = {}) {
   const offline = useOffline();
   const downloads = useTvDownloads();
   const [playing, setPlaying] = useState<TvDownload | null>(null);
-  const total = downloads.reduce((sum, d) => sum + d.bytes, 0);
+  const total = downloads.reduce((sum, d) => sum + (d.progress?.total || d.bytes), 0);
 
   return (
     <div className="tv-theme relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-page text-white">
       <header className="flex shrink-0 items-center gap-2 px-[18px] pb-2 pt-[max(14px,env(safe-area-inset-top))]">
+        {onClose && (
+          <button type="button" aria-label="Back" onClick={onClose} className="-ml-2 grid size-10 place-items-center rounded-full active:bg-white/10">
+            <ArrowLeft size={22} />
+          </button>
+        )}
         <TvLogo className="[&_img]:h-7" />
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-32 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <div className="mx-[18px] mt-3 flex items-center gap-3.5 rounded-2xl bg-white/[0.06] p-4 ring-1 ring-white/10">
+        <div className={`mx-[18px] mt-3 items-center gap-3.5 rounded-2xl bg-white/[0.06] p-4 ring-1 ring-white/10 ${onClose && !offline ? 'hidden' : 'flex'}`}>
           <span className="grid size-11 shrink-0 place-items-center rounded-full bg-white/[0.08]">
             {offline ? <WifiOff size={21} className="text-white/70" /> : <Wifi size={21} className="text-white" />}
           </span>
@@ -58,29 +63,34 @@ export function OfflineTv() {
             </p>
           </div>
         ) : (
-          <ul className="mt-4 space-y-1 px-2">
+          <ul className="tvm-stagger mt-4 space-y-1 px-2">
             {downloads.map((d) => (
               <li key={d.key} className="flex items-center gap-3 rounded-xl p-2 active:bg-white/[0.06]">
-                <button type="button" onClick={() => setPlaying(d)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+                <button type="button" disabled={d.progress?.state !== 'done'} onClick={() => setPlaying(d)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
                   <span className="relative grid h-[84px] w-14 shrink-0 place-items-center overflow-hidden rounded-lg bg-white/[0.08]">
                     {d.poster ? <img src={d.poster} alt="" className="h-full w-full object-cover" draggable={false} /> : <Film size={20} className="text-white/50" />}
-                    <span className="absolute inset-0 grid place-items-center bg-black/25">
-                      <Play size={18} className="fill-white text-white" />
+                    <span className="absolute inset-0 grid place-items-center bg-black/35">
+                      {d.progress?.state === 'done' ? <Play size={18} className="fill-white text-white" /> : <Ring row={d} />}
                     </span>
                   </span>
                   <span className="min-w-0 flex-1">
                     <b className="block truncate text-[15px] font-semibold">{d.title}</b>
                     <small className="block truncate text-[13px] text-white/60">
-                      {[d.type === 'tv' ? `S${d.season ?? 1} · E${d.episode ?? 1}` : d.year, d.duration ? `${Math.round(d.duration / 60)} min` : '', formatBytes(d.bytes)]
-                        .filter(Boolean)
-                        .join(' · ')}
+                      {[d.type === 'tv' ? `S${d.season ?? 1} · E${d.episode ?? 1}` : d.year, d.language, d.quality].filter(Boolean).join(' · ')}
+                    </small>
+                    <small className="block truncate text-[12.5px] text-white/45">{statusLine(d)}
                     </small>
                   </span>
                 </button>
+                {d.progress?.state === 'failed' && (
+                  <button type="button" aria-label={`Try ${d.title} again`} onClick={() => void retryDownload(d.key)} className="grid size-10 shrink-0 place-items-center rounded-full text-white/70 active:bg-white/10">
+                    <RotateCw size={18} />
+                  </button>
+                )}
                 <button
                   type="button"
-                  aria-label={`Delete ${d.title}`}
-                  onClick={() => removeTvDownload(d.key)}
+                  aria-label={d.progress?.state === 'done' ? `Delete ${d.title}` : `Cancel ${d.title}`}
+                  onClick={() => void (d.progress?.state === 'done' ? deleteDownload(d.key) : cancelDownload(d.key))}
                   className="grid size-10 shrink-0 place-items-center rounded-full text-white/60 active:bg-white/10"
                 >
                   <Trash2 size={18} />
@@ -107,6 +117,18 @@ function OfflinePlayer({ item, onClose }: { item: TvDownload; onClose: () => voi
   const [slot, setSlot] = useState<HTMLSpanElement | null>(null);
   const [full, setFull] = useState(false);
   const handheld = isHandheld();
+  // The file plays from the phone's own server, which may still be starting.
+  const [src, setSrc] = useState<string | null>(() => localUrl(item.key, item.format));
+  useEffect(() => {
+    if (src) return;
+    let live = true;
+    void ensureMovieBoxProxy().then(() => {
+      if (live) setSrc(localUrl(item.key, item.format));
+    });
+    return () => {
+      live = false;
+    };
+  }, [src, item.key]);
 
   useEffect(() => () => void exitImmersive(), []);
   useEffect(() => {
@@ -140,16 +162,53 @@ function OfflinePlayer({ item, onClose }: { item: TvDownload; onClose: () => voi
         <X size={20} />
       </button>
       <div className="relative min-h-0 flex-1">
-        <TvHlsPlayer
-          src={Capacitor.convertFileSrc(item.file)}
-          format="mp4"
+        {src && <TvHlsPlayer
+          src={src}
+          format={item.format ?? 'mp4'}
           title={item.title}
           {...(item.poster ? { poster: item.poster } : {})}
           meta={meta}
           slot={slot}
           fullscreen={{ on: full, toggle: toggleFull }}
-        />
+        />}
       </div>
     </div>
   );
+}
+
+/** The ring over a poster while it comes in: how much of it is on the phone. */
+function Ring({ row }: { row: DownloadRow }) {
+  const p = row.progress;
+  const share = p && p.total > 0 ? p.bytes / p.total : 0;
+  const r = 13;
+  const c = 2 * Math.PI * r;
+  return (
+    <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden>
+      <circle cx="17" cy="17" r={r} fill="none" stroke="rgba(255,255,255,.3)" strokeWidth="3" />
+      <circle
+        cx="17"
+        cy="17"
+        r={r}
+        fill="none"
+        stroke={p?.state === 'failed' ? '#ff6b6b' : '#fff'}
+        strokeWidth="3"
+        strokeLinecap="round"
+        strokeDasharray={c}
+        strokeDashoffset={c * (1 - Math.max(0.02, share))}
+        transform="rotate(-90 17 17)"
+        style={{ transition: 'stroke-dashoffset 600ms linear' }}
+      />
+    </svg>
+  );
+}
+
+function statusLine(d: DownloadRow): string {
+  const p = d.progress;
+  const size = formatBytes(p?.total || d.bytes);
+  if (!p) return 'Waiting…';
+  if (p.state === 'done') return size;
+  const pct = p.total > 0 ? Math.round((p.bytes / p.total) * 100) : 0;
+  if (p.state === 'failed') return `Stopped at ${pct}% · tap ↻ to try again`;
+  if (p.state === 'paused') return `Paused · ${pct}%`;
+  return `Downloading · ${pct}% of ${size}`;
 }

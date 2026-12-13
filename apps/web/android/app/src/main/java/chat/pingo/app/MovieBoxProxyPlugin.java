@@ -14,6 +14,7 @@ import org.json.JSONObject;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -56,9 +57,10 @@ import okhttp3.ResponseBody;
  *       {@code /subject/play} is asked whether that exact episode has a
  *       stream.</li>
  *   <li>The stream is handed back as a URL on this server's own
- *       {@code /stream}, which fetches it with the Referer the CDN demands and
- *       copies the bytes straight to the socket — no buffering, so a 1.4 GB
- *       film starts as fast as the CDN answers.</li>
+ *       {@code /stream}, which fetches it with the Referer the CDN demands.
+ *       The film is fetched ahead of the player over four connections into the
+ *       app's cache ({@link MovieBoxReadAhead}): as far as the line allows, up
+ *       to ~320 MB ahead on Wi-Fi and ~96 MB on mobile data.</li>
  * </ol>
  *
  * <p>Bound to 127.0.0.1 only: nothing on the network can reach it.
@@ -85,12 +87,49 @@ public class MovieBoxProxyPlugin extends Plugin {
      * resolver that is blocking the CDN. OkHttp keeps the real hostname for the
      * Host header and SNI, so the CDN still sees the name it expects.
      */
-    private static final OkHttpClient SYSTEM_CLIENT = new OkHttpClient();
+    private static final OkHttpClient SYSTEM_CLIENT = new OkHttpClient.Builder()
+            .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+            .build();
+
+    /*
+     * Answers kept for ten minutes. OkHttp asks the resolver for every new
+     * connection, and the read-ahead opens new connections all the time; asked
+     * over the network each time, a slow answer from 1.1.1.1 on Jio (up to ten
+     * seconds, twenty with the fallback) held up the film's start and every
+     * piece behind it. An answer past its ten minutes is still used if asking
+     * again fails.
+     */
+    private static final long DNS_KEEP_MS = 10 * 60_000L;
+    private static final java.util.concurrent.ConcurrentHashMap<String, List<InetAddress>> DNS_ANSWERS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, Long> DNS_AT = new java.util.concurrent.ConcurrentHashMap<>();
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
             .dns(MovieBoxProxyPlugin::dohLookup)
             .build();
 
     private static List<InetAddress> dohLookup(String hostname) throws UnknownHostException {
+        List<InetAddress> kept = DNS_ANSWERS.get(hostname);
+        Long at = DNS_AT.get(hostname);
+        if (kept != null && at != null && System.currentTimeMillis() - at < DNS_KEEP_MS) return kept;
+        synchronized (DNS_ANSWERS) {
+            // Several connections asking at once: one asks, the rest take its answer.
+            kept = DNS_ANSWERS.get(hostname);
+            at = DNS_AT.get(hostname);
+            if (kept != null && at != null && System.currentTimeMillis() - at < DNS_KEEP_MS) return kept;
+            try {
+                List<InetAddress> fresh = askDoh(hostname);
+                DNS_ANSWERS.put(hostname, fresh);
+                DNS_AT.put(hostname, System.currentTimeMillis());
+                return fresh;
+            } catch (UnknownHostException failed) {
+                if (kept != null) return kept;
+                throw failed;
+            }
+        }
+    }
+
+    private static List<InetAddress> askDoh(String hostname) throws UnknownHostException {
         String[] endpoints = {
                 "https://1.1.1.1/dns-query?name=" + hostname + "&type=A",
                 "https://8.8.8.8/resolve?name=" + hostname + "&type=A",
@@ -132,10 +171,15 @@ public class MovieBoxProxyPlugin extends Plugin {
         if (server != null && !server.isClosed()) {
             JSObject ret = new JSObject();
             ret.put("port", port);
+            ret.put("warm", true);
             call.resolve(ret);
             return;
         }
         try {
+            // Pieces of a film left by a run that was killed before it could tidy up.
+            // Here and not in the background, so it cannot race the first film's own folder.
+            MovieBoxReadAhead.deleteTree(filmRoot());
+
             server = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
             port = server.getLocalPort();
             acceptThread = new Thread(this::acceptLoop, "pingo-moviebox");
@@ -144,12 +188,23 @@ public class MovieBoxProxyPlugin extends Plugin {
 
             // Warm it: the DNS answer and MovieBox's guest token are fetched now, while PINGO TV opens,
             // so the first film does not wait for them.
-            Thread warm = new Thread(this::guestToken, "pingo-moviebox-warm");
+            Thread warm = new Thread(() -> {
+                // The addresses first (see DNS_ANSWERS): a cold lookup on Jio is what made the first film of a run fail.
+                for (String host : new String[] {"h5-api.aoneroom.com", SUPABASE_URL.substring(8), "bcdnxw.hakunaymatata.com"}) {
+                    try {
+                        dohLookup(host);
+                    } catch (Exception ignored) {
+                        // Asked again when it is needed.
+                    }
+                }
+                guestToken();
+            }, "pingo-moviebox-warm");
             warm.setDaemon(true);
             warm.start();
 
             JSObject ret = new JSObject();
             ret.put("port", port);
+            ret.put("warm", true);
             call.resolve(ret);
         } catch (Exception failed) {
             call.reject("MovieBox proxy did not start: " + failed.getMessage());
@@ -176,6 +231,7 @@ public class MovieBoxProxyPlugin extends Plugin {
         }
         server = null;
         port = 0;
+        closeFilm();
     }
 
     private void acceptLoop() {
@@ -235,8 +291,52 @@ public class MovieBoxProxyPlugin extends Plugin {
                 writeJson(out, 200, "{\"ok\":true}");
                 return;
             }
+            if ("/warm".equals(path)) {
+                warm(out, query.get("u"), query.get("r"));
+                return;
+            }
+            if (path.startsWith("/dl/")) {
+                download(out, path, query);
+                return;
+            }
+            if (path.startsWith("/hls/")) {
+                // /hls/<key>/<name>: a kept playlist download, for the player.
+                String[] hlsPath = path.substring(5).split("/", 2);
+                String key = MovieBoxDownloads.safe(hlsPath[0]);
+                if (key == null || hlsPath.length < 2) {
+                    writeJson(out, 404, "{\"error\":\"not found\"}");
+                    return;
+                }
+                downloads().serveHls(out, key, hlsPath[1]);
+                return;
+            }
+            if ("/local".equals(path)) {
+                String key = MovieBoxDownloads.safe(query.get("k"));
+                if (key == null) {
+                    writeJson(out, 400, "{\"error\":\"k is required\"}");
+                    return;
+                }
+                downloads().serve(out, key, headers.get("range"));
+                return;
+            }
+            if ("/sub".equals(path)) {
+                subtitle(out, query.get("u"));
+                return;
+            }
+            if ("/debug".equals(path)) {
+                MovieBoxReadAhead now = film;
+                writeJson(out, 200, now == null ? "{}" : now.stats());
+                return;
+            }
             if ("/stream".equals(path)) {
-                proxyStream(out, query.get("u"), query.get("r"), headers.get("range"));
+                // `direct=1`: copied straight through, no read-ahead (for measuring one against the other).
+                String u = query.get("u") == null ? "" : query.get("u");
+                boolean once = "1".equals(query.get("direct")) && straight.add(u);
+                try {
+                    proxyStream(out, query.get("u"), query.get("r"), headers.get("range"));
+                } finally {
+                    if (once) straight.remove(u);
+                }
                 return;
             }
             resolve(out, query);
@@ -316,9 +416,84 @@ public class MovieBoxProxyPlugin extends Plugin {
     // The stream, copied straight through
     // ---------------------------------------------------------------------
 
+    /*
+     * The film being played, fetched ahead over several connections
+     * (MovieBoxReadAhead). One at a time: a new film closes the last one and
+     * frees its cache. The mini window and the full page ask for the same
+     * address, so handing over between them finds the pieces already here.
+     */
+    private MovieBoxReadAhead film;
+    /** Addresses that did not answer byte ranges: copied straight through, not asked again. */
+    private final java.util.Set<String> straight = Collections.synchronizedSet(new java.util.HashSet<>());
+    private int filmCount = 0;
+
+    /** How far ahead to fetch: generous on Wi-Fi, careful on mobile data, and never more than a quarter of the free space. */
+    private long aheadBudget() {
+        long want = 96L * 1024 * 1024;
+        try {
+            android.net.ConnectivityManager cm =
+                    (android.net.ConnectivityManager) getContext().getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+            if (cm != null && !cm.isActiveNetworkMetered()) want = 320L * 1024 * 1024;
+        } catch (Exception ignored) {
+            // Unknown network: the careful budget.
+        }
+        long free = getContext().getCacheDir().getUsableSpace();
+        return Math.max(8L * 1024 * 1024, Math.min(want, free / 4));
+    }
+
+    private File filmRoot() {
+        return new File(getContext().getCacheDir(), "moviebox-ahead");
+    }
+
+    /** The read-ahead for this address, opened if it is new; null where the server cannot do ranges. */
+    private synchronized MovieBoxReadAhead filmFor(String target, String referer, boolean warmOnly) {
+        if (straight.contains(target)) return null;
+        if (film != null && film.url.equals(target)) return film;
+        // A page opened while a film plays: the film keeps its read-ahead; the page simply gets no head start.
+        if (warmOnly && film != null && film.playingNow()) return null;
+        if (film != null) film.close();
+        film = null;
+        try {
+            File dir = new File(filmRoot(), Integer.toString(++filmCount));
+            film = MovieBoxReadAhead.open(CLIENT, target, referer, UA, dir, this::aheadBudget);
+            return film;
+        } catch (MovieBoxReadAhead.NotRangeable notRangeable) {
+            Log.i(TAG, "copied straight through: " + notRangeable.getMessage());
+            straight.add(target);
+            return null;
+        } catch (IOException failed) {
+            Log.w(TAG, "read-ahead did not open, copying straight through", failed);
+            return null;
+        }
+    }
+
+    /**
+     * A film's page opened: its first pieces are fetched now, so the play button
+     * finds them on the phone. Answers at once; the fetching carries on behind.
+     */
+    private void warm(OutputStream out, String target, String referer) throws IOException {
+        if (target == null || !target.matches("^https://[a-z0-9.-]+\\.(hakunaymatata\\.com|aoneroom\\.com|moviebox\\.ph|mzfi\\.me)/.*")) {
+            writeJson(out, 403, "{\"error\":\"host not allowed\"}");
+            return;
+        }
+        writeEmpty(out, 204);
+        filmFor(target, referer, true);
+    }
+
+    private synchronized void closeFilm() {
+        if (film != null) film.close();
+        film = null;
+    }
+
     private void proxyStream(OutputStream out, String target, String referer, String range) throws IOException {
         if (target == null || !target.matches("^https://[a-z0-9.-]+\\.(hakunaymatata\\.com|aoneroom\\.com|moviebox\\.ph|mzfi\\.me)/.*")) {
             writeJson(out, 403, "{\"error\":\"host not allowed\"}");
+            return;
+        }
+
+        MovieBoxReadAhead ahead = filmFor(target, referer, false);
+        if (ahead != null) {
+            serveAhead(out, ahead, range);
             return;
         }
 
@@ -361,6 +536,55 @@ public class MovieBoxProxyPlugin extends Plugin {
         }
     }
 
+    /** Answers a player's request from the read-ahead: the range it asked for, or the whole film. */
+    private void serveAhead(OutputStream out, MovieBoxReadAhead ahead, String range) throws IOException {
+        long total = ahead.total();
+        long start = 0;
+        long end = total - 1;
+        boolean partial = false;
+        if (range != null && range.startsWith("bytes=")) {
+            String spec = range.substring(6).split(",")[0].trim();
+            int dash = spec.indexOf('-');
+            try {
+                if (dash == 0) {
+                    // "bytes=-500": the last 500 bytes.
+                    long suffix = Long.parseLong(spec.substring(1));
+                    start = Math.max(0, total - suffix);
+                } else if (dash > 0) {
+                    start = Long.parseLong(spec.substring(0, dash));
+                    String tail = spec.substring(dash + 1);
+                    if (!tail.isEmpty()) end = Math.min(end, Long.parseLong(tail));
+                }
+                partial = true;
+            } catch (NumberFormatException malformed) {
+                start = 0;
+                end = total - 1;
+            }
+        }
+        if (start >= total || start > end) {
+            String head = "HTTP/1.1 416 Range Not Satisfiable\r\n"
+                    + "Content-Range: bytes */" + total + "\r\n"
+                    + "Access-Control-Allow-Origin: *\r\n"
+                    + "Content-Length: 0\r\n"
+                    + "Connection: close\r\n\r\n";
+            out.write(head.getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            return;
+        }
+
+        StringBuilder head = new StringBuilder();
+        head.append(partial ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n");
+        head.append("Content-Type: ").append(ahead.contentType()).append("\r\n");
+        head.append("Content-Length: ").append(end - start + 1).append("\r\n");
+        if (partial) head.append("Content-Range: bytes ").append(start).append('-').append(end).append('/').append(total).append("\r\n");
+        head.append("Accept-Ranges: bytes\r\n");
+        head.append("Access-Control-Allow-Origin: *\r\n");
+        head.append("Access-Control-Expose-Headers: content-length, content-range, accept-ranges\r\n");
+        head.append("Connection: close\r\n\r\n");
+        out.write(head.toString().getBytes(StandardCharsets.UTF_8));
+        ahead.serve(out, start, end);
+    }
+
     private static void copyHeader(Response response, StringBuilder head, String name) {
         String value = response.header(name);
         if (value != null && !value.isEmpty()) head.append(name).append(": ").append(value).append("\r\n");
@@ -384,7 +608,11 @@ public class MovieBoxProxyPlugin extends Plugin {
             return;
         }
 
-        JSONObject details = tmdbDetails(type, tmdbId);
+        JSONObject details = null;
+        for (int attempt = 0; attempt < 3 && details == null; attempt++) {
+            if (attempt > 0) pause(400);
+            details = tmdbDetails(type, tmdbId);
+        }
         String title = firstNonEmpty(
                 details == null ? null : details.optString("title", null),
                 details == null ? null : details.optString("name", null),
@@ -395,7 +623,11 @@ public class MovieBoxProxyPlugin extends Plugin {
             return;
         }
 
-        String bearer = guestToken();
+        String bearer = null;
+        for (int attempt = 0; attempt < 3 && bearer == null; attempt++) {
+            if (attempt > 0) pause(400);
+            bearer = guestToken();
+        }
         if (bearer == null) {
             writeJson(out, 502, "{\"error\":\"MovieBox is not answering\"}");
             return;
@@ -407,8 +639,43 @@ public class MovieBoxProxyPlugin extends Plugin {
         int wantedType = "tv".equals(type) ? 2 : 1;
         String originalLanguage = details.optString("original_language", "");
 
+        /*
+         * Every step is asked up to three times, and a step that did not answer
+         * is never taken for "MovieBox does not have it". It used to be: the first
+         * film after the app opened (cold connections, a slow lookup on Jio)
+         * often timed out somewhere, came back as "nothing" and was handed the
+         * fallback or another dub, and pressing back and trying again worked.
+         * Now an unanswered MovieBox is reported as an error (502), and only a
+         * real "no such film" gets the fallback.
+         */
+        /*
+         * A dub picked in the player's Audio menu: that exact MovieBox title,
+         * no search. MovieBox keeps every language as its own title with its
+         * own files, so "changing the audio" is playing another title.
+         */
+        String pinId = query.get("dub");
+        String pinPath = query.get("path");
+        JSONObject pinned = null;
+        if (pinId != null && pinId.matches("\\d{1,25}") && pinPath != null && pinPath.matches("[A-Za-z0-9_-]{1,160}")) {
+            pinned = new JSONObject();
+            pinned.put("subjectId", pinId);
+            pinned.put("detailPath", pinPath);
+            pinned.put("title", title);
+            String code = query.get("dublang");
+            pinned.put("__dub", code != null && code.matches("[a-z]{2,4}") ? code : lang);
+        }
+        List<JSONObject> found = pinned != null ? new ArrayList<>() : null;
+        for (int attempt = 0; attempt < 3 && found == null; attempt++) {
+            if (attempt > 0) pause(400);
+            found = search(title, bearer);
+        }
+        if (found == null) {
+            writeJson(out, 502, "{\"error\":\"MovieBox did not answer\"}");
+            return;
+        }
         List<JSONObject> ranked = new ArrayList<>();
-        for (JSONObject item : search(title, bearer)) {
+        if (pinned != null) ranked.add(pinned);
+        for (JSONObject item : found) {
             if (item.optInt("subjectType", 0) != wantedType) continue;
             String subjectId = item.optString("subjectId", null);
             String detailPath = item.optString("detailPath", null);
@@ -427,15 +694,21 @@ public class MovieBoxProxyPlugin extends Plugin {
         int se = "tv".equals(type) ? season : 0;
         int ep = "tv".equals(type) ? episode : 0;
 
+        boolean unanswered = false;
         for (int i = 0; i < Math.min(4, ranked.size()); i++) {
             JSONObject item = ranked.get(i);
-            JSONObject check = playCheck(
-                    item.optString("subjectId"),
-                    item.optString("detailPath"),
-                    se,
-                    ep,
-                    bearer);
-            if (check == null) continue;
+            JSONObject check = NO_ANSWER;
+            for (int attempt = 0; attempt < 3 && check == NO_ANSWER; attempt++) {
+                if (attempt > 0) pause(400);
+                check = playCheck(
+                        item.optString("subjectId"),
+                        item.optString("detailPath"),
+                        se,
+                        ep,
+                        bearer);
+            }
+            if (check == NO_ANSWER) unanswered = true;
+            if (check == null || check == NO_ANSWER) continue;
 
             JSONArray streams = check.optJSONArray("streams");
             if (streams == null || streams.length() == 0) continue;
@@ -465,6 +738,11 @@ public class MovieBoxProxyPlugin extends Plugin {
                 if (resolution != null && !resolution.isEmpty()) source.put("quality", resolution + "p");
                 long duration = stream.optLong("duration", 0);
                 if (duration > 0) source.put("duration", duration);
+                long size = stream.optLong("size", 0);
+                if (size > 0) source.put("size", size);
+                // The CDN address and Referer, for a download (the page hands them back to /dl/start).
+                source.put("cdn", streamUrl);
+                source.put("referer", referer);
                 source.put("subject", item.optString("title", "").trim());
                 sources.put(source);
             }
@@ -472,7 +750,24 @@ public class MovieBoxProxyPlugin extends Plugin {
 
             JSONObject body = new JSONObject();
             body.put("sources", sources);
+            // The other languages MovieBox has for this title, and its subtitles. Neither may hold up the film.
+            try {
+                body.put("dubs", dubsOf(item.optString("detailPath"), item.optString("subjectId"), bearer));
+            } catch (Exception ignored) {
+                // No Audio menu this time.
+            }
+            try {
+                JSONObject first = streams.optJSONObject(0);
+                body.put("captions", captionsOf(first == null ? "" : first.optString("id", ""), item.optString("subjectId"), item.optString("detailPath"), referer, bearer));
+            } catch (Exception ignored) {
+                // No subtitles this time.
+            }
             writeJson(out, 200, body.toString());
+            return;
+        }
+
+        if (unanswered) {
+            writeJson(out, 502, "{\"error\":\"MovieBox did not answer\"}");
             return;
         }
 
@@ -488,6 +783,159 @@ public class MovieBoxProxyPlugin extends Plugin {
         JSONObject body = new JSONObject();
         body.put("sources", sources);
         writeJson(out, 200, body.toString());
+    }
+
+    private Request.Builder api(String url, String bearer) {
+        return new Request.Builder()
+                .url(url)
+                .header("User-Agent", UA)
+                .header("Referer", "https://" + MOVIEBOX_HOST + "/")
+                .header("Origin", "https://" + MOVIEBOX_HOST)
+                .header("x-client-info", CLIENT_INFO)
+                .header("x-request-lang", "en")
+                .header("Accept", "application/json")
+                .header("Authorization", "Bearer " + bearer);
+    }
+
+    /**
+     * The languages MovieBox has this title in, each its own title with its own
+     * files: [{id, path, lang, name, current}]. Only real audio (type 0); the
+     * "Arabic sub" kind are the same audio with burnt-in subtitles.
+     */
+    private JSONArray dubsOf(String detailPath, String currentId, String bearer) throws Exception {
+        JSONArray out = new JSONArray();
+        try (Response response = CLIENT.newCall(api(MOVIEBOX_API + "/detail?detailPath=" + detailPath + "&host=" + MOVIEBOX_HOST, bearer).build()).execute()) {
+            ResponseBody body = response.body();
+            if (!response.isSuccessful() || body == null) return out;
+            JSONObject data = new JSONObject(body.string()).optJSONObject("data");
+            JSONObject subject = data == null ? null : data.optJSONObject("subject");
+            JSONArray dubs = subject == null ? null : subject.optJSONArray("dubs");
+            if (dubs == null) return out;
+            for (int i = 0; i < dubs.length(); i++) {
+                JSONObject dub = dubs.optJSONObject(i);
+                if (dub == null || dub.optInt("type", 0) != 0) continue;
+                out.put(new JSONObject()
+                        .put("id", dub.optString("subjectId"))
+                        .put("path", dub.optString("detailPath"))
+                        .put("lang", dub.optString("lanCode"))
+                        .put("name", dub.optString("lanName"))
+                        .put("current", dub.optString("subjectId").equals(currentId)));
+            }
+        }
+        return out;
+    }
+
+    /** MovieBox's subtitle files for one stream, as addresses on this server (/sub turns SRT into WebVTT). */
+    private JSONArray captionsOf(String streamId, String subjectId, String detailPath, String referer, String bearer) throws Exception {
+        JSONArray out = new JSONArray();
+        if (streamId.isEmpty()) return out;
+        Request request = api(MOVIEBOX_API + "/subject/caption?format=MP4&id=" + streamId + "&subjectId=" + subjectId
+                + "&detailPath=" + detailPath + "&host=" + MOVIEBOX_HOST, bearer).header("Referer", referer).build();
+        try (Response response = CLIENT.newCall(request).execute()) {
+            ResponseBody body = response.body();
+            if (!response.isSuccessful() || body == null) return out;
+            JSONObject data = new JSONObject(body.string()).optJSONObject("data");
+            JSONArray captions = data == null ? null : data.optJSONArray("captions");
+            if (captions == null) return out;
+            for (int i = 0; i < captions.length(); i++) {
+                JSONObject caption = captions.optJSONObject(i);
+                if (caption == null || caption.optString("url", "").isEmpty()) continue;
+                out.put(new JSONObject()
+                        .put("label", caption.optString("lanName", caption.optString("lan")))
+                        .put("lang", caption.optString("lan"))
+                        .put("url", "http://127.0.0.1:" + port + "/sub?u=" + encode(caption.optString("url"))));
+            }
+        }
+        return out;
+    }
+
+    private static final String ALLOWED = "^https://[a-z0-9.-]+\\.(hakunaymatata\\.com|aoneroom\\.com|moviebox\\.ph|mzfi\\.me)/.*";
+
+    /** A subtitle file, fetched and turned from SRT into WebVTT (what a <track> plays). */
+    private void subtitle(OutputStream out, String target) throws IOException {
+        if (target == null || !target.matches(ALLOWED)) {
+            writeJson(out, 403, "{\"error\":\"host not allowed\"}");
+            return;
+        }
+        String text;
+        try (Response response = CLIENT.newCall(new Request.Builder().url(target).header("User-Agent", UA).build()).execute()) {
+            ResponseBody body = response.body();
+            if (!response.isSuccessful() || body == null) {
+                writeJson(out, 502, "{\"error\":\"subtitle did not load\"}");
+                return;
+            }
+            text = body.string();
+        }
+        if (!text.trim().startsWith("WEBVTT")) {
+            text = "WEBVTT\n\n" + text.replace("\r\n", "\n").replaceAll("(\\d{2}:\\d{2}:\\d{2}),(\\d{3})", "$1.$2");
+        }
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        String head = "HTTP/1.1 200 OK\r\nContent-Type: text/vtt; charset=utf-8\r\nContent-Length: " + bytes.length
+                + "\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n";
+        out.write(head.getBytes(StandardCharsets.UTF_8));
+        out.write(bytes);
+        out.flush();
+    }
+
+    /** One for the whole app: a download keeps going when the page reloads or the server moves to another port. */
+    private static MovieBoxDownloads downloads;
+
+    private MovieBoxDownloads downloads() {
+        synchronized (MovieBoxProxyPlugin.class) {
+            if (downloads == null) {
+                // Its own HTTP/1.1 connections with time limits: on HTTP/2 a download shares one connection with playback, and a stall there held it at zero bytes.
+                OkHttpClient client = CLIENT.newBuilder()
+                        .protocols(java.util.Collections.singletonList(okhttp3.Protocol.HTTP_1_1))
+                        .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                        .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                        .build();
+                downloads = new MovieBoxDownloads(new File(getContext().getApplicationContext().getFilesDir(), "tv-downloads"), client, UA);
+            }
+            return downloads;
+        }
+    }
+
+    /** /dl/start, /dl/resume, /dl/cancel, /dl/delete, /dl/status: the page's downloads. */
+    private void download(OutputStream out, String path, Map<String, String> query) throws IOException {
+        MovieBoxDownloads dl = downloads();
+        if ("/dl/status".equals(path)) {
+            writeJson(out, 200, dl.status());
+            return;
+        }
+        String key = MovieBoxDownloads.safe(query.get("k"));
+        if (key == null) {
+            writeJson(out, 400, "{\"error\":\"k is required\"}");
+            return;
+        }
+        switch (path) {
+            case "/dl/start": {
+                String target = query.get("u");
+                boolean hls = "1".equals(query.get("hls"));
+                // MovieBox files come only from MovieBox's hosts; a playlist source may be any https host.
+                if (target == null || !(hls ? target.startsWith("https://") : target.matches(ALLOWED))) {
+                    writeJson(out, 403, "{\"error\":\"host not allowed\"}");
+                    return;
+                }
+                dl.start(key, target, query.get("r"), hls);
+                break;
+            }
+            case "/dl/resume":
+                if (!dl.resume(key)) {
+                    writeJson(out, 404, "{\"error\":\"nothing to resume\"}");
+                    return;
+                }
+                break;
+            case "/dl/cancel":
+                dl.cancel(key);
+                break;
+            case "/dl/delete":
+                dl.delete(key);
+                break;
+            default:
+                writeJson(out, 404, "{\"error\":\"unknown\"}");
+                return;
+        }
+        writeJson(out, 200, dl.status());
     }
 
     private JSONObject tmdbDetails(String type, String id) {
@@ -572,19 +1020,20 @@ public class MovieBoxProxyPlugin extends Plugin {
 
             try (Response response = CLIENT.newCall(request).execute()) {
                 ResponseBody responseBody = response.body();
-                if (!response.isSuccessful() || responseBody == null) return out;
+                if (!response.isSuccessful() || responseBody == null) return null;
                 JSONObject json = new JSONObject(responseBody.string());
                 JSONArray items = json.optJSONObject("data") == null
                         ? null
                         : json.optJSONObject("data").optJSONArray("items");
-                if (items == null) return out;
+                if (items == null) return json.optJSONObject("data") == null ? null : out;
                 for (int i = 0; i < items.length(); i++) {
                     JSONObject item = items.optJSONObject(i);
                     if (item != null) out.add(item);
                 }
             }
-        } catch (Exception ignored) {
-            // An empty list is the honest answer.
+        } catch (Exception unanswered) {
+            // Not "nothing found": nothing heard. Asked again by the caller.
+            return null;
         }
         return out;
     }
@@ -631,7 +1080,7 @@ public class MovieBoxProxyPlugin extends Plugin {
 
             try (Response response = CLIENT.newCall(request).execute()) {
                 ResponseBody body = response.body();
-                if (!response.isSuccessful() || body == null) return null;
+                if (!response.isSuccessful() || body == null) return NO_ANSWER;
                 JSONObject json = new JSONObject(body.string());
                 JSONObject data = json.optJSONObject("data");
                 if (data == null || !data.optBoolean("hasResource", false)) return null;
@@ -645,6 +1094,8 @@ public class MovieBoxProxyPlugin extends Plugin {
                     if (stream == null || stream.optString("url", "").isEmpty()) continue;
                     JSONObject one = new JSONObject();
                     one.put("url", stream.optString("url"));
+                    one.put("id", stream.optString("id", ""));
+                    one.put("size", stream.optLong("size", 0));
                     one.put("resolutions", stream.optString("resolutions", ""));
                     one.put("duration", stream.optLong("duration", 0));
                     out.put(one);
@@ -657,7 +1108,18 @@ public class MovieBoxProxyPlugin extends Plugin {
                 return result;
             }
         } catch (Exception failed) {
-            return null;
+            return NO_ANSWER;
+        }
+    }
+
+    /** playCheck's "MovieBox did not answer", as against null, "it answered: no stream". */
+    private static final JSONObject NO_ANSWER = new JSONObject();
+
+    private static void pause(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException stop) {
+            Thread.currentThread().interrupt();
         }
     }
 

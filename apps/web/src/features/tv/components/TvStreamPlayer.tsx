@@ -26,7 +26,9 @@ import { TvLogo } from './TvLogo.js';
 import { setPopupGuard } from '../../native/popup-guard.js';
 import { pushBackHandler } from '../../native/back-stack.js';
 import { TvFindingScreen } from './TvFindingScreen.js';
-import { getTmdbBackdropUrl } from '../api/tmdb.js';
+import { getTmdbBackdropUrl, getTmdbPosterUrl } from '../api/tmdb.js';
+import { canDownload, cancelDownload, deleteDownload, downloadKey, formatBytes, localUrl, retryDownload, startDownload, useDownload } from '../downloads.js';
+import type { ChromeDownload } from './TvPlayerChrome.js';
 import { TvSourceMenu } from './TvSourceMenu.js';
 import { TvShareSheet } from './TvShareSheet.js';
 import { enterImmersive, exitImmersive, isHandheld } from '../immersive.js';
@@ -41,6 +43,7 @@ import {
   type CrowdScore,
 } from '../source-intel.js';
 import {
+  prewarmMovieBox,
   probeHindiSource,
   probeIframe,
   probeNetMirrorSource,
@@ -48,6 +51,8 @@ import {
   rankProbes,
   type AudioPreference,
   type SourceProbe,
+  type StreamEntry,
+  playsLanguage,
 } from '../sourceProbe.js';
 
 export interface StreamProvider {
@@ -441,7 +446,7 @@ function rankSources(
   crowd: Record<string, CrowdScore> = {},
 ): SourceProbe[] {
   const usable = (p: SourceProbe) => p.status === 'ready' || p.status === 'reachable';
-  const hindi = (p: SourceProbe) => (p.audio ?? []).some((label) => /hindi|hin\b/i.test(label));
+  const hindi = (p: SourceProbe) => playsLanguage(p, 'hi');
   const key = (p: SourceProbe) => [
     usable(p) ? 1 : 0,
     crowdRejects(crowd[p.id]) ? 0 : 1,
@@ -492,6 +497,9 @@ const REACH_TIMEOUT_MS = 4000;
  * is tried. Long enough for a slow host on a bad connection, short enough that
  * a dead one is not a full minute of black.
  */
+/** How long the first play waits for MovieBox (it says the language) before a faster source opens. */
+const MOVIEBOX_WAIT_MS = 7000;
+
 const GRACE_MS = 20000;
 
 /**
@@ -507,6 +515,34 @@ const GRACE_MS = 20000;
  * It cannot see a host that answers and then shows nothing (VidSrc.pm did
  * that), which is why the timer still exists.
  */
+/**
+ * The answer a source gave that is playing right now, for the player that
+ * takes over from this one.
+ *
+ * The mini window going full page (and back) is a second player for the same
+ * film on the same server. Asked again, the server takes seconds (MovieBox is
+ * a search, a lookup and a stream check), and the finding screen stood over a
+ * film that had been playing a moment before. The new player takes this answer
+ * instead, opens the stream straight away and carries on from the same second
+ * (`TvHlsPlayer`'s resume). The other servers are still asked, for the source
+ * menu, but none of them can move it.
+ *
+ * Kept for ten minutes: a stream's signed address outlives that comfortably.
+ */
+const playingAnswers = new Map<string, { probe: SourceProbe; at: number }>();
+const HANDOFF_MS = 10 * 60_000;
+const answerKey = (type: MediaType, id: number, season: number, episode: number, source: string) =>
+  `${type}:${id}:${type === 'tv' ? `${season}:${episode}` : '0:0'}:${source}`;
+function playingAnswer(key: string): SourceProbe | undefined {
+  const kept = playingAnswers.get(key);
+  if (!kept) return undefined;
+  if (Date.now() - kept.at > HANDOFF_MS) {
+    playingAnswers.delete(key);
+    return undefined;
+  }
+  return kept.probe;
+}
+
 const reachCache = new Map<string, Promise<boolean>>();
 function isReachable(url: string): Promise<boolean> {
   const cached = reachCache.get(url);
@@ -870,6 +906,8 @@ export function TvStreamPlayer({
     const total = available.length;
     /** Set once a ready playlist has been opened, so later ones only upgrade. */
     let openedReady = false;
+    const askedAt = Date.now();
+    let waitTimer = 0;
 
     const settle = (probe: SourceProbe) => {
       if (!live) return;
@@ -886,6 +924,20 @@ export function TvStreamPlayer({
         setAutoMode(true);
         notify('That server is not available here, using the best one', 3000);
       }
+      decide();
+    };
+
+    /*
+     * MovieBox is the one source that says which language a film is in, and it
+     * answers a second or three after the fastest ones. Opening whichever was
+     * first meant a film started on Giant in the wrong language, and could not
+     * be moved once playing; the second try, with MovieBox's answer kept, was
+     * right. So until MovieBox has answered (at most MOVIEBOX_WAIT_MS), only a
+     * source that has confirmed the wanted language opens.
+     */
+    const decide = () => {
+      if (!live) return;
+
 
       const answers = Object.values(collected);
       const othersPending = available.some((p) => !LAST_RESORT.has(p.id) && !collected[p.id]);
@@ -893,13 +945,25 @@ export function TvStreamPlayer({
       const best = ranked[0];
 
       // The viewer may have picked a source while the answers were arriving.
+      const movieBoxPending = available.some((p) => p.id === 'moviebox-hindi') && !collected['moviebox-hindi'];
+      const waited = Date.now() - askedAt;
+      const wantsLang = audioPrefValue.current !== 'any';
+      const langConfirmed = (p: SourceProbe) =>
+        audioPrefValue.current !== 'any' && playsLanguage(p, audioPrefValue.current);
+      const holdForMovieBox =
+        !openedReady && !manualPickRef.current && !requestedSource.current && movieBoxPending && wantsLang && waited < MOVIEBOX_WAIT_MS && !!best && best.id !== 'moviebox-hindi' && !langConfirmed(best);
+      if (holdForMovieBox) {
+        if (!waitTimer) waitTimer = window.setTimeout(decide, MOVIEBOX_WAIT_MS - waited + 50);
+        return;
+      }
+
       if (best && !manualPickRef.current) {
         if (!openedReady && best.status === 'ready') {
           openedReady = true;
           setProbing(false);
           setSelectedProviderId(best.id);
           const wantsHindi = audioPrefValue.current === 'hi';
-          const hasHindi = (best.audio ?? []).some((label) => /hindi|hin\b/i.test(label));
+          const hasHindi = playsLanguage(best, 'hi');
           const label = available.find((p) => p.id === best.id)?.name ?? best.id.replace(/^fx-/, '');
           notify(
             wantsHindi && best.audio?.length && !hasHindi
@@ -935,7 +999,21 @@ export function TvStreamPlayer({
       }
     };
 
+    /*
+     * Taking over a film that was playing a moment ago (the mini window and the
+     * full page): that server's answer is already known, so it is on screen at
+     * once and not asked again. See `playingAnswers`.
+     */
+    const handedOver = requestedSource.current
+      ? playingAnswer(answerKey(mediaType, media.id, season, episode, requestedSource.current))
+      : undefined;
+    if (handedOver) {
+      // Through the same path as a fresh answer; queued, so the state set above lands first.
+      queueMicrotask(() => settle({ ...handedOver }));
+    }
+
     for (const p of resolverSources) {
+      if (handedOver && p.id === handedOver.id) continue;
       // Re-keyed to the app's id ('fx-giant'); everything downstream looks the
       // answer up by the id the lineup uses, not by the resolver's name.
       const answer =
@@ -947,6 +1025,7 @@ export function TvStreamPlayer({
       void answer.then((result) => settle({ ...result, id: p.id }));
     }
     for (const p of iframeSources) {
+      if (handedOver && p.id === handedOver.id) continue;
       const started = Date.now();
       void Promise.all([probeIframe(p.buildUrl(mediaType, media.id, season, episode)), checked]).then(([status, answers]) => {
         // "has" turns "the site answered" into "the film is there"; "missing" takes it out.
@@ -958,6 +1037,7 @@ export function TvStreamPlayer({
 
     return () => {
       live = false;
+      window.clearTimeout(waitTimer);
     };
   }, [available, mediaType, media.id, season, episode, notify]);
 
@@ -1238,10 +1318,190 @@ export function TvStreamPlayer({
     setEntryIndex(0);
   }, [provider.id, media.id, season, episode]);
 
-  const activeStream =
+  // Watching along: held at the friend's second, when both play in PINGO's own player.
+  const syncWith = useMemo(
+    () => (alongId ? { userId: alongId, mediaId: media.id, type: mediaType, season, episode } : undefined),
+    [alongId, media.id, mediaType, season, episode],
+  );
+
+  const remoteStream =
     provider.kind === 'hls' && activeProbe?.status === 'ready'
       ? (activeProbe.urls?.[entryIndex] ?? activeProbe.url)
       : null;
+
+  /*
+   * -- MovieBox: languages and downloads ---------------------------------------
+   *
+   * MovieBox keeps each language as its own title with its own files, so the
+   * Audio menu's choice asks the proxy for that title and plays it from the
+   * same second (TvHlsPlayer carries the spot across files).
+   */
+  const movieBox = provider.id === 'moviebox-hindi' && activeProbe?.status === 'ready';
+  const dubs = movieBox ? (activeProbe?.dubs ?? []) : [];
+  const dubIndex = Math.max(0, dubs.findIndex((d) => d.current));
+  const pickDub = useCallback(
+    (index: number) => {
+      const chosen = dubs[index];
+      if (!chosen || chosen.current) return;
+      void probeHindiSource(media.id, mediaType, season, episode, audioPrefValue.current, media.original_language, chosen).then((probe) => {
+        if (probe.status !== 'ready') {
+          notify(`${chosen.name} didn’t load. Staying on this one.`, 2600);
+          return;
+        }
+        setEntryIndex(0);
+        setProbes((current) => ({ ...current, [provider.id]: { ...probe, id: provider.id } }));
+      });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dubs, media.id, mediaType, season, episode, provider.id],
+  );
+
+  /*
+   * The download: the language playing now, at a quality the viewer picks.
+   * Once it is on the phone, the film plays from the phone - straight away,
+   * from the same second, if it finished while being watched.
+   */
+  /*
+   * Another source playing: the download still comes from MovieBox, in the
+   * viewer's own language setting. Its answer is usually here already (every
+   * source is asked at once); if not, it is asked quietly in the background.
+   */
+  const mbAsked = probes['moviebox-hindi'];
+  const [mbQuiet, setMbQuiet] = useState<{ key: string; probe: SourceProbe | null } | null>(null);
+  const mbKey = `${mediaType}:${media.id}:${isTv ? `${season}:${episode}` : ''}`;
+  useEffect(() => {
+    if (movieBox || !remoteStream || !canDownload() || mbAsked?.status === 'ready') return;
+    if (mbQuiet?.key === mbKey) return;
+    let live = true;
+    void probeHindiSource(media.id, mediaType, season, episode, audioPrefValue.current, media.original_language).then((probe) => {
+      if (live) setMbQuiet({ key: mbKey, probe: probe.status === 'ready' ? probe : null });
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [movieBox, remoteStream, mbAsked?.status, mbKey]);
+  const dlProbe: SourceProbe | undefined = movieBox
+    ? activeProbe
+    : mbAsked?.status === 'ready'
+      ? mbAsked
+      : mbQuiet?.key === mbKey
+        ? (mbQuiet.probe ?? undefined)
+        : undefined;
+  // Asked and not found (MovieBox has no copy): the panel says so instead of "looking".
+  const dlMissing = !dlProbe && (mbAsked ? mbAsked.status !== 'ready' && mbAsked.status !== 'pending' : mbQuiet?.key === mbKey);
+  const dlDubs = dlProbe?.dubs ?? [];
+
+  /*
+   * The Audio menu: MovieBox's languages on any source. On MovieBox, choosing
+   * one swaps the file in place; on another source it moves the film to
+   * MovieBox in that language, from the same second.
+   */
+  const menuDubs = movieBox ? dubs : dlDubs;
+  const menuDubIndex = movieBox ? dubIndex : -1;
+  const pickMenuDub = useCallback(
+    (index: number) => {
+      if (movieBox) {
+        pickDub(index);
+        return;
+      }
+      const chosen = dlDubs[index];
+      if (!chosen) return;
+      void probeHindiSource(media.id, mediaType, season, episode, audioPrefValue.current, media.original_language, chosen).then((probe) => {
+        if (probe.status !== 'ready') {
+          notify(`${chosen.name} didn’t load. Staying on this one.`, 2600);
+          return;
+        }
+        setEntryIndex(0);
+        setProbes((current) => ({ ...current, 'moviebox-hindi': { ...probe, id: 'moviebox-hindi' } }));
+        selectSource('moviebox-hindi', false);
+      });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [movieBox, pickDub, dlDubs, media.id, mediaType, season, episode, selectSource],
+  );
+  const dubNow = movieBox ? dubs[dubIndex] : dlDubs.find((d) => d.current);
+  const dubLang = dubNow ? `${dubNow.lang}${dubNow.id.slice(-6)}` : audioPrefValue.current;
+  // The button shows on every source; only MovieBox's files can be kept, and the panel says so on the others.
+  const dlKey = remoteStream && canDownload() ? downloadKey(mediaType, media.id, isTv ? season : undefined, isTv ? episode : undefined, dubLang) : undefined;
+  const dlRow = useDownload(dlKey);
+  const localSrc = dlKey && dlRow?.progress?.state === 'done' ? localUrl(dlKey, dlRow.format) : null;
+  const localFormat: 'mp4' | 'hls' | undefined = localSrc ? (dlRow?.format ?? 'mp4') : undefined;
+  const activeStream = remoteStream ? (localSrc ?? remoteStream) : null;
+  const languageName = dubNow?.name ?? dlProbe?.audio?.[0] ?? 'Hindi';
+
+  /*
+   * MovieBox does not have it: the source playing now is kept instead, piece
+   * by piece (MovieBoxDownloads.runHls). Only a playlist source in PINGO's own
+   * player can be; a page from another site cannot.
+   */
+  const fallbackEntries: StreamEntry[] =
+    dlMissing && !movieBox && provider.kind === 'hls' && activeProbe?.status === 'ready'
+      ? (activeProbe.entries?.length
+          ? activeProbe.entries
+          : (activeProbe.urls ?? (activeProbe.url ? [activeProbe.url] : [])).map((url) => ({ url, label: activeProbe.quality ?? 'Auto', audio: activeProbe.audio ?? [] })))
+      : [];
+  // Every language the file carries, the viewer's own first ("Hindi + English").
+  const fallbackLanguage = [...(activeProbe?.audio ?? [])]
+    .sort((a, b) => Number(/hindi/i.test(b) && audioPrefValue.current === 'hi') - Number(/hindi/i.test(a) && audioPrefValue.current === 'hi'))
+    .join(' + ');
+  type DlChoice = { label: string; detail: string; cdn: string; referer?: string | undefined; size?: number | undefined; quality?: string | undefined; hls: boolean; language: string };
+  const dlChoices: DlChoice[] = [
+    ...(dlProbe?.entries ?? [])
+      .filter((entry) => entry.cdn)
+      .map((entry) => ({
+        label: entry.quality ?? entry.label,
+        detail: [languageName, entry.size ? formatBytes(entry.size) : ''].filter(Boolean).join(' · '),
+        cdn: entry.cdn!,
+        referer: entry.referer,
+        size: entry.size,
+        quality: entry.quality,
+        hls: false,
+        language: languageName,
+      })),
+    ...fallbackEntries.map((entry) => ({
+      label: entry.quality ?? entry.label,
+      detail: [provider.name, fallbackLanguage].filter(Boolean).join(' · '),
+      cdn: entry.url,
+      quality: entry.quality,
+      hls: activeProbe?.format !== 'mp4',
+      language: fallbackLanguage,
+    })),
+  ];
+  const download: ChromeDownload | undefined = dlKey
+    ? {
+        state: dlRow?.progress?.state ?? (dlRow ? 'downloading' : 'none'),
+        progress: dlRow?.progress && dlRow.progress.total > 0 ? dlRow.progress.bytes / dlRow.progress.total : 0,
+        summary: dlRow ? [dlRow.language, dlRow.quality, formatBytes(dlRow.progress?.total || dlRow.bytes)].filter(Boolean).join(' · ') : undefined,
+        ...(dlChoices.length ? {} : dlMissing ? { note: 'This one isn’t available to download.' } : { note: 'Looking for a copy to download…' }),
+        options: dlChoices.map((entry) => ({
+            label: entry.label,
+            detail: entry.detail,
+            onPick: () => {
+              void startDownload(
+                {
+                  key: dlKey,
+                  id: media.id,
+                  type: mediaType,
+                  title,
+                  ...(isTv ? { season, episode } : {}),
+                  year: (media.release_date || media.first_air_date || '').slice(0, 4),
+                  language: entry.language,
+                  ...(entry.quality ? { quality: entry.quality } : {}),
+                  bytes: entry.size ?? 0,
+                  format: entry.hls ? 'hls' : 'mp4',
+                  ...(media.poster_path ? { posterUrl: getTmdbPosterUrl(media.poster_path, 'w185') ?? undefined } : {}),
+                },
+                { cdn: entry.cdn, hls: entry.hls, ...(entry.referer !== undefined ? { referer: entry.referer } : {}) },
+              );
+              notify(`Downloading ${entry.quality ?? ''}`.trim(), 2000);
+            },
+          })),
+        onCancel: () => void cancelDownload(dlKey),
+        onDelete: () => void deleteDownload(dlKey),
+        onRetry: () => void retryDownload(dlKey),
+      }
+    : undefined;
 
   /*
    * Only sources that answered belong on screen.
@@ -1281,10 +1541,33 @@ export function TvStreamPlayer({
    * stays gone until the episode changes or the stream is reloaded.
    */
   const playing = provider.kind === 'hls' && !activeEmbed ? hasStarted : frameLoaded;
-  const [settled, setSettled] = useState<boolean>(false);
+  /*
+   * A film taken over from the other player (mini window and full page) was
+   * already found: no finding screen for it, just the film picking up.
+   */
+  const handoff = useRef<boolean>(
+    Boolean(initialSource && playingAnswer(answerKey(mediaType, media.id, initialSeason, initialEpisode, initialSource))),
+  );
+  const [settled, setSettled] = useState<boolean>(handoff.current);
   useEffect(() => {
+    if (handoff.current) {
+      handoff.current = false;
+      return;
+    }
     setSettled(false);
   }, [media.id, season, episode, reloadKey]);
+
+  // The answer that is playing, kept for the player that may take over (see `playingAnswers`).
+  const playingProbe = probes[provider.id];
+  useEffect(() => {
+    if (!playing || !playingProbe || (playingProbe.status !== 'ready' && playingProbe.status !== 'reachable')) return;
+    const key = answerKey(mediaType, media.id, season, episode, provider.id);
+    playingAnswers.set(key, { probe: playingProbe, at: Date.now() });
+    // Stamped again as this player goes: that is when the next one would take over.
+    return () => {
+      playingAnswers.set(key, { probe: playingProbe, at: Date.now() });
+    };
+  }, [playing, playingProbe, provider.id, mediaType, media.id, season, episode]);
   useEffect(() => {
     if (settled || !playing) return;
     const t = window.setTimeout(() => setSettled(true), provider.kind === 'hls' ? 1200 : 2500);
@@ -1404,6 +1687,30 @@ export function TvStreamPlayer({
         .catch(() => setIsTheater(true));
     } else setIsTheater((on) => !on);
   }, []);
+  /*
+   * The full-screen button in PINGO's own controls. On a phone it is the
+   * sideways mode (the screen turns and the bars go, as if the phone had been
+   * turned); out of it, the bars come back and the phone may turn upright.
+   * On a computer it is the same full screen as the bar's button.
+   */
+  const fullscreenControl = useMemo(
+    () =>
+      handheld
+        ? {
+            on: immersive,
+            toggle: () => {
+              if (immersiveRef.current) {
+                setStepOut(true);
+                return;
+              }
+              setStepOut(false);
+              void enterImmersive(rootRef.current, true);
+            },
+          }
+        : { on: cinema, toggle: toggleFull },
+    [handheld, immersive, cinema, toggleFull],
+  );
+
   /*
    * Leaving the film leaves full screen too (the phone's sideways mode handles
    * its own). A beat later, and only if the player really went: React's dev
@@ -1934,7 +2241,18 @@ export function TvStreamPlayer({
                     <TvHlsPlayer
                       key={`${activeStream}-${reloadKey}`}
                       src={activeStream}
-                      format={activeProbe?.format}
+                      {...(menuDubs.length > 0 ? { dubs: menuDubs.map((d) => d.name), dubIndex: menuDubIndex, onDub: pickMenuDub } : {})}
+                      {...(download ? { download } : {})}
+                      {...(!mini ? { fullscreen: fullscreenControl } : {})}
+                      {...(isTv && provider.isHindi
+                        ? {
+                            onNearEnd: () =>
+                              prewarmMovieBox(media.id, mediaType, season, episode + 1, {
+                                ...(media.original_language ? { originalLanguage: media.original_language } : {}),
+                              }),
+                          }
+                        : {})}
+                      format={localFormat ?? activeProbe?.format}
                       title={title}
                       subtitles={activeProbe?.subtitles ?? []}
                       entries={activeProbe?.entries ?? []}
@@ -1947,6 +2265,7 @@ export function TvStreamPlayer({
                       {...(cinema ? { onActivity: wakeBar } : {})}
                       about={media.overview || undefined}
                       onFail={handleStreamFailure}
+                      syncWith={syncWith}
                       onPlaying={() => {
                         playingRef.current = true;
                         setHasStarted(true);

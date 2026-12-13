@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { pushBackHandler } from '../../native/back-stack.js';
 
 /**
  * PINGO TV's own controls, over a `<video>` it plays itself (MovieBox and the
@@ -50,6 +51,26 @@ export interface ChromeSettings {
   versions: string[];
   versionIndex: number;
   onVersion: ((index: number) => void) | undefined;
+  /** MovieBox's languages, each its own file: shown under Audio in place of tracks. */
+  dubs?: string[] | undefined;
+  dubIndex?: number | undefined;
+  onDub?: ((index: number) => void) | undefined;
+}
+
+/** The download button and its panel. */
+export interface ChromeDownload {
+  state: 'none' | 'downloading' | 'paused' | 'failed' | 'done';
+  /** 0..1 while downloading. */
+  progress: number;
+  /** "Hindi dub · 480p · 1.4 GB", once there is a download. */
+  summary?: string | undefined;
+  /** What can be downloaded: "480p" / "Hindi dub · 1.4 GB". */
+  options: { label: string; detail: string; onPick: () => void }[];
+  /** Said in place of the options while there are none: still looking, or none to be had. */
+  note?: string | undefined;
+  onCancel: () => void;
+  onDelete: () => void;
+  onRetry: () => void;
 }
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
@@ -131,6 +152,52 @@ function FullGlyph({ on }: { on: boolean }) {
   );
 }
 
+/**
+ * The download button: an arrow; while downloading, a ring that fills as the
+ * bytes come in; a tick once the film is on the phone.
+ */
+function DownloadGlyph({ state, progress }: { state: ChromeDownload['state']; progress: number }) {
+  const r = 9;
+  const c = 2 * Math.PI * r;
+  if (state === 'done') {
+    return (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden className="tvm-tick">
+        <circle cx="12" cy="12" r={r} fill="#fff" />
+        <path d="M8 12.2l2.6 2.6L16 9.4" stroke="#000" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (state === 'downloading' || state === 'paused' || state === 'failed') {
+    return (
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden>
+        <circle cx="12" cy="12" r={r} stroke="rgba(255,255,255,.25)" strokeWidth="2" />
+        <circle
+          cx="12"
+          cy="12"
+          r={r}
+          stroke={state === 'failed' ? '#ff6b6b' : '#fff'}
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={c * (1 - Math.max(0.02, Math.min(1, progress)))}
+          transform="rotate(-90 12 12)"
+          style={{ transition: 'stroke-dashoffset 600ms linear' }}
+        />
+        {state === 'downloading' ? (
+          <rect x="9.5" y="9.5" width="5" height="5" rx="1" fill="#fff" />
+        ) : (
+          <path d="M12 8.5v6M9.5 12.5L12 15l2.5-2.5" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        )}
+      </svg>
+    );
+  }
+  return (
+    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14" />
+    </svg>
+  );
+}
+
 function SunGlyph() {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
@@ -169,6 +236,7 @@ export function TvPlayerChrome({
   hideTitle = false,
   onActivity,
   fullscreen,
+  download,
 }: {
   video: HTMLVideoElement | null;
   title: string;
@@ -185,6 +253,8 @@ export function TvPlayerChrome({
   onActivity?: (() => void) | undefined;
   /** Full screen, in the corner where every player keeps it. Left out in the small player. */
   fullscreen?: { on: boolean; toggle: () => void } | undefined;
+  /** The download button, left of settings. Left out where downloading is not possible. */
+  download?: ChromeDownload | undefined;
 }) {
   const [playing, setPlaying] = useState(false);
   const [at, setAt] = useState(0);
@@ -192,7 +262,8 @@ export function TvPlayerChrome({
   const [buffered, setBuffered] = useState(0);
   const [waiting, setWaiting] = useState(false);
   const [shown, setShown] = useState(true);
-  const [sheet, setSheet] = useState(false);
+  /** The panel open over the film: settings, or the download one. */
+  const [sheet, setSheet] = useState<false | 'settings' | 'download'>(false);
   const [scrub, setScrub] = useState<number | null>(null);
   /** The side a double tap jumped, and how far all the taps in that run have gone. */
   const [jump, setJump] = useState<{ side: 'back' | 'fwd'; total: number } | null>(null);
@@ -839,8 +910,19 @@ export function TvPlayerChrome({
             )}
           </div>
           {!compact && <span className="min-w-[52px] text-right text-[13px] font-medium tabular-nums text-white/50">{fmt(duration)}</span>}
+          {!compact && download && (
+            <button
+              type="button"
+              aria-label={download.state === 'done' ? 'Downloaded' : download.state === 'downloading' ? `Downloading, ${Math.round(download.progress * 100)}%` : 'Download'}
+              title={download.state === 'done' ? 'Downloaded' : 'Download'}
+              className={cn(ui, 'ml-1.5 grid size-8 place-items-center')}
+              onClick={() => setSheet('download')}
+            >
+              <DownloadGlyph state={download.state} progress={download.progress} />
+            </button>
+          )}
           {!compact && hasSettings && settings && (
-            <button type="button" aria-label="Audio, subtitles and speed" className={cn(ui, 'ml-1.5 grid size-8 place-items-center')} onClick={() => setSheet(true)}>
+            <button type="button" aria-label="Audio, subtitles and speed" className={cn(ui, 'ml-1.5 grid size-8 place-items-center')} onClick={() => setSheet('settings')}>
               <TuneGlyph />
             </button>
           )}
@@ -860,13 +942,14 @@ export function TvPlayerChrome({
 
       {/* Settings: one panel, text and a tick. */}
       {!compact && settings && (
-        <SettingsPanel open={sheet} onClose={() => setSheet(false)} settings={settings} speed={speed} onSpeed={(v) => {
+        <SettingsPanel open={sheet === 'settings'} onClose={() => setSheet(false)} settings={settings} speed={speed} onSpeed={(v) => {
             rateBeforeFast.current = v;
             endFast(false);
             if (video) video.playbackRate = v;
             setSpeed(v);
           }} />
       )}
+      {!compact && download && <DownloadPanel open={sheet === 'download'} onClose={() => setSheet(false)} download={download} />}
     </div>
   );
 }
@@ -876,6 +959,71 @@ function cn(ui: boolean, extra = ''): string {
   return `${ui ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none'} outline-none hover:opacity-90 active:scale-[0.94] transition-[transform,opacity] duration-150 ${extra}`;
 }
 
+/** The panel both menus share: over the film, sliding in from the right. */
+function Panel({ open, onClose, label, children }: { open: boolean; onClose: () => void; label: string; children: ReactNode }) {
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', esc, true);
+    // The phone's back button closes the menu, not the film.
+    const dropBack = pushBackHandler(() => {
+      onClose();
+      return true;
+    });
+    return () => {
+      window.removeEventListener('keydown', esc, true);
+      dropBack();
+    };
+  }, [open, onClose]);
+  return (
+    <>
+      <div aria-hidden className="absolute inset-0 backdrop-blur-[2px] transition-opacity duration-300" style={{ opacity: open ? 1 : 0, pointerEvents: open ? 'auto' : 'none', background: 'rgba(0,0,0,.38)' }} onPointerUp={onClose} />
+      <div
+        role="dialog"
+        aria-label={label}
+        aria-hidden={!open}
+        inert={!open}
+        className="absolute bottom-3 right-3 max-h-[calc(100%-24px)] w-[min(300px,calc(100%-24px))] origin-bottom-right overflow-y-auto rounded-[18px] bg-[rgba(16,17,20,.94)] px-2 py-2 shadow-[0_24px_60px_-12px_rgb(0_0_0/0.8)] ring-1 ring-white/10 backdrop-blur-xl [scrollbar-width:none]"
+        style={{
+          transform: open ? 'none' : 'translateY(16px) scale(0.94)',
+          opacity: open ? 1 : 0,
+          pointerEvents: open ? 'auto' : 'none',
+          transition: open ? 'transform 380ms cubic-bezier(.22,1,.36,1), opacity 200ms' : 'transform 220ms ease-in, opacity 160ms',
+        }}
+      >
+        {children}
+      </div>
+    </>
+  );
+}
+
+/** A choice in a list: its name, and a tick on the one that is on. */
+function Choice({ label, on, hint, onClick }: { label: string; on?: boolean; hint?: string | undefined; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-[10px] px-3.5 py-[11px] text-left text-[14.5px] font-medium transition-colors ${on ? 'bg-white/[0.07]' : 'hover:bg-white/[0.05] active:bg-white/[0.05]'}`}
+    >
+      <span className="truncate">{label}</span>
+      {on ? <CheckGlyph /> : hint ? <span className="shrink-0 text-[13px] text-white/45">{hint}</span> : null}
+    </button>
+  );
+}
+
+type SettingsPage = 'quality' | 'audio' | 'subtitles' | 'speed';
+
+/**
+ * Settings, the way YouTube lays them out: one short list - Quality, Audio,
+ * Subtitles, Speed - each with what it is set to, and each opening its own
+ * page with a way back. It used to be every option of every kind in one
+ * column, and a film with twenty subtitle languages filled the screen.
+ */
 function SettingsPanel({
   open,
   onClose,
@@ -889,78 +1037,138 @@ function SettingsPanel({
   speed: number;
   onSpeed: (v: number) => void;
 }) {
+  const [page, setPage] = useState<SettingsPage | null>(null);
   useEffect(() => {
-    if (!open) return;
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', esc, true);
-    return () => window.removeEventListener('keydown', esc, true);
-  }, [open, onClose]);
+    if (!open) setPage(null);
+  }, [open]);
+  const s = settings;
 
-  const Row = ({ label, on, hint, onClick }: { label: string; on: boolean; hint?: string; onClick: () => void }) => (
+  // Quality: the stream's own levels where it has them (HLS), else the files the source offered (MovieBox's 360p, 480p...).
+  const levelMode = s.levels.length > 1;
+  const qualityNames = levelMode ? ['Auto', ...s.levels.map((l) => l.label)] : s.versions;
+  const qualityOn = levelMode ? (s.levelId === -1 ? 0 : s.levels.findIndex((l) => l.id === s.levelId) + 1) : s.versionIndex;
+  const pickQuality = (i: number) => {
+    if (i === qualityOn) return;
+    if (levelMode) s.onLevel(i === 0 ? -1 : s.levels[i - 1]!.id);
+    else s.onVersion?.(i);
+  };
+  // Always shown, even with one quality: the viewer sees what is playing.
+  const hasQuality = qualityNames.length > 0;
+
+  // Audio: MovieBox's languages (each its own file) where there are some, else the stream's tracks.
+  const dubMode = (s.dubs?.length ?? 0) > 0 && !!s.onDub;
+  const audioNames = dubMode ? s.dubs! : s.audio.map((a) => a.label);
+  const audioOn = dubMode ? (s.dubIndex ?? 0) : Math.max(0, s.audio.findIndex((a) => a.id === s.audioId));
+  const pickAudio = (i: number) => {
+    if (i === audioOn) return;
+    if (dubMode) s.onDub?.(i);
+    else s.onAudio(s.audio[i]!.id);
+  };
+  const hasAudio = true;
+  const hasSubs = s.subtitles.length > 0;
+  const speedName = (v: number) => (v === 1 ? 'Normal' : `${v}x`);
+
+  const Row = ({ label, value, to }: { label: string; value: string; to: SettingsPage }) => (
     <button
       type="button"
-      onClick={onClick}
-      className={`flex w-full cursor-pointer items-center justify-between rounded-[10px] px-3.5 py-[11px] text-left text-[14.5px] font-medium transition-colors ${on ? 'bg-white/[0.07]' : 'hover:bg-white/[0.05] active:bg-white/[0.05]'}`}
+      onClick={() => setPage(to)}
+      className="flex w-full cursor-pointer items-center gap-3 rounded-[10px] px-3.5 py-[12px] text-left text-[14.5px] font-medium hover:bg-white/[0.05] active:bg-white/[0.05]"
     >
-      <span className="truncate">{label}</span>
-      {on ? <CheckGlyph /> : hint ? <span className="text-[13px] text-white/45">{hint}</span> : null}
+      <span className="flex-1">{label}</span>
+      <span className="max-w-[45%] truncate text-[13px] text-white/50">{value}</span>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,.5)" strokeWidth="2" strokeLinecap="round" aria-hidden>
+        <path d="M9 6l6 6-6 6" />
+      </svg>
     </button>
   );
-  const Head = ({ children }: { children: string }) => <p className="px-3.5 pb-2 pt-1 text-[12px] font-medium text-white/45">{children}</p>;
+  const Back = ({ title }: { title: string }) => (
+    <button type="button" onClick={() => setPage(null)} className="mb-1 flex w-full items-center gap-2 border-b border-white/10 px-2.5 pb-2.5 pt-1.5 text-left text-[14.5px] font-semibold">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" aria-hidden>
+        <path d="M15 6l-6 6 6 6" />
+      </svg>
+      {title}
+    </button>
+  );
 
-  const s = settings;
   return (
-    <>
-      <div aria-hidden className="absolute inset-0 transition-opacity duration-300" style={{ opacity: open ? 1 : 0, pointerEvents: open ? 'auto' : 'none', background: 'rgba(0,0,0,.3)' }} onPointerUp={onClose} />
-      <div
-        role="dialog"
-        aria-label="Audio, subtitles and speed"
-        aria-hidden={!open}
-        inert={!open}
-        className="absolute right-3 top-3 max-h-[calc(100%-24px)] w-[min(300px,calc(100%-24px))] overflow-y-auto rounded-[18px] bg-[rgba(16,17,20,.96)] px-2 py-4 [scrollbar-width:none]"
-        style={{
-          transform: `translateX(${open ? 0 : 340}px)`,
-          opacity: open ? 1 : 0,
-          pointerEvents: open ? 'auto' : 'none',
-          transition: 'transform 280ms cubic-bezier(.2,.8,.2,1), opacity 200ms',
-        }}
-      >
-        {s.audio.length > 1 && (
-          <div className="pb-2.5">
-            <Head>Audio</Head>
-            {s.audio.map((a) => <Row key={a.id} label={a.label} on={a.id === s.audioId} onClick={() => s.onAudio(a.id)} />)}
-          </div>
-        )}
-        {s.subtitles.length > 0 && (
-          <div className="pb-2.5">
-            <Head>Subtitles</Head>
-            <Row label="Off" on={s.subLabel === null} onClick={() => s.onSubtitle(null)} />
-            {s.subtitles.map((l) => <Row key={l} label={l} on={s.subLabel === l} onClick={() => s.onSubtitle(l)} />)}
-          </div>
-        )}
-        {s.levels.length > 1 && (
-          <div className="pb-2.5">
-            <Head>Quality</Head>
-            <Row label="Auto" on={s.levelId === -1} onClick={() => s.onLevel(-1)} />
-            {s.levels.map((l) => <Row key={l.id} label={l.label} on={s.levelId === l.id} onClick={() => s.onLevel(l.id)} />)}
-          </div>
-        )}
-        {s.versions.length > 1 && s.onVersion && (
-          <div className="pb-2.5">
-            <Head>Version</Head>
-            {s.versions.map((v, i) => <Row key={`${v}-${i}`} label={v} on={i === s.versionIndex} onClick={() => s.onVersion?.(i)} />)}
-          </div>
-        )}
-        <div>
-          <Head>Speed</Head>
-          {SPEEDS.map((v) => <Row key={v} label={v === 1 ? 'Normal' : `${v}x`} on={speed === v} onClick={() => onSpeed(v)} />)}
-        </div>
+    <Panel open={open} onClose={onClose} label="Settings">
+      {/* Each page slides in from the side it was reached from, like a phone menu. */}
+      <div key={page ?? 'main'} className={page ? 'tvm-slide-in' : 'tvm-slide-back'}>
+      {page === null && (
+        <>
+          {hasQuality && <Row label="Quality" value={qualityNames[qualityOn] ?? ''} to="quality" />}
+          {hasAudio && <Row label="Audio" value={audioNames[audioOn] ?? 'Default'} to="audio" />}
+          {hasSubs && <Row label="Subtitles" value={s.subLabel ?? 'Off'} to="subtitles" />}
+          <Row label="Speed" value={speedName(speed)} to="speed" />
+        </>
+      )}
+      {page === 'quality' && (
+        <>
+          <Back title="Quality" />
+          {qualityNames.map((name, i) => <Choice key={`${name}-${i}`} label={name} on={i === qualityOn} onClick={() => { pickQuality(i); setPage(null); }} />)}
+        </>
+      )}
+      {page === 'audio' && (
+        <>
+          <Back title="Audio" />
+          {audioNames.length === 0 && <Choice label="Default" on onClick={() => setPage(null)} />}
+          {audioNames.map((name, i) => <Choice key={`${name}-${i}`} label={name} on={i === audioOn} onClick={() => { pickAudio(i); setPage(null); }} />)}
+        </>
+      )}
+      {page === 'subtitles' && (
+        <>
+          <Back title="Subtitles" />
+          <Choice label="Off" on={s.subLabel === null} onClick={() => { s.onSubtitle(null); setPage(null); }} />
+          {s.subtitles.map((l) => <Choice key={l} label={l} on={s.subLabel === l} onClick={() => { s.onSubtitle(l); setPage(null); }} />)}
+        </>
+      )}
+      {page === 'speed' && (
+        <>
+          <Back title="Speed" />
+          {SPEEDS.map((v) => <Choice key={v} label={speedName(v)} on={speed === v} onClick={() => { onSpeed(v); setPage(null); }} />)}
+        </>
+      )}
       </div>
-    </>
+    </Panel>
+  );
+}
+
+/**
+ * The download panel. Nothing downloaded: which file to keep - the language
+ * playing now, at each quality MovieBox has, with its size. Coming in: how
+ * far, and a way to stop. On the phone: what it is, and a way to delete it.
+ */
+function DownloadPanel({ open, onClose, download }: { open: boolean; onClose: () => void; download: ChromeDownload }) {
+  const d = download;
+  const pct = Math.round(d.progress * 100);
+  return (
+    <Panel open={open} onClose={onClose} label="Download">
+      <p className="px-3.5 pb-1.5 pt-2 text-[14.5px] font-semibold">
+        {d.state === 'done' ? 'Downloaded' : d.state === 'downloading' ? `Downloading · ${pct}%` : d.state === 'paused' ? `Paused · ${pct}%` : d.state === 'failed' ? 'Download stopped' : 'Download'}
+      </p>
+      <p className="px-3.5 pb-2.5 text-[12.5px] leading-snug text-white/50">
+        {d.state === 'none'
+          ? 'Kept inside PINGO to watch without internet. It uses your phone’s storage.'
+          : (d.summary ?? '')}
+      </p>
+      {d.state === 'none' &&
+        d.options.map((o, i) => <Choice key={`${o.label}-${i}`} label={o.label} hint={o.detail} onClick={() => { o.onPick(); onClose(); }} />)}
+      {d.state === 'none' && d.options.length === 0 && <p className="px-3.5 pb-3 text-[13.5px] text-white/60">{d.note ?? 'Looking for a copy to download…'}</p>}
+      {(d.state === 'downloading' || d.state === 'paused') && (
+        <>
+          <div className="mx-3.5 mb-2 h-1 overflow-hidden rounded-full bg-white/15">
+            <div className="h-full rounded-full bg-white transition-[width] duration-500" style={{ width: `${Math.max(2, pct)}%` }} />
+          </div>
+          <Choice label="Cancel download" onClick={() => { d.onCancel(); onClose(); }} />
+        </>
+      )}
+      {d.state === 'failed' && (
+        <>
+          <Choice label="Try again" onClick={() => { d.onRetry(); onClose(); }} />
+          <Choice label="Cancel download" onClick={() => { d.onCancel(); onClose(); }} />
+        </>
+      )}
+      {d.state === 'done' && <Choice label="Delete download" onClick={() => { d.onDelete(); onClose(); }} />}
+    </Panel>
   );
 }

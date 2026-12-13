@@ -36,7 +36,7 @@ export function TvMediaCard({ media, onSelect, className, showTitle = true }: Tv
       }}
       className={cn('group relative flex cursor-pointer flex-col text-left focus:outline-none', className)}
     >
-      <div className="relative aspect-[2/3] w-full overflow-hidden rounded bg-sunken transition duration-200 group-focus-visible:ring-2 group-focus-visible:ring-white group-active:scale-[0.97]">
+      <div className="tvm-card relative aspect-[2/3] w-full overflow-hidden rounded-md bg-sunken ring-1 ring-white/[0.05] group-focus-visible:ring-2 group-focus-visible:ring-white">
         {posterUrl && !broken ? (
           <img
             src={posterUrl}
@@ -45,7 +45,8 @@ export function TvMediaCard({ media, onSelect, className, showTitle = true }: Tv
             decoding="async"
             draggable={false}
             onError={() => setBroken(true)}
-            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
+            onLoad={(e) => e.currentTarget.setAttribute('data-loaded', '')}
+            className="tvm-img h-full w-full object-cover group-hover:scale-[1.05]"
           />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-3 text-center">
@@ -62,13 +63,13 @@ export function TvMediaCard({ media, onSelect, className, showTitle = true }: Tv
             toggleWatchlist(media);
           }}
           className={cn(
-            'absolute right-1.5 top-1.5 grid size-7 place-items-center rounded-full backdrop-blur-md transition active:scale-90',
+            'tvm-press absolute right-1.5 top-1.5 grid size-7 place-items-center rounded-full backdrop-blur-md',
             saved
               ? 'bg-white text-black opacity-100'
               : 'bg-black/55 text-white opacity-0 hover:bg-black/80 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100',
           )}
         >
-          {saved ? <Check className="size-4" strokeWidth={2.6} /> : <Plus className="size-4" strokeWidth={2.4} />}
+          {saved ? <Check key="on" className="tvm-tick size-4" strokeWidth={2.6} /> : <Plus className="size-4" strokeWidth={2.4} />}
         </button>
       </div>
 

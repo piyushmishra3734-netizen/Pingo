@@ -9,6 +9,7 @@ import { TvMediaCard } from './TvMediaCard.js';
 import { TvEpisodeBrowser } from './TvEpisodeBrowser.js';
 import { useWatchHistory } from '../hooks/useWatchHistory.js';
 import { TvShareSheet } from './TvShareSheet.js';
+import { prewarmMovieBox } from '../sourceProbe.js';
 
 interface TvMediaDetailsModalProps {
   media: TmdbMedia;
@@ -35,6 +36,20 @@ export function TvMediaDetailsModal({
   const saved = isSaved(media.id, mediaType);
   // Where this person left off, if they have watched it here.
   const resume = useWatchHistory().find((w) => w.id === media.id && w.type === mediaType);
+
+  /*
+   * Ready before the play button: MovieBox is asked for this film now (and,
+   * on the phone, its first few megabytes fetched), so pressing play skips
+   * the two to four seconds that search takes. The episode is where this
+   * person left off, else the first.
+   */
+  useEffect(() => {
+    prewarmMovieBox(media.id, mediaType, resume?.s ?? 1, resume?.e ?? 1, {
+      bytes: true,
+      ...(media.original_language ? { originalLanguage: media.original_language } : {}),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [media.id, mediaType]);
 
   useEffect(() => {
     let active = true;
@@ -76,12 +91,12 @@ export function TvMediaDetailsModal({
   const similar = details?.similar?.results?.slice(0, 6) || [];
 
   return (
-    <div className="fixed inset-0 z-[210] flex items-end justify-center sm:items-center sm:p-4 bg-black/80 backdrop-blur-sm animate-fadeIn">
+    <div className="fixed inset-0 z-[210] flex items-end justify-center sm:items-center sm:p-4 bg-black/80 backdrop-blur-sm tvm-scrim">
       {/* Click outside to dismiss */}
       <div className="absolute inset-0" onClick={onClose} aria-hidden />
 
       {/* Modal Dialog Content */}
-      <div className="relative z-10 flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-y-auto rounded-t-xl bg-surface shadow-2xl sm:rounded-lg [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="tvm-sheet relative z-10 flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-y-auto rounded-t-2xl bg-surface shadow-2xl ring-1 ring-white/10 sm:rounded-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <TvLogo markOnly className="absolute top-4 left-4 z-20 [&_img]:h-7" />
 
         {/* Close Button */}
@@ -100,8 +115,7 @@ export function TvMediaDetailsModal({
             <img
               src={backdropUrl}
               alt={title}
-              loading="lazy"
-              className="h-full w-full object-cover"
+              className="tvm-drift h-full w-full object-cover"
             />
           ) : (
             <div className="h-full w-full bg-gradient-to-tr from-brand-alt to-brand" />
@@ -112,7 +126,7 @@ export function TvMediaDetailsModal({
         </div>
 
         {/* Body Content */}
-        <div className="px-5 pb-8 -mt-16 sm:-mt-20 relative z-10 flex flex-col">
+        <div className="tvm-stagger px-5 pb-8 -mt-16 sm:-mt-20 relative z-10 flex flex-col">
           {/* Header row: Poster + Title + Actions */}
           <div className="flex gap-4 items-end">
             {/* Small Poster */}
@@ -163,7 +177,7 @@ export function TvMediaDetailsModal({
             <button
               type="button"
               onClick={() => onPlayStream(media, resume?.s ?? 1, resume?.e ?? 1)}
-              className="flex items-center gap-2 rounded-md bg-white px-6 py-2.5 text-sm font-bold text-black transition active:scale-95 hover:bg-white/85"
+              className="tvm-press flex items-center gap-2 rounded-md bg-white px-6 py-2.5 text-sm font-bold text-black hover:bg-white/85"
             >
               <Play className="size-4 fill-current" />
               <span>{resume && mediaType === 'tv' ? `Resume S${resume.s ?? 1} E${resume.e ?? 1}` : 'Watch Now'}</span>
@@ -172,7 +186,7 @@ export function TvMediaDetailsModal({
             <button
               type="button"
               onClick={() => onPlayTrailer(media)}
-              className="flex items-center gap-1.5 rounded-md bg-white/15 px-5 py-2.5 text-sm font-semibold text-white hover:bg-white/25 active:scale-95"
+              className="tvm-press flex items-center gap-1.5 rounded-md bg-white/15 px-5 py-2.5 text-sm font-semibold text-white hover:bg-white/25"
             >
               <span>Watch Trailer</span>
             </button>
@@ -194,7 +208,7 @@ export function TvMediaDetailsModal({
             <button
               type="button"
               onClick={() => setSharing(true)}
-              className="flex items-center gap-1.5 rounded-md bg-white/15 px-5 py-2.5 text-sm font-semibold text-white hover:bg-white/25 active:scale-95"
+              className="tvm-press flex items-center gap-1.5 rounded-md bg-white/15 px-5 py-2.5 text-sm font-semibold text-white hover:bg-white/25"
             >
               <Send className="size-4" />
               <span>Share</span>

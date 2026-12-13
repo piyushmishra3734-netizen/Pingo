@@ -55,6 +55,21 @@ export interface SourceProbe {
   embedUrl?: string;
   /** What the stream is: a playlist, or a plain file the browser plays itself. */
   format?: 'hls' | 'mp4';
+  /** MovieBox: the other languages this title has, each its own files (see `MovieDub`). */
+  dubs?: MovieDub[];
+}
+
+/**
+ * One language MovieBox has a title in. MovieBox does not put several audio
+ * tracks in one file: "Hindi dub" and "Original Audio" are separate titles
+ * with separate files, so choosing one plays (or downloads) that title.
+ */
+export interface MovieDub {
+  id: string;
+  path: string;
+  lang: string;
+  name: string;
+  current: boolean;
 }
 
 const FRAMEXTV_API = 'https://api.framextv.tech';
@@ -123,6 +138,60 @@ export function bytesArePicture(b: Uint8Array): boolean {
   return b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50;
 }
 
+const ISO_LANGUAGES: Record<string, string> = {
+  hin: 'Hindi', eng: 'English', tam: 'Tamil', tel: 'Telugu', mal: 'Malayalam', kan: 'Kannada',
+  ben: 'Bengali', mar: 'Marathi', pan: 'Punjabi', kor: 'Korean', jpn: 'Japanese', spa: 'Spanish',
+  fre: 'French', fra: 'French', ger: 'German', deu: 'German', urd: 'Urdu', guj: 'Gujarati',
+};
+
+/**
+ * The languages of the audio streams in a transport stream, in the order the
+ * file lists them, read from its program table (the first packets of a
+ * segment). The player plays the first one, so this order is what the viewer
+ * hears: a server named "Giant (English)" can carry Hindi first.
+ */
+export function tsAudioLanguages(b: Uint8Array): string[] {
+  let pmtPid = -1;
+  for (let i = 0; i + 188 <= b.length; i += 188) {
+    if (b[i] !== 0x47 || !(b[i + 1]! & 0x40)) continue;
+    const pid = ((b[i + 1]! & 0x1f) << 8) | b[i + 2]!;
+    let p = i + 4;
+    if (b[i + 3]! & 0x20) p += 1 + b[i + 4]!;
+    p += 1 + b[p]!;
+    if (pid === 0) {
+      pmtPid = ((b[p + 10]! & 0x1f) << 8) | b[p + 11]!;
+      continue;
+    }
+    if (pid !== pmtPid) continue;
+    const end = Math.min(i + 188, p + 3 + (((b[p + 1]! & 0x0f) << 8) | b[p + 2]!) - 4);
+    let q = p + 12 + (((b[p + 10]! & 0x0f) << 8) | b[p + 11]!);
+    const languages: string[] = [];
+    while (q + 5 <= end) {
+      const type = b[q]!;
+      const infoLength = ((b[q + 3]! & 0x0f) << 8) | b[q + 4]!;
+      // AAC, MP3, AC-3, E-AC-3: the audio stream types a player meets here.
+      if ([0x03, 0x04, 0x0f, 0x11, 0x81, 0x87].includes(type)) {
+        let d = q + 5;
+        let code = '';
+        while (d + 2 <= q + 5 + infoLength) {
+          if (b[d] === 0x0a && d + 5 <= end) code = String.fromCharCode(b[d + 2]!, b[d + 3]!, b[d + 4]!);
+          d += 2 + b[d + 1]!;
+        }
+        languages.push(ISO_LANGUAGES[code.toLowerCase()] ?? code);
+      }
+      q += 5 + infoLength;
+    }
+    return languages;
+  }
+  return [];
+}
+
+/** The language this source actually plays: the first audio stream. */
+export function playsLanguage(probe: Pick<SourceProbe, 'audio'>, preference: 'hi' | 'en'): boolean {
+  const first = probe.audio?.[0] ?? '';
+  return preference === 'hi' ? /hindi|hin\b/i.test(first) : /english|eng\b|original/i.test(first);
+}
+
 /**
  * Does this playlist contain a variant the browser can actually decode?
  *
@@ -170,6 +239,10 @@ export interface StreamEntry {
   label: string;
   quality?: string;
   audio: string[];
+  /** MovieBox: the file's size in bytes, and the CDN address and Referer a download needs. */
+  size?: number;
+  cdn?: string;
+  referer?: string;
 }
 
 /**
@@ -277,6 +350,7 @@ export async function probeResolver(
      * working providers disappeared from the list.
      */
     const segment = firstMediaUrl(text);
+    let heardLanguages: string[] = [];
     if (segment) {
       const verdict = await withTimeout(async (signal) => {
         const response = await fetch(segment, {
@@ -289,7 +363,9 @@ export async function probeResolver(
         if (!reader) return 'video' as const;
         const { value } = await reader.read();
         void reader.cancel().catch(() => undefined);
-        return value && bytesArePicture(value) ? ('picture' as const) : ('video' as const);
+        if (value && bytesArePicture(value)) return 'picture' as const;
+        if (value) heardLanguages = tsAudioLanguages(value);
+        return 'video' as const;
       }, SEGMENT_TIMEOUT_MS);
       if (verdict === 'gone' || verdict === 'picture') continue;
       // Too slow to tell: names that say pictures are trusted, anything else is not blamed.
@@ -298,18 +374,27 @@ export async function probeResolver(
       continue;
     }
 
+    // The file's own order beats the server's list: its first stream is what plays.
+    const listed = (candidate.audioTracks ?? []).map((track) => track.label || track.language || '').filter(Boolean);
+    const audio = heardLanguages.length > 1 ? heardLanguages : listed;
     if (!playableUrls.length) {
       firstQuality = candidate.quality;
-      firstAudio = (candidate.audioTracks ?? [])
-        .map((track) => track.label || track.language || '')
-        .filter(Boolean);
+      firstAudio = audio;
     }
     playableUrls.push(playlistUrl);
+    /*
+     * A server named for one language ("Giant (English)") whose file carries
+     * several: the name is wrong about what plays. Giant's Interstellar has
+     * Hindi as the first audio in the file and English second, and the player
+     * plays the first. The name loses its language; the tracks say it.
+     */
+    const tracks = Math.max(audio.length, (candidate.audioTracks ?? []).length);
+    const server = candidate.server && tracks > 1 ? candidate.server.replace(/\s*\([^)]*\)\s*$/, '') : candidate.server;
     entries.push({
       url: playlistUrl,
-      label: candidate.server ?? `Stream ${entries.length + 1}`,
+      label: server ?? `Stream ${entries.length + 1}`,
       ...(candidate.quality ? { quality: candidate.quality } : {}),
-      audio: (candidate.audioTracks ?? []).map((track) => track.label || track.language || '').filter(Boolean),
+      audio,
     });
   }
 
@@ -397,13 +482,88 @@ async function movieBoxBase(): Promise<string | null> {
  * "[Telugu]" and so on, and an older proxy could hand back a dub the viewer
  * did not ask for under the name "Hindi Dub". That answer is not used.
  */
-export async function probeHindiSource(
+export function probeHindiSource(
   tmdbId: number | string,
   type: MediaType,
   season: number,
   episode: number,
   want: AudioPreference = 'hi',
   originalLanguage?: string,
+  /** A language picked in the player's Audio menu: that exact MovieBox title. */
+  pin?: MovieDub,
+): Promise<SourceProbe> {
+  /*
+   * Asked once and kept for a few minutes. Opening a film's page asks already
+   * (`prewarmMovieBox`), so the player finds the answer waiting instead of
+   * spending two to four seconds on a search, a lookup and a stream check
+   * after the play button. A question still on its way is shared, not asked
+   * twice. Only a found stream is kept: "nothing" is asked again next time.
+   */
+  const key = `${type}:${tmdbId}:${type === 'tv' ? `${season}:${episode}` : '0:0'}:${want}:${originalLanguage ?? ''}:${pin?.id ?? ''}`;
+  const kept = hindiAnswers.get(key);
+  if (kept && Date.now() - kept.at < HINDI_KEEP_MS) return kept.answer;
+  const answer = askHindiSource(tmdbId, type, season, episode, want, originalLanguage, pin).then((probe) => {
+    if (probe.status === 'empty') hindiAnswers.delete(key);
+    return probe;
+  });
+  hindiAnswers.set(key, { answer, at: Date.now() });
+  return answer;
+}
+
+/** A stream address MovieBox signs lasts well past this; the window just has to cover "opened the page, then pressed play". */
+const HINDI_KEEP_MS = 8 * 60_000;
+const hindiAnswers = new Map<string, { answer: Promise<SourceProbe>; at: number }>();
+
+function audioChoice(): AudioPreference {
+  try {
+    const saved = localStorage.getItem('pingo:tvAudio');
+    if (saved === 'hi' || saved === 'en' || saved === 'any') return saved;
+  } catch {
+    // The default.
+  }
+  return 'hi';
+}
+
+/** The proxies that fetch ahead (the phone's) say so when they start; see `native-proxy.ts`. */
+const canWarm = () => Boolean((window as unknown as { pingoDesktop?: { movieboxWarm?: boolean } }).pingoDesktop?.movieboxWarm);
+
+/**
+ * Gets a film ready before the play button: its MovieBox stream found, and -
+ * when `bytes` is set and the phone's proxy can - its first few megabytes on
+ * the phone. Called when a film's page opens, and near the end of an episode
+ * for the next one (answer only: fetching its bytes would take the proxy's
+ * read-ahead off the episode still playing).
+ *
+ * Costs the viewer a small answer and, with `bytes`, about 4 MB of their own
+ * data; nothing goes through PINGO's servers. Never throws, never waits.
+ */
+export function prewarmMovieBox(
+  tmdbId: number,
+  type: MediaType,
+  season = 1,
+  episode = 1,
+  options: { bytes?: boolean; originalLanguage?: string } = {},
+): void {
+  void (async () => {
+    try {
+      const probe = await probeHindiSource(tmdbId, type, season, episode, audioChoice(), options.originalLanguage);
+      if (!options.bytes || probe.status !== 'ready' || !probe.url || !canWarm()) return;
+      const warm = probe.url.replace('/stream?', '/warm?');
+      if (warm !== probe.url) await fetch(warm, { method: 'GET' }).catch(() => undefined);
+    } catch {
+      // A head start, not a promise: the player asks again if this did not work.
+    }
+  })();
+}
+
+async function askHindiSource(
+  tmdbId: number | string,
+  type: MediaType,
+  season: number,
+  episode: number,
+  want: AudioPreference,
+  originalLanguage?: string,
+  pin?: MovieDub,
 ): Promise<SourceProbe> {
   const started = Date.now();
   let localBase = await movieBoxBase();
@@ -416,8 +576,17 @@ export async function probeHindiSource(
     episode: String(episode),
     lang: want,
   });
+  if (pin) {
+    query.set('dub', pin.id);
+    query.set('path', pin.path);
+    query.set('dublang', pin.lang);
+  }
 
-  type Answer = { sources?: { name?: string; url?: string; type?: string; format?: string; quality?: string; subject?: string }[] };
+  type Answer = {
+    sources?: { name?: string; url?: string; type?: string; format?: string; quality?: string; subject?: string; size?: number; cdn?: string; referer?: string }[];
+    dubs?: MovieDub[];
+    captions?: { label?: string; url?: string }[];
+  };
   let networkFailed = false;
   const ask = (base: string) =>
     withTimeout(async (signal) => {
@@ -451,8 +620,8 @@ export async function probeHindiSource(
 
   // The dub it really is, by its name, and whether that is the one asked for.
   const dub = source.subject ? dubOf(source.subject, originalLanguage) : want === 'any' ? undefined : want;
-  if (source.subject && !dubFits(dub, want)) return { id: 'moviebox-hindi', status: 'empty', ms: Date.now() - started };
-  const language = (dub && LANGUAGE_NAMES[dub]) || (want === 'en' ? 'English' : 'Hindi');
+  if (!pin && source.subject && !dubFits(dub, want)) return { id: 'moviebox-hindi', status: 'empty', ms: Date.now() - started };
+  const language = pin?.name || (dub && LANGUAGE_NAMES[dub]) || (want === 'en' ? 'English' : 'Hindi');
 
   /*
    * Every quality the proxy offered, best first. The player's quality menu is
@@ -466,7 +635,14 @@ export async function probeHindiSource(
     label: entry.quality ?? (language === 'Hindi' ? 'Hindi Dub' : language),
     audio: [language],
     ...(entry.quality ? { quality: entry.quality } : {}),
+    ...(entry.size ? { size: entry.size } : {}),
+    ...(entry.cdn ? { cdn: entry.cdn } : {}),
+    ...(entry.referer !== undefined ? { referer: entry.referer } : {}),
   }));
+  const subtitles = (result?.captions ?? [])
+    .filter((c): c is { label: string; url: string } => Boolean(c.url && c.label))
+    .map((c) => ({ url: c.url, label: c.label }));
+  const dubs = (result?.dubs ?? []).filter((d) => d && d.id && d.path);
 
   return {
     id: 'moviebox-hindi',
@@ -474,6 +650,8 @@ export async function probeHindiSource(
     url: source.url,
     urls: sources.map((entry) => entry.url!),
     entries,
+    ...(subtitles.length ? { subtitles } : {}),
+    ...(dubs.length > 1 ? { dubs } : {}),
     audio: [language],
     ...(source.quality ? { quality: source.quality } : {}),
     format: source.format === 'mp4' ? 'mp4' : 'hls',
@@ -580,7 +758,8 @@ export type AudioPreference = 'hi' | 'en' | 'any';
 function languageScore(probe: SourceProbe, preference: AudioPreference): number {
   if (preference === 'any' || !probe.audio?.length) return 0;
   const wanted = preference === 'hi' ? /hindi|hin\b/i : /english|eng\b/i;
-  return probe.audio.some((label) => wanted.test(label)) ? 1000 : 0;
+  // Only the first audio stream plays; a language further down the file is not heard.
+  return wanted.test(probe.audio[0] ?? '') ? 1000 : 0;
 }
 
 /**

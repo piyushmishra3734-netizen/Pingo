@@ -4,8 +4,9 @@ import { Check, Settings2 } from 'lucide-react';
 
 import { cn } from '@pingo/ui';
 import { clearNowPlaying, showNowPlaying } from '../../native/media-controls.js';
-import { TvPlayerChrome } from './TvPlayerChrome.js';
+import { TvPlayerChrome, type ChromeDownload } from './TvPlayerChrome.js';
 import type { StreamEntry, SubtitleOption } from '../sourceProbe.js';
+import { usePublishPlayhead, useWatchSync, type SyncTarget } from '../watch-sync.js';
 
 interface TvHlsPlayerProps {
   /** A direct `.m3u8` playlist, or a plain file when `format` says so. */
@@ -47,8 +48,18 @@ interface TvHlsPlayerProps {
   hideTitle?: boolean;
   /** The mouse moved over the film. */
   onActivity?: (() => void) | undefined;
+  /** Watching along: the friend to hold this film at the same second as, when their player has a clock. */
+  syncWith?: SyncTarget | undefined;
+  /** Called once, two minutes before the end: the next episode is got ready then. */
+  onNearEnd?: (() => void) | undefined;
   /** The full-screen button in the controls (the page decides what full screen means here). */
   fullscreen?: { on: boolean; toggle: () => void } | undefined;
+  /** MovieBox's languages for this title (each its own file), for the Audio menu. */
+  dubs?: string[] | undefined;
+  dubIndex?: number | undefined;
+  onDub?: ((index: number) => void) | undefined;
+  /** The download button and its panel. */
+  download?: ChromeDownload | undefined;
 }
 
 /** Where a stream stopped when it gave up, so the next server picks up there. */
@@ -68,6 +79,22 @@ function spotFor(title: string): number | undefined {
 interface Choice {
   id: number;
   label: string;
+}
+
+/**
+ * How far ahead hls.js may load, by the kind of connection.
+ *
+ * `maxBufferLength` is the seconds it aims for and `maxMaxBufferLength` how
+ * far it may go when pieces are small; `maxBufferSize` is the bytes it may
+ * hold, which is what really bounds a high-bitrate film. Wi-Fi gets ten
+ * minutes, mobile data three, and "save data" one: buffered is downloaded,
+ * and on a metered line a film closed halfway should not have cost the rest.
+ */
+function bufferAhead(): { maxBufferLength: number; maxMaxBufferLength: number; maxBufferSize: number } {
+  const connection = (navigator as Navigator & { connection?: { type?: string; saveData?: boolean } }).connection;
+  if (connection?.saveData) return { maxBufferLength: 60, maxMaxBufferLength: 90, maxBufferSize: 60 * 1000 * 1000 };
+  if (connection?.type === 'cellular') return { maxBufferLength: 180, maxMaxBufferLength: 240, maxBufferSize: 150 * 1000 * 1000 };
+  return { maxBufferLength: 600, maxMaxBufferLength: 900, maxBufferSize: 400 * 1000 * 1000 };
 }
 
 /**
@@ -99,7 +126,13 @@ export function TvHlsPlayer({
   about,
   hideTitle = false,
   onActivity,
+  syncWith,
+  onNearEnd,
   fullscreen,
+  dubs,
+  dubIndex,
+  onDub,
+  download,
 }: TvHlsPlayerProps) {
   const hlsRef = useRef<Hls | null>(null);
   const preferRef = useRef(preferAudio);
@@ -248,6 +281,57 @@ export function TvHlsPlayer({
     };
   }, [title, poster]);
 
+  // Friends watching along: where this player is, and (when following one) held at their second.
+  usePublishPlayhead(videoEl);
+
+  // Two minutes from the end, once per film: the next episode is looked up while this one finishes.
+  const nearEndRef = useRef(onNearEnd);
+  nearEndRef.current = onNearEnd;
+  useEffect(() => {
+    const video = videoEl;
+    if (!video) return;
+    let fired = false;
+    const check = () => {
+      if (fired || !Number.isFinite(video.duration) || video.duration < 300) return;
+      if (video.duration - video.currentTime > 120) return;
+      fired = true;
+      nearEndRef.current?.();
+    };
+    video.addEventListener('timeupdate', check);
+    return () => video.removeEventListener('timeupdate', check);
+  }, [videoEl, src]);
+  useWatchSync(videoEl, syncWith);
+
+  /*
+   * Where this stream was when its player went, so the player that takes over
+   * (the mini window going full page, or back) carries on from that second
+   * instead of 0:00. Kept up as it plays too, because the other player can
+   * mount a moment before this one goes. Declared before the effect that tears
+   * the stream down, so the last word reads the position while it is still there.
+   */
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !src) return;
+    let last = 0;
+    const keep = () => {
+      if (video.currentTime > 5 && !video.ended) resumeAt.set(src, video.currentTime);
+    };
+    const onTime = () => {
+      const now = Date.now();
+      if (now - last < 2000) return;
+      last = now;
+      keep();
+    };
+    video.addEventListener('timeupdate', onTime);
+    return () => {
+      video.removeEventListener('timeupdate', onTime);
+      keep();
+      // The same film from another file - another language, or the copy that just finished downloading - picks up here.
+      if (!video.ended) rememberSpot(title, video.currentTime);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [src]);
+
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !src) return;
@@ -305,7 +389,23 @@ export function TvHlsPlayer({
      * manifest error and the film never starts. The element plays it itself,
      * which is also the path that gets Range requests for free.
      */
+    /*
+     * Carrying on where this stream was left: the last server stopped there, or
+     * the same film was just playing in the other player (the mini window and
+     * the full page hand over to each other), or this title was left on a
+     * failure. For a playlist and a plain file alike.
+     */
+    const carryOn = () => {
+      const resume = resumeAt.get(src) ?? spotFor(title);
+      if (!resume || resume <= 5) return;
+      const seek = () => {
+        if (video.duration && resume < video.duration - 10) video.currentTime = resume;
+      };
+      video.addEventListener('loadedmetadata', seek, { once: true });
+    };
+
     if (format === 'mp4' || /\.mp4(\?|$)/i.test(src)) {
+      carryOn();
       video.src = src;
       startPlayback();
       return () => {
@@ -335,8 +435,12 @@ export function TvHlsPlayer({
        * - the first guess at the speed is a decent connection rather than the
        *   library's cautious default, so it does not start at the blurriest level
        *   and climb; it still drops at once if the line cannot keep up;
-       * - up to a minute is buffered ahead (two at most), so a slow patch on the
-       *   network is ridden out instead of turning into the spinner;
+       * - as much is buffered ahead as the line allows: up to ten minutes on
+       *   Wi-Fi, three on mobile data (and one when the phone asks to save
+       *   data), so a slow patch on the network is ridden out instead of
+       *   turning into the spinner. The film comes from the source or the
+       *   phone's own proxy, never through PINGO's servers, so only the viewer's
+       *   own data is spent;
        * - what has already played is let go after half a minute, which keeps a
        *   phone's memory free for the part that is coming;
        * - a piece that fails is asked for again a few times before giving up.
@@ -346,8 +450,7 @@ export function TvHlsPlayer({
         lowLatencyMode: false,
         startFragPrefetch: true,
         abrEwmaDefaultEstimate: 3_000_000,
-        maxBufferLength: 60,
-        maxMaxBufferLength: 120,
+        ...bufferAhead(),
         backBufferLength: 30,
         fragLoadingMaxRetry: 6,
         manifestLoadingMaxRetry: 4,
@@ -543,15 +646,7 @@ export function TvHlsPlayer({
       video.addEventListener('playing', clearStall);
       video.addEventListener('timeupdate', clearStall);
 
-      // Carrying on where the last server stopped (or where this title was left on a failure).
-      const resume = resumeAt.get(src) ?? spotFor(title);
-      if (resume && resume > 5) {
-        const seek = () => {
-          if (video.duration && resume < video.duration - 10) video.currentTime = resume;
-        };
-        video.addEventListener('loadedmetadata', seek, { once: true });
-      }
-
+      carryOn();
       hls.loadSource(src);
       hls.attachMedia(video);
 
@@ -622,6 +717,7 @@ export function TvHlsPlayer({
         hideTitle={hideTitle}
         onActivity={onActivity}
         fullscreen={fullscreen}
+        download={download}
         settings={{
           audio: audioTracks,
           audioId,
@@ -638,9 +734,12 @@ export function TvHlsPlayer({
             if (hlsRef.current) hlsRef.current.currentLevel = id;
             setLevelId(id);
           },
-          versions: entries.map((entry) => [entry.label, entry.quality].filter(Boolean).join(' · ')),
+          versions: entries.map((entry) => (entry.quality && entry.quality !== entry.label ? `${entry.label} · ${entry.quality}` : entry.label)),
           versionIndex: entryIndex,
           onVersion: onEntryChange,
+          dubs,
+          dubIndex,
+          onDub,
         }}
       />
 

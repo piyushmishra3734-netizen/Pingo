@@ -1,0 +1,163 @@
+/*
+ * Pingo TV motion.
+ *
+ * One easing for everything that arrives (a long, soft deceleration) and one
+ * for everything that is pressed (quick, with a hint of spring). Transforms and
+ * opacity only, so the phone's compositor does the work and scrolling never
+ * waits on it. Everything here switches off for people who asked for less
+ * motion.
+ */
+:root {
+  --tvm-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --tvm-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* ---- Arrivals ------------------------------------------------------------ */
+@keyframes tvm-rise {
+  from { opacity: 0; transform: translate3d(0, 18px, 0); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes tvm-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes tvm-sheet {
+  from { opacity: 0; transform: translate3d(0, 48px, 0) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes tvm-pop {
+  from { opacity: 0; transform: scale(0.94) translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: none; }
+}
+
+/* A page's content coming in: a tab switch, a list, an empty state. */
+.tvm-page { animation: tvm-rise 520ms var(--tvm-ease) both; }
+
+/* Children that come in one after another (hero text, a sheet's rows). */
+.tvm-stagger > * { animation: tvm-rise 640ms var(--tvm-ease) both; }
+.tvm-stagger > *:nth-child(1) { animation-delay: 40ms; }
+.tvm-stagger > *:nth-child(2) { animation-delay: 110ms; }
+.tvm-stagger > *:nth-child(3) { animation-delay: 180ms; }
+.tvm-stagger > *:nth-child(4) { animation-delay: 250ms; }
+.tvm-stagger > *:nth-child(5) { animation-delay: 320ms; }
+.tvm-stagger > *:nth-child(n + 6) { animation-delay: 380ms; }
+
+/* Sheets and dialogs: the scrim fades, the card rises into place. */
+.tvm-scrim { animation: tvm-fade 260ms ease-out both; }
+.tvm-sheet { animation: tvm-sheet 480ms var(--tvm-ease) both; }
+.tvm-popover { animation: tvm-pop 260ms var(--tvm-ease) both; transform-origin: bottom right; }
+
+/* ---- The hero ------------------------------------------------------------ */
+/* The still drifts in slowly, the way a trailer opens. */
+@keyframes tvm-drift {
+  from { transform: scale(1.12) translate3d(0, 1.5%, 0); }
+  to { transform: scale(1.02) translate3d(0, 0, 0); }
+}
+.tvm-drift { animation: tvm-drift 9s var(--tvm-ease) both; will-change: transform; }
+
+@keyframes tvm-crossfade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.tvm-crossfade { animation: tvm-crossfade 900ms ease-out both; }
+
+/* The slide dots: the live one fills over the slide's time. */
+@keyframes tvm-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.tvm-fill { transform-origin: left; animation: tvm-fill linear both; }
+
+/* A slow light across the primary button, every few seconds. */
+@keyframes tvm-sheen {
+  0%, 70% { transform: translateX(-120%) skewX(-18deg); }
+  100% { transform: translateX(320%) skewX(-18deg); }
+}
+.tvm-sheen { position: relative; overflow: hidden; isolation: isolate; }
+.tvm-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 38%;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.28), transparent);
+  animation: tvm-sheen 4.2s ease-in-out 1.2s infinite;
+  pointer-events: none;
+  z-index: -1;
+}
+
+/* ---- Rails and cards ------------------------------------------------------ */
+/*
+ * A rail fades up as it scrolls into view, and each card settles in as the rail
+ * slides it in from the side. Scroll-driven: no observer, no JavaScript, and
+ * on a WebView too old for it the cards are simply there.
+ */
+@supports (animation-timeline: view()) {
+  .tvm-rail {
+    animation: tvm-rise linear both;
+    animation-timeline: view(block);
+    animation-range: entry 0% entry 55%;
+  }
+  .tvm-card-in {
+    animation: tvm-card-in linear both;
+    animation-timeline: view(inline);
+    animation-range: entry 0% entry 70%;
+  }
+}
+@keyframes tvm-card-in {
+  from { opacity: 0.25; transform: translate3d(14px, 0, 0) scale(0.94); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Pictures come up out of the dark when they arrive, never pop in. */
+.tvm-img { opacity: 0; transition: opacity 600ms ease-out, transform 700ms var(--tvm-ease); }
+.tvm-img[data-loaded] { opacity: 1; }
+
+/* The card itself: lifts and glows under a pointer, presses down under a thumb. */
+.tvm-card {
+  transition: transform 380ms var(--tvm-ease), box-shadow 380ms var(--tvm-ease);
+  will-change: transform;
+}
+@media (hover: hover) {
+  .group:hover > .tvm-card,
+  .tvm-card:hover {
+    transform: translate3d(0, -4px, 0) scale(1.03);
+    box-shadow: 0 18px 40px -12px rgb(0 0 0 / 0.75), 0 0 0 1px rgb(255 255 255 / 0.14);
+  }
+}
+.group:active > .tvm-card { transform: scale(0.96); transition-duration: 120ms; }
+
+/* Waiting shapes shimmer instead of blinking. */
+@keyframes tvm-shimmer { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+.tvm-shimmer {
+  background: linear-gradient(100deg, rgb(255 255 255 / 0.05) 30%, rgb(255 255 255 / 0.12) 50%, rgb(255 255 255 / 0.05) 70%);
+  background-size: 220% 100%;
+  animation: tvm-shimmer 1.6s ease-in-out infinite;
+}
+
+/* ---- Small things that answer a tap -------------------------------------- */
+.tvm-press { transition: transform 180ms var(--tvm-spring), background-color 200ms, color 200ms, border-color 200ms; }
+.tvm-press:active { transform: scale(0.92); }
+
+@keyframes tvm-tick {
+  0% { transform: scale(0.4); opacity: 0; }
+  60% { transform: scale(1.18); opacity: 1; }
+  100% { transform: scale(1); }
+}
+.tvm-tick { animation: tvm-tick 420ms var(--tvm-spring) both; }
+
+/* The tab pill that slides under the chosen tab. */
+.tvm-pill { transition: transform 420ms var(--tvm-ease), width 420ms var(--tvm-ease), opacity 200ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tv-theme *,
+  .tv-theme *::before,
+  .tv-theme *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: 1ms !important;
+  }
+}
+
+/* Menu pages: forward slides in from the right, back from the left. */
+@keyframes tvm-slide-in { from { opacity: 0; transform: translate3d(22px, 0, 0); } to { opacity: 1; transform: none; } }
+@keyframes tvm-slide-back { from { opacity: 0; transform: translate3d(-22px, 0, 0); } to { opacity: 1; transform: none; } }
+.tvm-slide-in { animation: tvm-slide-in 300ms var(--tvm-ease) both; }
+.tvm-slide-back { animation: tvm-slide-back 300ms var(--tvm-ease) both; }

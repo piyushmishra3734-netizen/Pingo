@@ -1,6 +1,7 @@
-import React, { Suspense, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import './tv-motion.css';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Bookmark, History, Loader2, MessageCircle, Search, Trash2, X } from 'lucide-react';
+import { Bookmark, Download, History, Loader2, MessageCircle, Search, Trash2, X } from 'lucide-react';
 import { Toggle, cn } from '@pingo/ui';
 import type { TmdbMedia, TvTab } from './types.js';
 import { TAB_PATH, parseTvPath, titlePath, trailerPath, useRouteMedia, watchPath, type TvNavState } from './routes.js';
@@ -43,7 +44,7 @@ import { TmdbAttribution } from './components/TmdbAttribution.js';
 import { fullscreenOnPlay } from './immersive.js';
 import { warmTvBasics } from './warm.js';
 import { OfflineTv } from './OfflineTv.js';
-import { useOffline } from './downloads.js';
+import { canDownload, hasTvDownloads, useOffline } from './downloads.js';
 
 // Lazy-load the heavy players for code-splitting
 const TvTrailerPlayer = React.lazy(() => import('./components/TvTrailerPlayer.js'));
@@ -68,6 +69,7 @@ export function PingoTv() {
    */
   const alongId = route.kind === 'watch' ? (new URLSearchParams(location.search).get('along') ?? undefined) : undefined;
   const alongName = (location.state as { along?: string } | null)?.along;
+  const [showDownloads, setShowDownloads] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [episodeNow, setEpisodeNow] = useState<{ s: number; e: number } | null>(null);
   // The server the film is playing from, told to friends so they can open the same one.
@@ -246,6 +248,11 @@ export function PingoTv() {
 
   // The bar floats over the hero, and turns solid once the page has moved under it.
   const [scrolled, setScrolled] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
+  // A new tab starts at its top, the way a new page would.
+  useEffect(() => {
+    scroller.current?.scrollTo({ top: 0 });
+  }, [tab]);
 
   /*
    * No internet: the downloads instead of a home page that cannot load. The
@@ -253,10 +260,12 @@ export function PingoTv() {
    */
   const offline = useOffline();
   if (offline && route.kind !== 'watch') return <OfflineTv />;
+  if (showDownloads && route.kind !== 'watch') return <OfflineTv onClose={() => setShowDownloads(false)} />;
 
   return (
     <div className="tv-theme relative flex h-full min-h-0 w-full flex-col overflow-hidden">
       <div
+        ref={scroller}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         onScroll={(e) => {
           const past = e.currentTarget.scrollTop > 24;
@@ -311,6 +320,17 @@ export function PingoTv() {
                 <Bookmark className="size-[18px]" /> Watchlist
                 {watchlist.length > 0 && <span className="rounded-full bg-brand px-1.5 text-[11px] font-bold leading-[18px] text-white">{watchlist.length}</span>}
               </button>
+              {(canDownload() || hasTvDownloads()) && (
+                <button
+                  type="button"
+                  aria-label="Downloads"
+                  title="Downloads"
+                  onClick={() => setShowDownloads(true)}
+                  className="grid size-10 place-items-center rounded-full text-white/85 transition-colors hover:bg-white/10"
+                >
+                  <Download className="size-[22px]" />
+                </button>
+              )}
               <button
                 type="button"
                 aria-label="My List"
@@ -331,28 +351,14 @@ export function PingoTv() {
               </button>
             </div>
           </div>
-          <nav aria-label="Pingo TV" className="flex items-center gap-2 overflow-x-auto px-4 pb-3 pt-1 [scrollbar-width:none] md:hidden [&::-webkit-scrollbar]:hidden">
-            {tabs.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={cn(
-                  'shrink-0 rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-colors',
-                  tab === t.id ? 'border-white bg-white text-black' : 'border-white/40 text-white',
-                )}
-              >
-                {t.label}
-              </button>
-            ))}
-          </nav>
+          <TvTabPills tabs={tabs} tab={tab} onTab={setTab} />
         </header>
 
         <main className="pb-10">
           {loading ? (
             <TvSkeleton />
           ) : (
-            <>
+            <div key={tab} className="tvm-page">
               {tab === 'home' && (
                 <>
                   {hero(r('trendingIndia'))}
@@ -514,7 +520,7 @@ export function PingoTv() {
               )}
 
               <TmdbAttribution />
-            </>
+            </div>
           )}
         </main>
       </div>
@@ -561,7 +567,7 @@ export function PingoTv() {
       {route.kind === 'watch' && overlayMedia && alongId && (
         <div className="fixed inset-x-0 top-0 z-[240] flex justify-center px-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
           <div role="status" className="flex max-w-full items-center gap-2 rounded-full bg-black/80 py-1.5 pl-4 pr-1.5 text-[13px] font-medium text-white backdrop-blur-md">
-            <span className="truncate">Watching along with {alongName ?? 'a friend'}. Press play together.</span>
+            <span className="truncate">Watching along with {alongName ?? 'a friend'}</span>
             <button
               type="button"
               aria-label="Stop watching along"
@@ -586,6 +592,47 @@ export function PingoTv() {
 }
 
 
+/**
+ * The phone's tab row: a white pill that slides under the chosen tab instead
+ * of jumping, and brings that tab into view when the row is scrolled.
+ */
+function TvTabPills({ tabs, tab, onTab }: { tabs: Array<{ id: TvTab; label: string }>; tab: TvTab; onTab: (tab: TvTab) => void }) {
+  const row = useRef<HTMLElement>(null);
+  const [pill, setPill] = useState<{ x: number; w: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = row.current?.querySelector<HTMLElement>(`[data-tab="${tab}"]`);
+    if (!el) return setPill(null);
+    setPill({ x: el.offsetLeft, w: el.offsetWidth });
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+  }, [tab, tabs.length]);
+  return (
+    <nav ref={row} aria-label="Pingo TV" className="relative flex items-center gap-2 overflow-x-auto px-4 pb-3 pt-1 [scrollbar-width:none] md:hidden [&::-webkit-scrollbar]:hidden">
+      {pill && (
+        <span
+          aria-hidden
+          className="tvm-pill pointer-events-none absolute left-0 top-1 h-[calc(100%-1rem)] rounded-full bg-white shadow-[0_4px_18px_-4px_rgb(255_255_255/0.35)]"
+          style={{ width: pill.w, transform: `translateX(${pill.x}px)` }}
+        />
+      )}
+      {tabs.map((t) => (
+        <button
+          key={t.id}
+          data-tab={t.id}
+          type="button"
+          onClick={() => onTab(t.id)}
+          className={cn(
+            'tvm-press relative shrink-0 rounded-full border px-3.5 py-1.5 text-[13px] font-medium',
+            tab === t.id ? 'border-transparent text-black' : 'border-white/30 text-white/90',
+            tab === t.id && !pill && 'bg-white',
+          )}
+        >
+          {t.label}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
 /** What the page looks like while it loads: the shape of the hero and two rails, not a spinner. */
 function TvSkeleton() {
   return (
@@ -593,13 +640,15 @@ function TvSkeleton() {
       <div className="flex justify-center pt-28 md:hidden">
         <TvLogo className="animate-pulse" />
       </div>
-      <div className="h-[min(78svh,640px)] min-h-[460px] w-full animate-pulse bg-gradient-to-b from-white/[0.06] to-transparent md:h-[min(72svh,720px)]" />
+      <div className="h-[min(78svh,640px)] min-h-[460px] w-full bg-gradient-to-b from-white/[0.06] to-transparent md:h-[min(72svh,720px)]">
+        <div className="tvm-shimmer size-full [mask-image:linear-gradient(to_bottom,black,transparent)]" />
+      </div>
       {[0, 1].map((r) => (
         <div key={r} className="mt-7 px-4 md:px-10">
-          <div className="mb-3 h-5 w-44 animate-pulse rounded bg-white/10" />
+          <div className="tvm-shimmer mb-3 h-5 w-44 rounded" />
           <div className="flex gap-2.5 overflow-hidden md:gap-3.5">
             {Array.from({ length: 8 }, (_, i) => (
-              <div key={i} className="aspect-[2/3] w-[108px] shrink-0 animate-pulse rounded-[10px] bg-white/[0.07] md:w-[150px]" />
+              <div key={i} className="tvm-shimmer aspect-[2/3] w-[108px] shrink-0 rounded-md md:w-[150px]" style={{ animationDelay: `${i * 90}ms` }} />
             ))}
           </div>
         </div>
@@ -610,11 +659,11 @@ function TvSkeleton() {
 
 function TvEmpty({ icon, title, body, action, onAction }: { icon: React.ReactNode; title: string; body: string; action: string; onAction: () => void }) {
   return (
-    <div className="flex min-h-[44svh] flex-col items-center justify-center gap-3 text-center">
+    <div className="tvm-stagger flex min-h-[44svh] flex-col items-center justify-center gap-3 text-center">
       <span className="grid size-16 place-items-center rounded-full bg-white/8 text-text-secondary">{icon}</span>
       <p className="text-lg font-semibold text-ink">{title}</p>
       <p className="max-w-xs text-sm text-text-secondary">{body}</p>
-      <button type="button" onClick={onAction} className="mt-2 h-11 rounded-md bg-brand px-6 text-sm font-bold text-white transition active:scale-95">
+      <button type="button" onClick={onAction} className="tvm-press mt-2 h-11 rounded-md bg-brand px-6 text-sm font-bold text-white">
         {action}
       </button>
     </div>

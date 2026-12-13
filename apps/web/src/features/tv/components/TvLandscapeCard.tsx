@@ -25,15 +25,15 @@ export function TvLandscapeCard({ media, onSelect, caption, play = false }: { me
       }}
       className="group flex cursor-pointer flex-col text-left focus:outline-none"
     >
-      <div className="relative aspect-video w-full overflow-hidden rounded-md bg-sunken ring-1 ring-white/[0.06] transition duration-200 group-hover:ring-white/30 group-focus-visible:ring-2 group-focus-visible:ring-white group-active:scale-[0.98]">
+      <div className="tvm-card relative aspect-video w-full overflow-hidden rounded-md bg-sunken ring-1 ring-white/[0.06] group-focus-visible:ring-2 group-focus-visible:ring-white">
         {src && !broken ? (
-          <img src={src} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setBroken(true)} className="size-full object-cover transition-transform duration-500 group-hover:scale-[1.04]" />
+          <img src={src} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setBroken(true)} onLoad={(e) => e.currentTarget.setAttribute('data-loaded', '')} className="tvm-img size-full object-cover group-hover:scale-[1.05]" />
         ) : (
           <div className="flex size-full items-center justify-center text-text-tertiary">{type === 'movie' ? <Film className="size-6" /> : <Tv className="size-6" />}</div>
         )}
         <div aria-hidden className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/70 to-transparent" />
         {play && (
-          <span className="absolute bottom-2 left-2 grid size-7 place-items-center rounded-full bg-black/60 text-white backdrop-blur-sm">
+          <span className="absolute bottom-2 left-2 grid size-7 place-items-center rounded-full bg-black/60 text-white ring-1 ring-white/25 backdrop-blur-sm transition-transform duration-300 group-hover:scale-110">
             <Play className="size-3.5 fill-white" />
           </span>
         )}
