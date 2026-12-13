@@ -29,6 +29,26 @@ export interface SocialPost {
 /** Pictures come back as paths on this app, which an installed app has to point at the live site. */
 export const assetUrl = (src: string): string => (src.startsWith('/api/') ? publicAppUrl(src) : src);
 
+/** X's own video host: it refuses a file to any request that names another site as its Referer. */
+export const X_VIDEO = /^https:\/\/video\.twimg\.com\/[^?#]+\.mp4(?:[?#]|$)/i;
+const viaPingo = (src: string): string => assetUrl(`/api/social-video?u=${encodeURIComponent(src)}`);
+
+/**
+ * The files to try, in order. An X file goes first as it is, then once more
+ * through this app's own server, before the next size: a refusal because of
+ * the Referer fails every size alike, and the copy through the server carries
+ * none, while a file too big for this phone fails both ways and moves on.
+ */
+export function videoFiles(media: Pick<SocialMedia, 'src' | 'sources'>): string[] {
+  const direct = media.sources?.length ? media.sources : [media.src];
+  const out: string[] = [];
+  direct.forEach((src, i) => {
+    out.push(src);
+    if (i < 2 && X_VIDEO.test(src)) out.push(viaPingo(src));
+  });
+  return [...new Set(out)];
+}
+
 /**
  * One request per post per session, shared by every card showing it. The edge
  * and the browser's HTTP cache do the long-term remembering; this only stops a

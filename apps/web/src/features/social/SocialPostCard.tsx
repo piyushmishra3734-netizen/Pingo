@@ -1,10 +1,10 @@
 import type { SocialLink } from '@pingo/core';
 import { PlayIcon, cn } from '@pingo/ui';
 import { BadgeCheck, ChartNoAxesColumn, ExternalLink, Heart, MessageCircle, Repeat2, X } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-import { assetUrl, useSocialPost, type SocialMedia, type SocialPost } from './useSocialPost.js';
+import { assetUrl, useSocialPost, videoFiles, X_VIDEO, type SocialMedia, type SocialPost } from './useSocialPost.js';
 
 /**
  * An X post or a pin, drawn as itself.
@@ -273,6 +273,30 @@ function Fallback({ link, className }: { link: SocialLink; className: string }) 
   );
 }
 
+/**
+ * While an X video is open, the page sends no Referer, so X's host serves the
+ * file straight to the phone. A <video> has no referrerpolicy attribute of its
+ * own, so the page's policy is the only lever; it goes back to the browser's
+ * usual one when the player closes. `ready` holds the player back until the
+ * policy is in place, so its first request already goes without a Referer.
+ */
+function useNoReferrer(on: boolean): boolean {
+  const [ready, setReady] = useState(!on);
+  useLayoutEffect(() => {
+    if (!on) return;
+    const meta = document.createElement('meta');
+    meta.name = 'referrer';
+    meta.content = 'no-referrer';
+    document.head.appendChild(meta);
+    setReady(true);
+    return () => {
+      meta.content = 'strict-origin-when-cross-origin';
+      meta.remove();
+    };
+  }, [on]);
+  return ready;
+}
+
 function Lightbox({
   media,
   openHref,
@@ -296,9 +320,10 @@ function Lightbox({
    * does, the player says so and offers the post itself, rather than sitting
    * black with a spinner.
    */
-  const files = useMemo(() => (media.sources?.length ? media.sources : [media.src]), [media]);
+  const files = useMemo(() => videoFiles(media), [media]);
   const [attempt, setAttempt] = useState(0);
   const file = files[attempt];
+  const ready = useNoReferrer(media.kind !== 'photo' && files.some((f) => X_VIDEO.test(f)));
 
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label={media.kind === 'photo' ? 'Picture' : 'Video'} className="fixed inset-0 z-[400] grid place-items-center bg-black/90 p-3 motion-safe:animate-panel-in" onClick={onClose}>
@@ -307,7 +332,7 @@ function Lightbox({
       </button>
       {media.kind === 'photo' ? (
         <img src={assetUrl(media.src)} alt="" className="max-h-full max-w-full rounded-lg object-contain" onClick={(e) => e.stopPropagation()} />
-      ) : file ? (
+      ) : !ready ? null : file ? (
         <video
           key={file}
           src={file}
