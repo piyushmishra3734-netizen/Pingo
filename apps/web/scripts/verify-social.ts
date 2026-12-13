@@ -12,6 +12,8 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 import { detectSocialLink, withoutSocialLink } from '../../../packages/core/src/social/index.js';
+import { isAllowedProxyVideo } from '../functions/api/social-video.js';
+import { videoFiles } from '../src/features/social/useSocialPost.js';
 import { biggestPin, isAllowedImage, isAllowedVideo, normalizeTweet, normalizeVx, pinIdFromPath, pinVideo, pinVideos, tweetVideoSources } from '../functions/api/social.js';
 
 // X, in the spellings people paste.
@@ -82,7 +84,7 @@ assert.equal(normalizeTweet({ code: 404 }), undefined);
 assert.equal(normalizeTweet('garbage'), undefined);
 
 // Deployed twice, so the copies must agree.
-for (const name of ['social.ts', 'social-img.ts']) {
+for (const name of ['social.ts', 'social-img.ts', 'social-video.ts']) {
   const [root, web] = await Promise.all([
     readFile(resolve(process.cwd(), 'functions/api', name), 'utf8'),
     readFile(resolve(process.cwd(), 'apps/web/functions/api', name), 'utf8'),
@@ -177,9 +179,32 @@ assert.deepEqual(pinVideos('"url":"https:\\/\\/v1.pinimg.com\\/videos\\/iht\\/hl
 ]);
 
 // Workers throws on `redirect: 'error'` before sending, which once made every picture a 404.
-for (const name of ['social.ts', 'social-img.ts', 'unfurl.ts', 'ig-thumb.ts']) {
+for (const name of ['social.ts', 'social-img.ts', 'social-video.ts', 'unfurl.ts', 'ig-thumb.ts']) {
   const code = await readFile(resolve(process.cwd(), 'functions/api', name), 'utf8');
   assert.ok(!/redirect:\s*['"]error['"]/.test(code), `${name} uses a redirect mode Workers does not have`);
 }
 
 console.log('social videos: playable renditions first, pictures fetched with a mode Workers supports');
+
+// X refuses a video to a request whose Referer names another site, so each of
+// the first two X files is tried once more through /api/social-video, which
+// passes only X's own .mp4 files.
+assert.ok(isAllowedProxyVideo('https://video.twimg.com/amplify_video/1/vid/avc1/1280x720/a.mp4?tag=29'));
+assert.ok(!isAllowedProxyVideo('http://video.twimg.com/amplify_video/1/vid/avc1/1280x720/a.mp4'));
+assert.ok(!isAllowedProxyVideo('https://video.twimg.com/amplify_video/1/pl/a.m3u8'));
+assert.ok(!isAllowedProxyVideo('https://video.twimg.com.evil.com/a.mp4'));
+assert.ok(!isAllowedProxyVideo('https://evil.com/video.twimg.com/a.mp4'));
+assert.ok(!isAllowedProxyVideo('https://v1.pinimg.com/videos/a.mp4'));
+{
+  const a = 'https://video.twimg.com/amplify_video/1/vid/avc1/1280x720/a.mp4?tag=29';
+  const b = 'https://video.twimg.com/amplify_video/1/vid/avc1/640x360/b.mp4?tag=29';
+  const c = 'https://video.twimg.com/amplify_video/1/vid/avc1/480x270/c.mp4?tag=29';
+  const files = videoFiles({ src: a, sources: [a, b, c] });
+  assert.equal(files.length, 5);
+  assert.deepEqual([files[0], files[2], files[4]], [a, b, c]);
+  assert.ok(files[1]!.endsWith(`/api/social-video?u=${encodeURIComponent(a)}`));
+  assert.ok(files[3]!.endsWith(`/api/social-video?u=${encodeURIComponent(b)}`));
+  const pin = 'https://v1.pinimg.com/videos/iht/expMp4/a/b/c/abc_720w.mp4';
+  assert.deepEqual(videoFiles({ src: pin, sources: [pin] }), [pin]);
+}
+console.log('x videos: tried without a Referer, then through this app');
