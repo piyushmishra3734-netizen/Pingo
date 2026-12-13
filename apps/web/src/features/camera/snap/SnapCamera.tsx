@@ -1,7 +1,7 @@
 import { MusicMark } from '../../music/MusicMark.js';
 import { cn } from '@pingo/ui';
 import {
-  CircleOff, Grid3x3, ImagePlus, Moon, PictureInPicture2, Plus, ScanLine, Search, Sparkles, SwitchCamera, Timer, X, Zap, ZapOff,
+  CircleOff, Clock3, Grid3x3, ImagePlus, Moon, PictureInPicture2, Plus, ScanLine, Search, Sparkles, SwitchCamera, Timer, X, Zap, ZapOff,
   Rows2, Columns2,
 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -9,6 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ClipSheet, MusicSheet, Panel, type Song } from '../../music/sheets.js';
 import { CAMERA_KIT_GROUPS, CAMERA_KIT_TOKEN } from './camera-kit.js';
 import { claimAudio } from '../../../lib/audio-focus.js';
+import { INFO_FILTERS, drawInfo, hasBattery, loadWeather, snapRect, watchBattery, type InfoData, type InfoKey } from '../info-filters.js';
 
 /**
  * The camera.
@@ -27,7 +28,7 @@ import { claimAudio } from '../../../lib/audio-focus.js';
 
 export interface SnapShot { kind: 'photo' | 'video'; blob: Blob; song?: Song }
 
-interface Lens { key: string; name: string; css: string; icon?: string; ar?: boolean; ck?: unknown }
+interface Lens { key: string; name: string; css: string; icon?: string; ar?: boolean; ck?: unknown; /** The sample photo for the tile until the camera's own picture is in. */ img?: string }
 const LOOKS: Lens[] = [
   { key: 'look:smooth', name: 'Smooth', css: 'contrast(.95) brightness(1.06) saturate(1.05) blur(.4px)' },
   { key: 'look:cinematic', name: 'Cinematic', css: 'contrast(1.18) saturate(.85) sepia(.12) hue-rotate(-8deg)' },
@@ -38,6 +39,17 @@ const LOOKS: Lens[] = [
   { key: 'look:bloom', name: 'Bloom', css: 'brightness(1.12) saturate(1.25) contrast(1.05)' },
   { key: 'look:sepia', name: 'Sepia', css: 'sepia(.8)' },
   { key: 'look:fade', name: 'Fade', css: 'contrast(.82) brightness(1.08) saturate(.8)' },
+  // The looks people reach for most: punchy colour, golden hour, film, and moody.
+  { key: 'look:vivid', name: 'Vivid', css: 'saturate(1.55) contrast(1.12)', img: 'bloom' },
+  { key: 'look:golden', name: 'Golden hour', css: 'sepia(.35) saturate(1.5) brightness(1.06) hue-rotate(-18deg)', img: 'warm' },
+  { key: 'look:vintage', name: 'Vintage', css: 'sepia(.45) contrast(.9) brightness(1.05) saturate(.85)', img: 'sepia' },
+  { key: 'look:noir', name: 'Noir', css: 'grayscale(1) contrast(1.6) brightness(.9)', img: 'mono' },
+  { key: 'look:pastel', name: 'Pastel', css: 'saturate(.7) brightness(1.15) contrast(.85)', img: 'dreamy' },
+  { key: 'look:moody', name: 'Moody', css: 'contrast(1.25) brightness(.85) saturate(.8) hue-rotate(-6deg)', img: 'cinematic' },
+  { key: 'look:glow', name: 'Glow', css: 'brightness(1.18) contrast(.92) saturate(1.15) blur(.5px)', img: 'smooth' },
+  { key: 'look:icy', name: 'Icy', css: 'saturate(.85) hue-rotate(18deg) brightness(1.08) contrast(1.05)', img: 'cool' },
+  { key: 'look:retro', name: 'Retro', css: 'sepia(.6) hue-rotate(-30deg) saturate(1.6) contrast(1.1)', img: 'fade' },
+  { key: 'look:rose', name: 'Rose', css: 'sepia(.25) hue-rotate(-40deg) saturate(1.3) brightness(1.05)', img: 'smooth' },
 ];
 const NONE: Lens = { key: 'none', name: 'None', css: '' };
 const TIMERS = [0, 3, 10] as const;
@@ -108,12 +120,27 @@ export function SnapCamera({ onShot, onGallery, onClose, preferred = 'user', son
   const [dualOpen, setDualOpen] = useState(false);
   const [tip, setTip] = useState<string>();
   const [recording, setRecording] = useState(false);
-  const [sheet, setSheet] = useState<'music' | 'clip' | 'search' | null>(null);
+  const [sheet, setSheet] = useState<'music' | 'clip' | 'search' | 'info' | null>(null);
   const [ownSong, setOwnSong] = useState<Song>();
   const song = onSong ? keptSong : ownSong;
   const setSong = onSong ?? setOwnSong;
   const [flash, setFlash] = useState(0);
   const [nameShown, setNameShown] = useState<string>();
+  /** The info filter on top of the look - time, date, weather... - and what it needs to know. */
+  const infoList = useMemo(() => INFO_FILTERS.filter((f) => f.key !== 'battery' || hasBattery()), []);
+  const [infoI, setInfoI] = useState(0);
+  const [infoData, setInfoData] = useState<InfoData>({});
+  const [infoShown, setInfoShown] = useState(false);
+  const info: InfoKey = infoList[infoI]?.key ?? 'none';
+  const infoNow = useRef<{ key: InfoKey; data: InfoData }>({ key: 'none', data: {} });
+  infoNow.current = { key: info, data: infoData };
+  /** The canvas the info filter is drawn on over the viewfinder, and the still held up while the camera flips. */
+  const overlay = useRef<HTMLCanvasElement>(null);
+  const freeze = useRef<HTMLCanvasElement>(null);
+  /** A small picture of what the camera sees now, shown on every look's tile through that look. */
+  const thumb = useRef<string | undefined>(undefined);
+  const currentNow = useRef(0);
+  currentNow.current = current;
   const second = useRef<MediaStream | undefined>(undefined);
   const pipVideo = useRef<HTMLVideoElement>(null);
   const player = useRef<HTMLAudioElement | undefined>(undefined);
@@ -246,28 +273,184 @@ export function SnapCamera({ onShot, onGallery, onClose, preferred = 'user', son
   const dwell = useRef<number | undefined>(undefined);
   useEffect(() => {
     const k = kit.current;
-    if (k) void (lens.ck ? k.session.applyLens(lens.ck as never) : k.session.removeLens()).catch(() => undefined);
     /*
      * Camera Kit only while an AR lens is on. Its canvas is a 720p WebGL
      * re-render of the camera - softer than the camera itself and heavy enough
      * to make the viewfinder lag - so with no lens the phone's own full
      * resolution picture is what shows, and Camera Kit is paused.
+     *
+     * The row now picks whatever crosses the slot as it scrolls, so an AR lens
+     * waits a beat before it loads: flicking past five lenses must not start
+     * five downloads. A look is only CSS and changes at once.
      */
-    if (k) void (lens.ck ? k.session.play('live') : k.session.pause()).catch(() => undefined);
-    if (ckCanvas.current) ckCanvas.current.style.opacity = lens.ck ? '1' : '0';
+    let arWait: number | undefined;
+    if (k && lens.ck) {
+      arWait = window.setTimeout(() => {
+        void k.session.applyLens(lens.ck as never).catch(() => undefined);
+        void k.session.play('live').catch(() => undefined);
+        if (ckCanvas.current) ckCanvas.current.style.opacity = '1';
+      }, 220);
+    } else if (k) {
+      void k.session.removeLens().catch(() => undefined);
+      void k.session.pause().catch(() => undefined);
+      if (ckCanvas.current) ckCanvas.current.style.opacity = '0';
+    }
     window.clearTimeout(dwell.current);
     if (lens.key !== 'none') dwell.current = window.setTimeout(() => noteUse(lens), 2500);
     setNameShown(lens.key === 'none' ? undefined : lens.name + (lens.ar ? ' · Camera Kit' : ''));
     const t = window.setTimeout(() => setNameShown(undefined), 1400);
-    return () => window.clearTimeout(t);
+    return () => { window.clearTimeout(t); window.clearTimeout(arWait); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lens.key]);
+
+  // ---- info filters -----------------------------------------------------------
+  // What Weather and Battery need, fetched only once one of them is picked.
+  useEffect(() => {
+    if (info === 'weather' && !infoData.weather) {
+      let live = true;
+      const slow = window.setTimeout(() => say('Getting the weather…', 1600), 400);
+      void loadWeather().then((w) => {
+        window.clearTimeout(slow);
+        if (!live) return;
+        if (w) setInfoData((d) => ({ ...d, weather: w }));
+        else say("Couldn't get the weather right now", 2400);
+      });
+      return () => { live = false; window.clearTimeout(slow); };
+    }
+    if (info === 'battery') {
+      let live = true;
+      let stop: (() => void) | undefined;
+      void watchBattery((b) => setInfoData((d) => ({ ...d, battery: b }))).then((s) => { if (live) stop = s; else s(); });
+      return () => { live = false; stop?.(); };
+    }
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [info]);
+
+  // The info filter on the viewfinder: redrawn each second so the clock keeps time.
+  useEffect(() => {
+    const c = overlay.current, host = view.current; if (!c || !host) return;
+    const paint = () => {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = host.clientWidth, h = host.clientHeight;
+      const cw = Math.round(w * dpr), ch = Math.round(h * dpr);
+      if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
+      const g = c.getContext('2d'); if (!g) return;
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, cw, ch);
+      if (info === 'none') return;
+      const v = videoRef.current;
+      const r = snapRect(w, h, v?.videoWidth || 1080, v?.videoHeight || 1920);
+      g.scale(dpr, dpr); g.translate(r.x, r.y);
+      drawInfo(g, r.w, r.h, info, infoData);
+    };
+    paint();
+    const ro = new ResizeObserver(paint); ro.observe(host);
+    const tick = info === 'none' ? undefined : window.setInterval(paint, 1000);
+    return () => { ro.disconnect(); window.clearInterval(tick); };
+  }, [info, infoData, started, facing]);
+
+  const pickInfo = (i: number, dir: 1 | -1 = 1) => {
+    setInfoI(i); setInfoShown(true); navigator.vibrate?.(8);
+    overlay.current?.animate?.([{ transform: `translateX(${dir * 30}%)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  };
+  useEffect(() => {
+    if (!infoShown) return;
+    const t = window.setTimeout(() => setInfoShown(false), 1500);
+    return () => window.clearTimeout(t);
+  }, [infoShown, infoI]);
+
+  /*
+   * Swipe across the viewfinder for the next info filter, as on a Snapchat
+   * snap. Only a clear sideways flick counts, so a tap, a double tap to flip
+   * or a slow drag is left alone.
+   */
+  const swipe = useRef<{ x: number; y: number; t: number } | undefined>(undefined);
+  const onViewDown = (e: React.PointerEvent) => { if (e.pointerType !== 'mouse' || e.button === 0) swipe.current = { x: e.clientX, y: e.clientY, t: Date.now() }; };
+  const onViewUp = (e: React.PointerEvent) => {
+    const from = swipe.current; swipe.current = undefined; if (!from) return;
+    const dx = e.clientX - from.x, dy = e.clientY - from.y;
+    if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.5 || Date.now() - from.t > 700) return;
+    const dir = dx < 0 ? 1 : -1;
+    pickInfo((infoI + dir + infoList.length) % infoList.length, dir);
+  };
+
+  /*
+   * Live tiles. Every second and a half a small square of what the camera sees
+   * is taken, and each look's tile shows it through that look - your own face
+   * in Vintage, your own room in Noir - like Snapchat's. Written straight to
+   * the images, outside React, so it never re-renders the camera.
+   */
+  useEffect(() => {
+    if (!started) return;
+    const c = document.createElement('canvas'); c.width = 112; c.height = 112;
+    const g = c.getContext('2d'); if (!g) return;
+    const urls: string[] = [];
+    let live = true;
+    const grab = () => {
+      if (document.hidden || rec.current) return;
+      const v = videoRef.current; if (!v || v.readyState < 2 || !v.videoWidth) return;
+      const side = Math.min(v.videoWidth, v.videoHeight);
+      g.save();
+      if (facingNow.current === 'user') { g.translate(112, 0); g.scale(-1, 1); }
+      g.drawImage(v, (v.videoWidth - side) / 2, (v.videoHeight - side) / 2, side, side, 0, 0, 112, 112);
+      g.restore();
+      c.toBlob((b) => {
+        if (!b || !live) return;
+        const url = URL.createObjectURL(b);
+        thumb.current = url;
+        document.querySelectorAll<HTMLImageElement>('img[data-live-thumb]').forEach((img) => { img.src = url; });
+        urls.push(url);
+        if (urls.length > 3) URL.revokeObjectURL(urls.shift()!);
+      }, 'image/jpeg', 0.72);
+    };
+    grab();
+    const t = window.setInterval(grab, 1500);
+    return () => { live = false; window.clearInterval(t); thumb.current = undefined; urls.forEach((u) => URL.revokeObjectURL(u)); };
+  }, [started]);
 
   const track = () => stream.current?.getVideoTracks()[0];
   const caps = () => { try { return (track()?.getCapabilities?.() ?? {}) as MediaTrackCapabilities & { torch?: boolean; zoom?: { min: number; max: number }; exposureCompensation?: { min: number; max: number } }; } catch { return {}; } };
   const constrain = (c: Record<string, unknown>) => void track()?.applyConstraints({ advanced: [c] } as MediaTrackConstraints).catch(() => undefined);
 
-  const flip = async () => { const f = facing === 'user' ? 'environment' : 'user'; setFacing(f); setZoomState(1); await setSource(f); if (torch && f === 'environment' && caps().torch) constrain({ torch: true }); };
+  /*
+   * Flipping, Snapchat's way: the last picture stays up, blurred, while the
+   * other camera opens, and melts away once its first frame is in - instead of
+   * the viewfinder dropping to black between the two.
+   */
+  const flipping = useRef(false);
+  const flip = async () => {
+    if (flipping.current) return;
+    flipping.current = true;
+    const f = facing === 'user' ? 'environment' : 'user';
+    const fr = freeze.current, v = videoRef.current, host = view.current;
+    if (fr && v && host && v.readyState >= 2 && v.videoWidth) {
+      fr.width = Math.max(1, Math.round(host.clientWidth / 2)); fr.height = Math.max(1, Math.round(host.clientHeight / 2));
+      const g = fr.getContext('2d');
+      if (g) {
+        const k = Math.max(fr.width / v.videoWidth, fr.height / v.videoHeight);
+        g.save(); g.filter = look;
+        if (facing === 'user') { g.translate(fr.width, 0); g.scale(-1, 1); }
+        g.drawImage(v, (fr.width - v.videoWidth * k) / 2, (fr.height - v.videoHeight * k) / 2, v.videoWidth * k, v.videoHeight * k);
+        g.restore();
+      }
+      fr.getAnimations().forEach((a) => a.cancel());
+      fr.style.opacity = '1';
+    }
+    try {
+      setFacing(f); setZoomState(1);
+      await setSource(f);
+      if (torch && f === 'environment' && caps().torch) constrain({ torch: true });
+      await firstFrame(videoRef.current);
+    } finally {
+      flipping.current = false;
+      if (fr && fr.style.opacity === '1') {
+        const fade = fr.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 280, easing: 'ease-out' });
+        fr.style.opacity = '0';
+        void fade.finished.catch(() => undefined);
+      }
+    }
+  };
   const toggleTorch = () => { const on = !torch; setTorch(on); say(on ? 'Flash on' : 'Flash off'); if (facing === 'environment' && caps().torch) constrain({ torch: on }); };
   const setZoom = (z: number) => {
     setZoomState(z);
@@ -316,6 +499,8 @@ export function SnapCamera({ onShot, onGallery, onClose, preferred = 'user', son
     if (src instanceof HTMLVideoElement && facing === 'user') { g.translate(W, 0); g.scale(-1, 1); }
     g.drawImage(src, (W - w * k) / 2, (H - h * k) / 2, w * k, h * k);
     g.restore();
+    // The info filter goes into the snap exactly as it sits on the viewfinder.
+    drawInfo(g, W, H, infoNow.current.key, infoNow.current.data);
   };
 
   const snap = async () => {
@@ -467,6 +652,7 @@ export function SnapCamera({ onShot, onGallery, onClose, preferred = 'user', son
   // ---- the lens row ------------------------------------------------------------
   const pickAt = useRef<number | undefined>(undefined);
   const frameReq = useRef<number | undefined>(undefined);
+  const lastTick = useRef(0);
   /*
    * Every tile sized by how far it is from the slot, each frame of the scroll -
    * the Snapchat roll. It used to snap between two sizes once scrolling had
@@ -477,11 +663,25 @@ export function SnapCamera({ onShot, onGallery, onClose, preferred = 'user', son
     frameReq.current = undefined;
     const el = car.current; if (!el) return;
     const mid = el.scrollLeft + el.clientWidth / 2;
-    for (const child of el.children) {
+    let best = 0, near = Infinity;
+    [...el.children].forEach((child, j) => {
       const b = child as HTMLElement;
-      const d = Math.min(1, Math.abs(b.offsetLeft + b.offsetWidth / 2 - mid) / 140);
+      const off = Math.abs(b.offsetLeft + b.offsetWidth / 2 - mid);
+      if (off < near) { near = off; best = j; }
+      const d = Math.min(1, off / 140);
       b.style.transform = `scale(${1 - d * 0.2})`;
       b.style.opacity = String(1 - d * 0.35);
+    });
+    /*
+     * The look changes the moment its tile crosses the slot, mid-swipe, with a
+     * tick under the finger - Snapchat's feel. It used to wait for the row to
+     * stop, so the picture lagged a beat behind every swipe.
+     */
+    if (best !== currentNow.current) {
+      currentNow.current = best;
+      setCurrent(best);
+      const now = performance.now();
+      if (now - lastTick.current > 60) { lastTick.current = now; navigator.vibrate?.(5); }
     }
   }, []);
   useLayoutEffect(() => { shade(); }, [shade, lenses]);
@@ -516,7 +716,9 @@ export function SnapCamera({ onShot, onGallery, onClose, preferred = 'user', son
       {/* The viewfinder: a card, the same shape as the editor's stage, so taking a
           shot and editing it happen in one frame. */}
       <div ref={view} className="absolute inset-x-0 top-0 bottom-[132px] overflow-hidden rounded-b-[16px] bg-[#111]"
-        onDoubleClick={() => void flip()} onClick={() => setDualOpen(false)}>
+        style={{ touchAction: 'none' }}
+        onDoubleClick={() => void flip()} onClick={() => setDualOpen(false)}
+        onPointerDown={onViewDown} onPointerUp={onViewUp} onPointerCancel={() => { swipe.current = undefined; }}>
         {/* Always mounted: with Camera Kit on it is hidden but still the full-resolution source for the shutter. */}
         {/* Mirrored with transform, not the -scale-x utility: LookStyle writes an
             inline `scale` for zoom, which silently undid that flip, so the selfie
@@ -538,6 +740,13 @@ export function SnapCamera({ onShot, onGallery, onClose, preferred = 'user', son
         {grid && <div className="pointer-events-none absolute inset-0 z-[1] bg-[linear-gradient(90deg,transparent_calc(33.33%-.5px),rgba(255,255,255,.35)_0_calc(33.33%+.5px),transparent_0_calc(66.66%-.5px),rgba(255,255,255,.35)_0_calc(66.66%+.5px),transparent_0),linear-gradient(transparent_calc(33.33%-.5px),rgba(255,255,255,.35)_0_calc(33.33%+.5px),transparent_0_calc(66.66%-.5px),rgba(255,255,255,.35)_0_calc(66.66%+.5px),transparent_0)]" />}
         <div className="pointer-events-none absolute inset-x-0 top-0 z-[1] h-32 bg-gradient-to-b from-black/35 to-transparent" />
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[1] h-40 bg-gradient-to-t from-black/45 to-transparent" />
+        {/* Wrapped, so LookStyle (which styles the feed's own canvas and video) leaves these alone. */}
+        <div className="pointer-events-none absolute inset-0 z-[2]">
+          <canvas ref={freeze} aria-hidden className="size-full scale-[1.08] [filter:blur(16px)_brightness(.8)]" style={{ opacity: 0 }} />
+        </div>
+        <div className="pointer-events-none absolute inset-0 z-[3]">
+          <canvas ref={overlay} aria-hidden className="size-full" />
+        </div>
       </div>
 
       {/* top: close on the left, every tool in one bar on the right */}
@@ -582,9 +791,20 @@ export function SnapCamera({ onShot, onGallery, onClose, preferred = 'user', son
         </button>
       )}
 
+      {/* the info filter's name and where it sits in the row, for a moment after a swipe */}
+      <div aria-live="polite" className={cn('pointer-events-none absolute inset-x-0 bottom-[282px] z-10 flex flex-col items-center gap-1.5 transition-opacity duration-300', infoShown ? 'opacity-100' : 'opacity-0')}>
+        <span className="media-glass rounded-full px-3 py-1 text-[12.5px] font-semibold">{infoList[infoI]?.name}</span>
+        <span className="flex gap-1">
+          {infoList.map((f, i) => <i key={f.key} className={cn('block h-1.5 rounded-full bg-white transition-all duration-300', i === infoI ? 'w-4' : 'w-1.5 opacity-45')} />)}
+        </span>
+      </div>
+      <button type="button" aria-label="Info filters: time, date, weather" onClick={() => setSheet('info')} className={cn('media-glass absolute bottom-[214px] left-3 z-10 flex h-8 max-w-[108px] items-center gap-1.5 rounded-full pr-3 pl-2.5 text-[12.5px] font-semibold', info !== 'none' && 'bg-white text-black')}>
+        <Clock3 size={15} className="shrink-0" /><span className="truncate">{info === 'none' ? 'Info' : infoList[infoI]?.name}</span>
+      </button>
+
       {/* over the bottom of the viewfinder: zoom, the look's name, and the looks */}
       <div className={cn('absolute inset-x-0 bottom-[250px] z-10 text-center text-[13px] font-semibold transition-opacity [text-shadow:0_1px_8px_rgba(0,0,0,.6)]', nameShown ? 'opacity-100' : 'opacity-0')}>{nameShown ?? lens.name}</div>
-      <button type="button" aria-label="Search lenses" onClick={() => setSheet('search')} className="media-glass absolute right-3 bottom-[214px] z-10 flex h-8 max-w-[120px] items-center gap-1.5 rounded-full pr-3 pl-2.5 text-[12.5px] font-semibold">
+      <button type="button" aria-label="Search lenses" onClick={() => setSheet('search')} className="media-glass absolute right-3 bottom-[214px] z-10 flex h-8 max-w-[108px] items-center gap-1.5 rounded-full pr-3 pl-2.5 text-[12.5px] font-semibold">
         <Sparkles size={15} className="shrink-0" /><span className="truncate">{lens.key === 'none' ? 'Looks' : lens.name}</span>
       </button>
       <div className="media-glass absolute bottom-[214px] left-1/2 z-10 flex -translate-x-1/2 gap-0.5 rounded-full p-0.5">
@@ -599,7 +819,7 @@ export function SnapCamera({ onShot, onGallery, onClose, preferred = 'user', son
           {lenses.map((l, i) => (
             <button key={l.key} type="button" onClick={() => goTo(i)} aria-label={l.name} aria-pressed={i === current}
               className="relative grid size-[52px] shrink-0 snap-center place-items-center overflow-hidden rounded-full bg-white/12 ring-1 ring-white/20 will-change-transform">
-              <Tile l={l} />
+              <Tile l={l} live={thumb.current} />
               {l.ar && <span className="bg-sweep absolute right-0.5 bottom-0.5 rounded-full px-1 text-[8px] leading-[12px] font-extrabold">AR</span>}
             </button>
           ))}
@@ -616,9 +836,9 @@ export function SnapCamera({ onShot, onGallery, onClose, preferred = 'user', son
         <button type="button" aria-label={recording ? 'Recording' : 'Take a snap, hold to record'}
           onPointerDown={onShutterDown} onPointerMove={onShutterMove} onPointerUp={onShutterUp} onPointerCancel={onShutterUp} onLostPointerCapture={onShutterUp} onContextMenu={(e) => e.preventDefault()}
           style={{ touchAction: 'none', WebkitTouchCallout: 'none' }}
-          className={cn('bg-sweep-ring relative size-[80px] shrink-0 rounded-full p-[4px] shadow-[0_6px_24px_rgba(139,93,255,.35)] transition-transform duration-200', recording && 'scale-[1.14]')}>
+          className={cn('bg-sweep-ring relative size-[80px] shrink-0 rounded-full p-[4px] shadow-[0_6px_24px_rgba(139,93,255,.35)] transition-transform duration-200', recording ? 'scale-[1.14]' : 'active:scale-[.92]')}>
           <span className={cn('grid size-full place-items-center overflow-hidden rounded-full border-[3px] border-black bg-white transition-all duration-200', recording && 'scale-[.62] rounded-[14px] border-0 bg-danger')}>
-            {!recording && lens.key !== 'none' && <Tile l={lens} big />}
+            {!recording && lens.key !== 'none' && <Tile l={lens} big live={thumb.current} />}
           </span>
           {recording && (
             <svg viewBox="0 0 100 100" className="absolute -inset-[8px] size-[96px] -rotate-90">
@@ -638,11 +858,23 @@ export function SnapCamera({ onShot, onGallery, onClose, preferred = 'user', son
 
       {sheet === 'music' && <MusicSheet close={() => setSheet(null)} onPreview={(s) => { if (s) playSong(s); else player.current?.pause(); }} chooseSong={(s) => { setSong(s); playSong(s); setSheet('clip'); }} />}
       {sheet === 'clip' && <ClipSheet close={() => setSheet(null)} {...(song ? { song } : {})} setSong={(s) => { setSong(s); playSong(s); }} />}
-      {sheet === 'search' && <LensSearch lenses={lenses} current={current} onPick={(i) => { setSheet(null); goTo(i); }} onClose={() => setSheet(null)} />}
+      {sheet === 'search' && <LensSearch lenses={lenses} current={current} live={thumb.current} onPick={(i) => { setSheet(null); goTo(i); }} onClose={() => setSheet(null)} />}
+      {sheet === 'info' && <InfoPicker list={infoList} current={infoI} data={infoData} live={thumb.current} onPick={(i) => { setSheet(null); pickInfo(i, i >= infoI ? 1 : -1); }} onClose={() => setSheet(null)} />}
       {/* the style that lets the looks reach the Camera Kit canvas */}
       <LookStyle host={view} look={look} zoom={cssZoom} />
     </div>
   );
+}
+
+/** Resolves once the video shows a new frame - or after a second and a half, whichever is first. */
+function firstFrame(v?: HTMLVideoElement | null): Promise<void> {
+  return new Promise((done) => {
+    if (!v) { done(); return; }
+    const t = window.setTimeout(done, 1500);
+    const end = () => { window.clearTimeout(t); done(); };
+    const rvfc = (v as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number }).requestVideoFrameCallback;
+    if (rvfc) rvfc.call(v, end); else v.addEventListener('playing', end, { once: true });
+  });
 }
 
 /** A tool in the top bar. Lit (white) while it is on. */
@@ -663,12 +895,50 @@ function Tool({ label, on, onClick, children }: { label: string; on?: boolean; o
  * (public/camera/looks); the filter is the same CSS the camera uses, so the
  * tile cannot promise a look the camera does not give.
  */
-function Tile({ l, big }: { l: Lens; big?: boolean }) {
+function Tile({ l, big, live }: { l: Lens; big?: boolean; live?: string | undefined }) {
   if (l.icon) return <img src={l.icon} alt="" className="size-full object-cover" draggable={false} />;
   if (l.key === 'none') return <CircleOff size={big ? 22 : 20} className={big ? 'text-black/70' : 'text-white/85'} />;
-  const photo = l.key.startsWith('look:') ? `/camera/looks/${l.key.slice(5)}.webp` : undefined;
+  const photo = l.key.startsWith('look:') ? `/camera/looks/${l.img ?? l.key.slice(5)}.webp` : undefined;
   if (!photo) return <span className="text-[15px] font-semibold text-white/90">{l.name.slice(0, 2)}</span>;
-  return <img src={photo} alt="" className="size-full object-cover" style={{ filter: l.css }} draggable={false} decoding="async" />;
+  // The sample photo until the camera's own picture arrives; then the camera's, kept fresh from outside React.
+  return <img data-live-thumb="" src={live ?? photo} alt="" className="size-full object-cover" style={{ filter: l.css }} draggable={false} decoding="async" />;
+}
+
+/** One info filter's preview: what the camera sees, with the filter drawn on it by the same code the snap uses. */
+function InfoTile({ k, data, live }: { k: InfoKey; data: InfoData; live?: string | undefined }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const c = ref.current; const g = c?.getContext('2d'); if (!c || !g) return;
+    g.clearRect(0, 0, c.width, c.height);
+    drawInfo(g, c.width, c.height, k, data);
+  }, [k, data]);
+  return (
+    <span className="relative block aspect-[9/16] w-full overflow-hidden rounded-[14px] bg-gradient-to-br from-[#2b2346] to-[#0d0d12]">
+      {live && <img data-live-thumb="" src={live} alt="" className="absolute inset-0 size-full object-cover opacity-80" draggable={false} />}
+      <canvas ref={ref} width={180} height={320} className="absolute inset-0 size-full" />
+      {k === 'none' && <CircleOff size={22} className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-white/85" />}
+    </span>
+  );
+}
+
+function InfoPicker({ list, current, data, live, onPick, onClose }: {
+  list: { key: InfoKey; name: string }[]; current: number; data: InfoData; live?: string | undefined; onPick: (i: number) => void; onClose: () => void;
+}) {
+  return (
+    <Panel title="Info filters" onClose={onClose}>
+      <p className="-mt-1 shrink-0 px-4 pb-3 text-center text-[12.5px] text-white/55">Swipe across the camera to change them too</p>
+      <div className="grid grid-cols-3 content-start gap-x-2.5 gap-y-3.5 overflow-y-auto px-3.5 pb-4">
+        {list.map((f, i) => (
+          <button key={f.key} type="button" onClick={() => onPick(i)} className="flex min-w-0 flex-col items-center gap-1.5 text-[12px] font-semibold text-white/85">
+            <span className={cn('block w-full rounded-[16px] p-[2.5px]', i === current ? 'bg-white' : 'bg-white/10')}>
+              <InfoTile k={f.key} data={data} live={live} />
+            </span>
+            <span className="w-full truncate text-center">{f.name}</span>
+          </button>
+        ))}
+      </div>
+    </Panel>
+  );
 }
 
 /** Applies the look and the software zoom to whatever is rendering the feed. */
@@ -680,7 +950,7 @@ function LookStyle({ host, look, zoom }: { host: React.RefObject<HTMLDivElement 
   return null;
 }
 
-function LensSearch({ lenses, current, onPick, onClose }: { lenses: Lens[]; current: number; onPick: (i: number) => void; onClose: () => void }) {
+function LensSearch({ lenses, current, live, onPick, onClose }: { lenses: Lens[]; current: number; live?: string | undefined; onPick: (i: number) => void; onClose: () => void }) {
   const [q, setQ] = useState('');
   const [kind, setKind] = useState<'all' | 'used' | 'ar' | 'look'>('all');
   const used = useMemo(() => readUse(), []);
@@ -701,7 +971,7 @@ function LensSearch({ lenses, current, onPick, onClose }: { lenses: Lens[]; curr
         {hits.map(([l, i]) => (
           <button key={l.key} type="button" onClick={() => onPick(i)} className="flex min-w-0 flex-col items-center gap-1.5 text-[11.5px] font-semibold text-white/85">
             <span className={cn('relative grid size-[62px] place-items-center overflow-hidden rounded-[16px] bg-white/10', i === current ? 'ring-[2.5px] ring-white' : 'ring-1 ring-white/15')}>
-              {l.icon ? <img src={l.icon} alt="" className="size-full object-cover" /> : <span className="text-[18px] font-semibold text-white/90">{l.name.slice(0, 2)}</span>}
+              <Tile l={l} live={live} />
               {l.ar && <span className="bg-sweep absolute right-0.5 bottom-0.5 rounded-full px-1 text-[8px] leading-[12px] font-extrabold">AR</span>}
             </span>
             <span className="w-full truncate text-center">{l.name}</span>
