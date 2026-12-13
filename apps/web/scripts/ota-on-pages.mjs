@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 
 /**
  * Publishes the Android live update from the Cloudflare Pages build of `main`.
@@ -36,11 +37,53 @@ if (!env.CLOUDFLARE_API_TOKEN || !env.CLOUDFLARE_ACCOUNT_ID) {
 
 console.log('[ota] main build: publishing the Android live update');
 const result = spawnSync(process.execPath, ['scripts/release-ota.mjs', '--no-build'], {
-  stdio: 'inherit',
+  encoding: 'utf8',
   env,
+  maxBuffer: 1 << 26,
   timeout: 10 * 60 * 1000,
 });
-if (result.status !== 0) {
+const output = `${result.stdout ?? ''}${result.stderr ?? ''}${result.error ? `\n${result.error.message}` : ''}`;
+process.stdout.write(output);
+const published = result.status === 0;
+if (!published) {
   console.log(`[ota] WARNING: live update NOT published (exit ${result.status ?? result.signal}). The website still deploys. Run \`pnpm release:ota\` by hand.`);
+}
+
+/*
+ * The outcome, served with the site at /ota-status.json, so whoever merged can
+ * see whether phones were sent this build without opening the Pages log. Only
+ * the last lines of the release log go in, with anything that looks like an
+ * account id or a key taken out. It is written after the upload, so it is never
+ * part of the update itself.
+ */
+const secret = [env.CLOUDFLARE_API_TOKEN, env.CLOUDFLARE_ACCOUNT_ID].filter(Boolean);
+const clean = (line) => secret.reduce((l, s) => l.split(s).join('[hidden]'), line).replace(/\b[0-9a-f]{32}\b/gi, '[hidden]');
+/** The lines that say what went wrong, then how the run ended, without colour codes. */
+function summary(text) {
+  const lines = text
+    .replace(/\x1B\[[0-9;]*m/g, '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const errors = lines.filter((l) => /error|failed|✘|denied|unauthori[sz]ed|forbidden|\b40[13]\b/i.test(l)).slice(0, 15);
+  return [...new Set([...errors, ...lines.slice(-15)])].map(clean);
+}
+try {
+  writeFileSync(
+    'dist/ota-status.json',
+    JSON.stringify(
+      {
+        build: env.CF_PAGES_COMMIT_SHA?.slice(0, 7) ?? null,
+        at: new Date().toISOString(),
+        published,
+        exit: result.status ?? result.signal ?? null,
+        log: summary(output),
+      },
+      null,
+      2,
+    ),
+  );
+} catch {
+  // A status file that cannot be written changes nothing else.
 }
 process.exit(0);

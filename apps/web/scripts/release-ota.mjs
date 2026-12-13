@@ -123,13 +123,32 @@ if (dry) {
 const TYPES = { js: 'text/javascript', css: 'text/css', html: 'text/html', json: 'application/json', svg: 'image/svg+xml', png: 'image/png', webp: 'image/webp', jpg: 'image/jpeg', woff2: 'font/woff2', wasm: 'application/wasm', mp3: 'audio/mpeg', txt: 'text/plain' };
 const typeOf = (name) => TYPES[name.split('.').pop()] ?? 'application/octet-stream';
 
+/*
+ * On Pages, wrangler is fetched once before the uploads start, so six uploads
+ * running side by side do not each try to install it into the same npx cache.
+ * Each upload is tried three times: one dropped connection out of hundreds of
+ * uploads should not leave the phones on the old build.
+ */
+if (process.env.CF_PAGES) await sh('npx', [...WRANGLER, '--version']);
+async function put(key, file, type) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await sh('npx', [...WRANGLER, 'r2', 'object', 'put', `${BUCKET}/${key}`, '--file', JSON.stringify(file), '--content-type', type, '--remote']);
+    } catch (error) {
+      if (attempt >= 3) throw error;
+      console.log(`  ${key}: try ${attempt} failed, trying again`);
+      await new Promise((resolve) => setTimeout(resolve, 2000 * attempt));
+    }
+  }
+}
+
 // Files first, a few at a time; the manifest last, so a phone is never pointed at a file that is not there yet.
 let done = 0;
 const queue = [...fresh];
 await Promise.all(
   Array.from({ length: 6 }, async () => {
     for (let f = queue.shift(); f; f = queue.shift()) {
-      await sh('npx', [...WRANGLER, 'r2', 'object', 'put', `${BUCKET}/ota/files/${f.hash}`, '--file', JSON.stringify(f.path), '--content-type', typeOf(f.name), '--remote']);
+      await put(`ota/files/${f.hash}`, f.path, typeOf(f.name));
       done += 1;
       if (done % 25 === 0 || done === fresh.length) console.log(`  uploaded ${done}/${fresh.length}`);
     }
@@ -139,5 +158,5 @@ await Promise.all(
 mkdirSync('../../.tools/release', { recursive: true });
 const out = '../../.tools/release/ota-manifest.json';
 writeFileSync(out, JSON.stringify(manifest));
-await sh('npx', [...WRANGLER, 'r2', 'object', 'put', `${BUCKET}/ota/manifest.json`, '--file', out, '--content-type', 'application/json', '--remote']);
+await put('ota/manifest.json', out, 'application/json');
 console.log(`✓ live update ${manifest.version} published - Android phones on versionCode ${nativeMin}+ pick it up next time they open PINGO`);
