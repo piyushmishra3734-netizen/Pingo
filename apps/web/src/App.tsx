@@ -133,6 +133,7 @@ const LoginMethodScreen = lazyScreen(() => import('./screens/auth/LoginMethodScr
 const LoginPasswordScreen = lazyScreen(() => import('./screens/auth/LoginPasswordScreen.js'), 'LoginPasswordScreen');
 const LoginUsernameScreen = lazyScreen(() => import('./screens/auth/LoginUsernameScreen.js'), 'LoginUsernameScreen');
 const LiveSetupScreen = lazyScreen(() => import('./features/live/LiveSetupScreen.js'), 'LiveSetupScreen');
+const WrappedScreen = lazyScreen(() => import('./features/wrapped/WrappedScreen.js'), 'WrappedScreen');
 const LiveHostScreen = lazyScreen(() => import('./features/live/LiveHostScreen.js'), 'LiveHostScreen');
 const LiveGuestScreen = lazyScreen(() => import('./features/live/LiveGuestScreen.js'), 'LiveGuestScreen');
 const LiveViewerScreen = lazyScreen(() => import('./features/live/LiveViewerScreen.js'), 'LiveViewerScreen');
@@ -539,6 +540,8 @@ export function App() {
                   `/live/setup` and `/live/host/:liveId` sit before the dynamic
                   viewer segment so "setup" is never read as a live id.
                 */}
+                {/* Pingo Wrapped: fullscreen, outside the shell, like a story. */}
+                <Route path="/wrapped" element={<WrappedScreen />} />
                 <Route path="/live/setup" element={<LiveSetupScreen />} />
                 <Route path="/live/host/:liveId" element={<LiveHostScreen />} />
                 <Route path="/live/guest/:liveId" element={<LiveGuestScreen />} />

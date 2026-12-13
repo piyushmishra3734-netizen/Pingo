@@ -33,7 +33,7 @@ export function TvLandscapeCard({ media, onSelect, caption, play = false }: { me
         )}
         <div aria-hidden className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/70 to-transparent" />
         {play && (
-          <span className="absolute bottom-2 left-2 grid size-7 place-items-center rounded-full bg-black/60 text-white ring-1 ring-white/25 backdrop-blur-sm transition-transform duration-300 group-hover:scale-110">
+          <span className="absolute bottom-2 left-2 grid size-7 place-items-center rounded-full bg-black/70 text-white ring-1 ring-white/25 transition-transform duration-300 group-hover:scale-110">
             <Play className="size-3.5 fill-white" />
           </span>
         )}

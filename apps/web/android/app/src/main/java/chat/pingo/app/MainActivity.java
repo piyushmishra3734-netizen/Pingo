@@ -637,6 +637,47 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    /**
+     * Opens the system share sheet with a picture and a line of text - the
+     * Pingo Wrapped card going to Instagram, WhatsApp or anywhere else.
+     *
+     * The bytes go to a file in the app's cache (covered by the existing
+     * FileProvider's cache-path), and the share target gets read access to
+     * that one file only. Overwritten on each share, so it never piles up.
+     *
+     * @return true once the sheet has been asked for
+     */
+    @android.webkit.JavascriptInterface
+    public boolean shareImage(String base64, String mime, String text) {
+        try {
+            byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+            String type = mime == null ? "image/png" : mime;
+            java.io.File dir = new java.io.File(getCacheDir(), "share");
+            if (!dir.exists() && !dir.mkdirs()) {
+                return false;
+            }
+            java.io.File file = new java.io.File(dir, type.endsWith("jpeg") ? "pingo-share.jpg" : "pingo-share.png");
+            try (OutputStream out = new java.io.FileOutputStream(file)) {
+                out.write(bytes);
+            }
+            Uri uri = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", file);
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType(type);
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            if (text != null && !text.isEmpty()) {
+                send.putExtra(Intent.EXTRA_TEXT, text);
+            }
+            send.setClipData(android.content.ClipData.newRawUri("", uri));
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent chooser = Intent.createChooser(send, null);
+            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            runOnUiThread(() -> startActivity(chooser));
+            return true;
+        } catch (Exception failed) {
+            return false;
+        }
+    }
+
     @android.webkit.JavascriptInterface
     public boolean saveToGallery(String base64, String mime) {
         try {

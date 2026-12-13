@@ -39,6 +39,7 @@ import { StoriesRow } from '../stories/StoriesRow.js';
 import { NoteComposeSheet, NoteViewSheet } from '../notes/NoteSheets.js';
 import { useNotes, type Note } from '../notes/notes.js';
 import { JourneyStrip } from '../journey/JourneyStrip.js';
+import { WrappedCircle } from '../wrapped/WrappedCircle.js';
 import { useJourneyProgress } from '../journey/useJourneyProgress.js';
 import { MyStoryManageSheet } from '../stories/MyStoryManageSheet.js';
 import { useBackStep } from '../navigation/useBackStep.js';
@@ -671,7 +672,13 @@ export function ConversationList({
                       onCreate={() => setCreating(true)}
                       onManageMine={() => setManagingStory(true)}
                       uploading={storyUploading > 0}
-                      extra={<ComingSoonCircle />}
+                      extra={
+                        // Wrapped (in season), then The Last Stitch.
+                        <div className="flex gap-3.5">
+                          <WrappedCircle />
+                          <ComingSoonCircle />
+                        </div>
+                      }
                       notes={notes}
                       onNoteMine={() => setWritingNote(true)}
                       onNoteOther={setViewingNote}

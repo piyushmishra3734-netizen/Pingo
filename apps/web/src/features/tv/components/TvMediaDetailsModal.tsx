@@ -91,7 +91,7 @@ export function TvMediaDetailsModal({
   const similar = details?.similar?.results?.slice(0, 6) || [];
 
   return (
-    <div className="fixed inset-0 z-[210] flex items-end justify-center sm:items-center sm:p-4 bg-black/80 backdrop-blur-sm tvm-scrim">
+    <div className="fixed inset-0 z-[210] flex items-end justify-center sm:items-center sm:p-4 bg-black/85 tvm-scrim">
       {/* Click outside to dismiss */}
       <div className="absolute inset-0" onClick={onClose} aria-hidden />
 

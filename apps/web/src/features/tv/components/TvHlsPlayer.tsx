@@ -6,6 +6,7 @@ import { cn } from '@pingo/ui';
 import { clearNowPlaying, showNowPlaying } from '../../native/media-controls.js';
 import { TvPlayerChrome, type ChromeDownload } from './TvPlayerChrome.js';
 import type { StreamEntry, SubtitleOption } from '../sourceProbe.js';
+import { addWatchSeconds } from '../../wrapped/wrapped-api.js';
 import { usePublishPlayhead, useWatchSync, type SyncTarget } from '../watch-sync.js';
 
 interface TvHlsPlayerProps {
@@ -265,7 +266,17 @@ export function TvHlsPlayer({
 
     // The position only needs refreshing now and then; the phone counts on from it.
     let last = 0;
+    // Time actually played, for Pingo Wrapped: forward steps only, saved in small batches.
+    let pos = video.currentTime;
+    let played = 0;
     const tick = () => {
+      const step = video.currentTime - pos;
+      pos = video.currentTime;
+      if (!video.paused && step > 0 && step < 5) played += step;
+      if (played >= 15) {
+        addWatchSeconds(played);
+        played = 0;
+      }
       const now = Date.now();
       if (now - last < 5000) return;
       last = now;
@@ -277,6 +288,7 @@ export function TvHlsPlayer({
     return () => {
       for (const e of events) video.removeEventListener(e, push);
       video.removeEventListener('timeupdate', tick);
+      addWatchSeconds(played);
       clearNowPlaying();
     };
   }, [title, poster]);

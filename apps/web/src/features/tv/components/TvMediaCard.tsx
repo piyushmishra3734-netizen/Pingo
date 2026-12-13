@@ -63,10 +63,10 @@ export function TvMediaCard({ media, onSelect, className, showTitle = true }: Tv
             toggleWatchlist(media);
           }}
           className={cn(
-            'tvm-press absolute right-1.5 top-1.5 grid size-7 place-items-center rounded-full backdrop-blur-md',
+            'tvm-press absolute right-1.5 top-1.5 grid size-7 place-items-center rounded-full',
             saved
               ? 'bg-white text-black opacity-100'
-              : 'bg-black/55 text-white opacity-0 hover:bg-black/80 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100',
+              : 'bg-black/70 text-white opacity-0 hover:bg-black/80 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100',
           )}
         >
           {saved ? <Check key="on" className="tvm-tick size-4" strokeWidth={2.6} /> : <Plus className="size-4" strokeWidth={2.4} />}

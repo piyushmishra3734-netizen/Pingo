@@ -982,13 +982,13 @@ function Panel({ open, onClose, label, children }: { open: boolean; onClose: () 
   }, [open, onClose]);
   return (
     <>
-      <div aria-hidden className="absolute inset-0 backdrop-blur-[2px] transition-opacity duration-300" style={{ opacity: open ? 1 : 0, pointerEvents: open ? 'auto' : 'none', background: 'rgba(0,0,0,.38)' }} onPointerUp={onClose} />
+      <div aria-hidden className="absolute inset-0 transition-opacity duration-300" style={{ opacity: open ? 1 : 0, pointerEvents: open ? 'auto' : 'none', background: 'rgba(0,0,0,.45)' }} onPointerUp={onClose} />
       <div
         role="dialog"
         aria-label={label}
         aria-hidden={!open}
         inert={!open}
-        className="absolute bottom-3 right-3 max-h-[calc(100%-24px)] w-[min(300px,calc(100%-24px))] origin-bottom-right overflow-y-auto rounded-[18px] bg-[rgba(16,17,20,.94)] px-2 py-2 shadow-[0_24px_60px_-12px_rgb(0_0_0/0.8)] ring-1 ring-white/10 backdrop-blur-xl [scrollbar-width:none]"
+        className="absolute bottom-3 right-3 max-h-[calc(100%-24px)] w-[min(300px,calc(100%-24px))] origin-bottom-right overflow-y-auto rounded-[18px] bg-[rgba(16,17,20,.97)] px-2 py-2 shadow-[0_24px_60px_-12px_rgb(0_0_0/0.8)] ring-1 ring-white/10 [scrollbar-width:none]"
         style={{
           transform: open ? 'none' : 'translateY(16px) scale(0.94)',
           opacity: open ? 1 : 0,

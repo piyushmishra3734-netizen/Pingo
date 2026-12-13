@@ -275,7 +275,7 @@ export function PingoTv() {
         <header
           className={cn(
             'sticky top-0 z-40 -mb-[var(--tv-bar)] transition-colors duration-300 [--tv-bar:theme(spacing.28)] md:[--tv-bar:68px]',
-            scrolled ? 'bg-page/95 backdrop-blur-xl' : 'bg-gradient-to-b from-black/55 to-transparent',
+            scrolled ? 'bg-page/[0.97]' : 'bg-gradient-to-b from-black/55 to-transparent',
           )}
         >
           <div className="flex items-center gap-4 px-4 pt-[max(0.6rem,env(safe-area-inset-top))] md:h-[68px] md:gap-8 md:px-10 md:pt-0">

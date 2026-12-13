@@ -24,6 +24,8 @@ declare global {
        * a type conflict, not an extension.
        */
       saveVideoToGallery?: (base64: string, mime: string) => boolean;
+      /** Opens the share sheet with a picture and words (app versions from 2.26.50.6). */
+      shareImage?: (base64: string, mime: string, text: string) => boolean;
     };
   }
 }

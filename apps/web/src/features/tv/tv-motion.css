@@ -4,7 +4,9 @@
  * One easing for everything that arrives (a long, soft deceleration) and one
  * for everything that is pressed (quick, with a hint of spring). Transforms and
  * opacity only, so the phone's compositor does the work and scrolling never
- * waits on it. Everything here switches off for people who asked for less
+ * waits on it. Kept light on purpose: nothing animates per card while a rail
+ * scrolls, nothing keeps a layer alive that is not moving, and no blur sits
+ * over a list or a playing video - those cost frames on mid-range phones. Everything here switches off for people who asked for less
  * motion.
  */
 :root {
@@ -31,20 +33,18 @@
 }
 
 /* A page's content coming in: a tab switch, a list, an empty state. */
-.tvm-page { animation: tvm-rise 520ms var(--tvm-ease) both; }
+.tvm-page { animation: tvm-page-in 260ms var(--tvm-ease) both; }
+@keyframes tvm-page-in { from { opacity: 0; transform: translate3d(0, 8px, 0); } to { opacity: 1; transform: none; } }
 
 /* Children that come in one after another (hero text, a sheet's rows). */
-.tvm-stagger > * { animation: tvm-rise 640ms var(--tvm-ease) both; }
-.tvm-stagger > *:nth-child(1) { animation-delay: 40ms; }
-.tvm-stagger > *:nth-child(2) { animation-delay: 110ms; }
-.tvm-stagger > *:nth-child(3) { animation-delay: 180ms; }
-.tvm-stagger > *:nth-child(4) { animation-delay: 250ms; }
-.tvm-stagger > *:nth-child(5) { animation-delay: 320ms; }
-.tvm-stagger > *:nth-child(n + 6) { animation-delay: 380ms; }
+.tvm-stagger > * { animation: tvm-rise 420ms var(--tvm-ease) both; }
+.tvm-stagger > *:nth-child(2) { animation-delay: 50ms; }
+.tvm-stagger > *:nth-child(3) { animation-delay: 100ms; }
+.tvm-stagger > *:nth-child(n + 4) { animation-delay: 140ms; }
 
 /* Sheets and dialogs: the scrim fades, the card rises into place. */
 .tvm-scrim { animation: tvm-fade 260ms ease-out both; }
-.tvm-sheet { animation: tvm-sheet 480ms var(--tvm-ease) both; }
+.tvm-sheet { animation: tvm-sheet 360ms var(--tvm-ease) both; }
 .tvm-popover { animation: tvm-pop 260ms var(--tvm-ease) both; transform-origin: bottom right; }
 
 /* ---- The hero ------------------------------------------------------------ */
@@ -53,7 +53,7 @@
   from { transform: scale(1.12) translate3d(0, 1.5%, 0); }
   to { transform: scale(1.02) translate3d(0, 0, 0); }
 }
-.tvm-drift { animation: tvm-drift 9s var(--tvm-ease) both; will-change: transform; }
+.tvm-drift { animation: tvm-drift 9s var(--tvm-ease) both; }
 
 @keyframes tvm-crossfade {
   from { opacity: 0; }
@@ -77,7 +77,7 @@
   inset: 0 auto 0 0;
   width: 38%;
   background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.28), transparent);
-  animation: tvm-sheen 4.2s ease-in-out 1.2s infinite;
+  animation: tvm-sheen 2.6s ease-in-out 1.2s 1 both;
   pointer-events: none;
   z-index: -1;
 }
@@ -88,32 +88,18 @@
  * slides it in from the side. Scroll-driven: no observer, no JavaScript, and
  * on a WebView too old for it the cards are simply there.
  */
-@supports (animation-timeline: view()) {
-  .tvm-rail {
-    animation: tvm-rise linear both;
-    animation-timeline: view(block);
-    animation-range: entry 0% entry 55%;
-  }
-  .tvm-card-in {
-    animation: tvm-card-in linear both;
-    animation-timeline: view(inline);
-    animation-range: entry 0% entry 70%;
-  }
-}
-@keyframes tvm-card-in {
-  from { opacity: 0.25; transform: translate3d(14px, 0, 0) scale(0.94); }
-  to { opacity: 1; transform: none; }
-}
+/*
+ * (Rails and cards used to animate with the scroll itself. Every card moving on
+ * every scroll frame was the main cost of the TV page on phones, so rails are
+ * now simply there; the pictures fading in is enough.)
+ */
 
 /* Pictures come up out of the dark when they arrive, never pop in. */
-.tvm-img { opacity: 0; transition: opacity 600ms ease-out, transform 700ms var(--tvm-ease); }
+.tvm-img { opacity: 0; transition: opacity 240ms ease-out; }
 .tvm-img[data-loaded] { opacity: 1; }
 
 /* The card itself: lifts and glows under a pointer, presses down under a thumb. */
-.tvm-card {
-  transition: transform 380ms var(--tvm-ease), box-shadow 380ms var(--tvm-ease);
-  will-change: transform;
-}
+.tvm-card { transition: transform 240ms var(--tvm-ease), box-shadow 240ms var(--tvm-ease); }
 @media (hover: hover) {
   .group:hover > .tvm-card,
   .tvm-card:hover {
@@ -121,7 +107,7 @@
     box-shadow: 0 18px 40px -12px rgb(0 0 0 / 0.75), 0 0 0 1px rgb(255 255 255 / 0.14);
   }
 }
-.group:active > .tvm-card { transform: scale(0.96); transition-duration: 120ms; }
+.group:active > .tvm-card { transform: scale(0.97); transition-duration: 90ms; }
 
 /* Waiting shapes shimmer instead of blinking. */
 @keyframes tvm-shimmer { from { background-position: 150% 0; } to { background-position: -50% 0; } }
@@ -132,7 +118,7 @@
 }
 
 /* ---- Small things that answer a tap -------------------------------------- */
-.tvm-press { transition: transform 180ms var(--tvm-spring), background-color 200ms, color 200ms, border-color 200ms; }
+.tvm-press { transition: transform 140ms var(--tvm-spring), background-color 200ms, color 200ms, border-color 200ms; }
 .tvm-press:active { transform: scale(0.92); }
 
 @keyframes tvm-tick {
@@ -143,7 +129,7 @@
 .tvm-tick { animation: tvm-tick 420ms var(--tvm-spring) both; }
 
 /* The tab pill that slides under the chosen tab. */
-.tvm-pill { transition: transform 420ms var(--tvm-ease), width 420ms var(--tvm-ease), opacity 200ms; }
+.tvm-pill { transition: transform 300ms var(--tvm-ease), width 300ms var(--tvm-ease), opacity 200ms; }
 
 @media (prefers-reduced-motion: reduce) {
   .tv-theme *,
