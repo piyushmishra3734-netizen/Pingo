@@ -39,6 +39,13 @@ const BUCKET = 'pingo';
 
 const sh = (cmd, list, opts = {}) => run(cmd, list, { shell: true, maxBuffer: 1 << 26, ...opts });
 
+/*
+ * On a Cloudflare Pages build there is no wrangler installed and nobody to
+ * answer npx's "install it?" prompt, so a pinned one is fetched without asking.
+ * On a laptop, whatever wrangler is already there is used, as before.
+ */
+const WRANGLER = process.env.CF_PAGES ? ['--yes', 'wrangler@4'] : ['wrangler'];
+
 if (!args.has('--no-build')) {
   console.log('▸ building the web bundle');
   await sh('pnpm', ['--filter', '@pingo/web', 'build'], { cwd: '../..' });
@@ -74,7 +81,8 @@ const gradle = readFileSync('android/app/build.gradle', 'utf8');
 const versionName = /versionName\s+"([^"]+)"/.exec(gradle)?.[1];
 const { nativeMin } = JSON.parse(readFileSync('ota-native.json', 'utf8'));
 const index = readFileSync(join(dist, 'index.html'), 'utf8');
-const build = (await sh('git', ['rev-parse', '--short=7', 'HEAD'])).stdout.trim();
+// Pages names the commit it built; a laptop asks git.
+const build = process.env.CF_PAGES_COMMIT_SHA?.slice(0, 7) || (await sh('git', ['rev-parse', '--short=7', 'HEAD'])).stdout.trim();
 if (!versionName || !nativeMin || !build) throw new Error('versionName, nativeMin or the commit could not be read');
 if (!index.includes('/assets/index-')) throw new Error('dist/index.html does not look like a build');
 
@@ -121,7 +129,7 @@ const queue = [...fresh];
 await Promise.all(
   Array.from({ length: 6 }, async () => {
     for (let f = queue.shift(); f; f = queue.shift()) {
-      await sh('npx', ['wrangler', 'r2', 'object', 'put', `${BUCKET}/ota/files/${f.hash}`, '--file', JSON.stringify(f.path), '--content-type', typeOf(f.name), '--remote']);
+      await sh('npx', [...WRANGLER, 'r2', 'object', 'put', `${BUCKET}/ota/files/${f.hash}`, '--file', JSON.stringify(f.path), '--content-type', typeOf(f.name), '--remote']);
       done += 1;
       if (done % 25 === 0 || done === fresh.length) console.log(`  uploaded ${done}/${fresh.length}`);
     }
@@ -131,5 +139,5 @@ await Promise.all(
 mkdirSync('../../.tools/release', { recursive: true });
 const out = '../../.tools/release/ota-manifest.json';
 writeFileSync(out, JSON.stringify(manifest));
-await sh('npx', ['wrangler', 'r2', 'object', 'put', `${BUCKET}/ota/manifest.json`, '--file', out, '--content-type', 'application/json', '--remote']);
+await sh('npx', [...WRANGLER, 'r2', 'object', 'put', `${BUCKET}/ota/manifest.json`, '--file', out, '--content-type', 'application/json', '--remote']);
 console.log(`✓ live update ${manifest.version} published - Android phones on versionCode ${nativeMin}+ pick it up next time they open PINGO`);
