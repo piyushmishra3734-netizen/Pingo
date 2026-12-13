@@ -27,14 +27,18 @@ export function isAllowedProxyVideo(url: string): boolean {
   }
 }
 
-const nothing = (status = 404) =>
-  new Response(null, { status, headers: { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300' } });
+/** The reason is for whoever opens the address by hand; a player only sees the status. */
+const nothing = (status = 404, reason = 'not found') =>
+  new Response(reason, {
+    status,
+    headers: { 'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300' },
+  });
 
 const PASSED = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag'];
 
 export const onRequestGet = async (context: { request: Request }): Promise<Response> => {
   const target = new URL(context.request.url).searchParams.get('u') ?? '';
-  if (!isAllowedProxyVideo(target)) return nothing();
+  if (!isAllowedProxyVideo(target)) return nothing(404, 'not an X video');
   const range = context.request.headers.get('range');
   /* The timeout covers the wait for the answer, not the stream after it. */
   const controller = new AbortController();
@@ -44,11 +48,16 @@ export const onRequestGet = async (context: { request: Request }): Promise<Respo
       signal: controller.signal,
       // `manual`, not `error`, which Workers does not implement. A redirect is not 200/206, so it is refused below.
       redirect: 'manual',
-      headers: { Accept: 'video/mp4,video/*;q=0.9', ...(range ? { Range: range } : {}) },
+      // A browser-like User-Agent: X's host turns away requests that carry none.
+      headers: {
+        Accept: 'video/mp4,video/*;q=0.9,*/*;q=0.5',
+        'User-Agent': 'Mozilla/5.0 (compatible; PingoBot/1.0; +https://pingochat.xyz)',
+        ...(range ? { Range: range } : {}),
+      },
     });
     clearTimeout(timer);
     const type = res.headers.get('content-type') ?? '';
-    if ((res.status !== 200 && res.status !== 206) || !type.startsWith('video/')) return nothing(res.status === 416 ? 416 : 404);
+    if ((res.status !== 200 && res.status !== 206) || !type.startsWith('video/')) return nothing(res.status === 416 ? 416 : 404, `X answered ${res.status} ${type}`.trim());
     const headers = new Headers({
       'Access-Control-Allow-Origin': '*',
       'Cache-Control': 'public, max-age=86400',
@@ -62,6 +71,6 @@ export const onRequestGet = async (context: { request: Request }): Promise<Respo
     return new Response(res.body, { status: res.status, headers });
   } catch {
     clearTimeout(timer);
-    return nothing(502);
+    return nothing(502, 'X did not answer');
   }
 };
