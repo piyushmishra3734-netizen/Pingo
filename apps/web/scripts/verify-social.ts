@@ -12,7 +12,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 import { detectSocialLink, withoutSocialLink } from '../../../packages/core/src/social/index.js';
-import { biggestPin, isAllowedImage, isAllowedVideo, normalizeTweet, normalizeVx, pinIdFromPath, pinVideo } from '../functions/api/social.js';
+import { biggestPin, isAllowedImage, isAllowedVideo, normalizeTweet, normalizeVx, pinIdFromPath, pinVideo, pinVideos, tweetVideoSources } from '../functions/api/social.js';
 
 // X, in the spellings people paste.
 assert.equal(detectSocialLink('https://twitter.com/nasa/status/1790123456789012345?s=20&t=abc')?.canonicalUrl, 'https://x.com/nasa/status/1790123456789012345');
@@ -122,3 +122,64 @@ const vx = normalizeVx({
 assert.equal(vx?.media.length, 2);
 assert.equal(vx?.media[1]?.kind, 'video');
 assert.equal(normalizeVx({}), undefined);
+
+// An X video: never the 4K file first. 720p and under, then bigger, then the playlist.
+assert.deepEqual(
+  tweetVideoSources({
+    type: 'video',
+    url: 'https://video.twimg.com/amplify_video/1/vid/avc1/3840x2160/big.mp4?tag=29',
+    width: 3840,
+    height: 2160,
+    formats: [
+      { container: 'm3u8', url: 'https://video.twimg.com/amplify_video/1/pl/list.m3u8' },
+      { container: 'mp4', codec: 'h264', url: 'https://video.twimg.com/amplify_video/1/vid/avc1/480x270/a.mp4', width: 480, height: 270 },
+      { container: 'mp4', codec: 'h264', url: 'https://video.twimg.com/amplify_video/1/vid/avc1/1280x720/b.mp4', width: 1280, height: 720 },
+      { container: 'mp4', codec: 'h264', url: 'https://video.twimg.com/amplify_video/1/vid/avc1/1920x1080/c.mp4', width: 1920, height: 1080 },
+      { container: 'mp4', codec: 'h264', url: 'https://evil.com/d.mp4', width: 640, height: 360 },
+    ],
+  }),
+  [
+    'https://video.twimg.com/amplify_video/1/vid/avc1/1280x720/b.mp4',
+    'https://video.twimg.com/amplify_video/1/vid/avc1/480x270/a.mp4',
+    'https://video.twimg.com/amplify_video/1/vid/avc1/1920x1080/c.mp4',
+    'https://video.twimg.com/amplify_video/1/vid/avc1/3840x2160/big.mp4?tag=29',
+  ],
+);
+// The older `variants` list, sizes read from the path.
+assert.deepEqual(
+  tweetVideoSources({
+    url: 'https://video.twimg.com/ext_tw_video/1/pu/vid/1920x1080/big.mp4',
+    variants: [
+      { content_type: 'application/x-mpegURL', url: 'https://video.twimg.com/ext_tw_video/1/pu/pl/list.m3u8' },
+      { content_type: 'video/mp4', bitrate: 832000, url: 'https://video.twimg.com/ext_tw_video/1/pu/vid/640x360/s.mp4' },
+    ],
+  }),
+  [
+    'https://video.twimg.com/ext_tw_video/1/pu/vid/640x360/s.mp4',
+    'https://video.twimg.com/ext_tw_video/1/pu/vid/1920x1080/big.mp4',
+    'https://video.twimg.com/ext_tw_video/1/pu/pl/list.m3u8',
+  ],
+);
+assert.deepEqual(tweetVideoSources({ url: 'https://evil.com/a.mp4' }), []);
+const withVideo = normalizeTweet({
+  tweet: {
+    author: { name: 'NASA', screen_name: 'NASA' },
+    media: { all: [{ type: 'video', url: 'https://video.twimg.com/a/vid/avc1/3840x2160/x.mp4', width: 3840, height: 2160, formats: [{ container: 'mp4', codec: 'h264', url: 'https://video.twimg.com/a/vid/avc1/1280x720/y.mp4', width: 1280, height: 720 }] }] },
+  },
+});
+assert.equal(withVideo?.media[0]?.src, 'https://video.twimg.com/a/vid/avc1/1280x720/y.mp4', 'the playable file leads');
+assert.equal(withVideo?.media[0]?.sources?.length, 2);
+
+// A pin with only a playlist: the mp4 beside it, then the playlist itself.
+assert.deepEqual(pinVideos('"url":"https:\\/\\/v1.pinimg.com\\/videos\\/iht\\/hls\\/48\\/c0\\/d2\\/abc.m3u8"'), [
+  'https://v1.pinimg.com/videos/iht/720p/48/c0/d2/abc.mp4',
+  'https://v1.pinimg.com/videos/iht/hls/48/c0/d2/abc.m3u8',
+]);
+
+// Workers throws on `redirect: 'error'` before sending, which once made every picture a 404.
+for (const name of ['social.ts', 'social-img.ts', 'unfurl.ts', 'ig-thumb.ts']) {
+  const code = await readFile(resolve(process.cwd(), 'functions/api', name), 'utf8');
+  assert.ok(!/redirect:\s*['"]error['"]/.test(code), `${name} uses a redirect mode Workers does not have`);
+}
+
+console.log('social videos: playable renditions first, pictures fetched with a mode Workers supports');

@@ -57,7 +57,7 @@ export function SocialPostCard({ link, bare, spaced }: SocialPostCardProps) {
   return (
     <div className={shell} {...swallow}>
       {post.platform === 'x' ? <XPost post={post} link={link} onZoom={setZoom} /> : <Pin post={post} link={link} onZoom={setZoom} />}
-      {zoom && <Lightbox media={zoom} onClose={() => setZoom(undefined)} />}
+      {zoom && <Lightbox media={zoom} openHref={post.url || link.url} platform={post.platform} onClose={() => setZoom(undefined)} />}
     </div>
   );
 }
@@ -273,12 +273,32 @@ function Fallback({ link, className }: { link: SocialLink; className: string }) 
   );
 }
 
-function Lightbox({ media, onClose }: { media: SocialMedia; onClose: () => void }) {
+function Lightbox({
+  media,
+  openHref,
+  platform,
+  onClose,
+}: {
+  media: SocialMedia;
+  openHref: string;
+  platform: SocialPost['platform'];
+  onClose: () => void;
+}) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, [onClose]);
+
+  /*
+   * A video is tried file by file. One rendition can be too big for this
+   * phone's decoder or gone from the CDN; the next one usually plays. When none
+   * does, the player says so and offers the post itself, rather than sitting
+   * black with a spinner.
+   */
+  const files = useMemo(() => (media.sources?.length ? media.sources : [media.src]), [media]);
+  const [attempt, setAttempt] = useState(0);
+  const file = files[attempt];
 
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label={media.kind === 'photo' ? 'Picture' : 'Video'} className="fixed inset-0 z-[400] grid place-items-center bg-black/90 p-3 motion-safe:animate-panel-in" onClick={onClose}>
@@ -287,18 +307,29 @@ function Lightbox({ media, onClose }: { media: SocialMedia; onClose: () => void 
       </button>
       {media.kind === 'photo' ? (
         <img src={assetUrl(media.src)} alt="" className="max-h-full max-w-full rounded-lg object-contain" onClick={(e) => e.stopPropagation()} />
-      ) : (
+      ) : file ? (
         <video
-          src={media.src}
+          key={file}
+          src={file}
           poster={media.poster ? assetUrl(media.poster) : undefined}
           controls={media.kind === 'video'}
           loop={media.kind === 'gif'}
           muted={media.kind === 'gif'}
           autoPlay
           playsInline
+          preload="metadata"
           className="max-h-full max-w-full rounded-lg bg-black object-contain"
+          onError={() => setAttempt((n) => n + 1)}
           onClick={(e) => e.stopPropagation()}
         />
+      ) : (
+        <div className="flex flex-col items-center gap-3 text-center text-white" onClick={(e) => e.stopPropagation()}>
+          <p className="text-[15px]">This video won&apos;t play here.</p>
+          <a href={openHref} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 rounded-full bg-white/15 px-4 py-2 text-[14px] font-medium focus-ring">
+            <ExternalLink size={15} aria-hidden />
+            {platform === 'x' ? 'Watch on X' : 'Watch on Pinterest'}
+          </a>
+        </div>
       )}
     </div>,
     document.body,

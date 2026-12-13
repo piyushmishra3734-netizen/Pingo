@@ -72,6 +72,12 @@ export interface SocialMedia {
   kind: 'photo' | 'video' | 'gif';
   /** Photo: the proxied picture. Video: the stream, played on tap. */
   src: string;
+  /**
+   * Video only: every file worth trying, best first, `src` among them. A phone
+   * that cannot open one (too big for its decoder, a rendition that is gone)
+   * moves on to the next rather than showing a dead player.
+   */
+  sources?: string[];
   poster?: string;
   w?: number;
   h?: number;
@@ -112,12 +118,68 @@ function mediaOf(raw: unknown): SocialMedia[] {
     if (type === 'photo') {
       const src = proxied(url);
       if (src) out.push({ kind: 'photo', src, ...size });
-    } else if ((type === 'video' || type === 'gif') && isAllowedVideo(url)) {
+    } else if (type === 'video' || type === 'gif') {
+      const sources = tweetVideoSources(m);
+      if (!sources.length) continue;
       const poster = proxied(str(m.thumbnail_url));
-      out.push({ kind: type, src: url, ...(poster ? { poster } : {}), ...size });
+      out.push({ kind: type, src: sources[0]!, sources, ...(poster ? { poster } : {}), ...size });
     }
   }
   return out.slice(0, 4);
+}
+
+/** The tallest side a phone is asked to decode. 4K files stall or refuse to play on most of them. */
+const PLAYABLE_SIDE = 1280;
+
+/** Width and height from the file itself, or from the `/1280x720/` X writes into its paths. */
+function sizeOf(url: string, w?: number, h?: number): { w?: number; h?: number } {
+  if (w && h) return { w, h };
+  const found = /\/(\d{2,5})x(\d{2,5})\//.exec(url);
+  return found ? { w: Number(found[1]), h: Number(found[2]) } : {};
+}
+
+/**
+ * An X video's files, in the order a phone should try them.
+ *
+ * FxTwitter's `url` is the best rendition, which for a lot of posts now is 4K:
+ * a 3840x2160 file that most phones' decoders refuse and that costs a few
+ * hundred megabytes to watch. So the renditions listed beside it are ranked
+ * instead: plain H.264 mp4 first, the largest that is no bigger than 720p, then
+ * the bigger ones smallest first, then the streaming playlist, which Android
+ * and iOS play natively, as the last resort.
+ */
+export function tweetVideoSources(media: Json): string[] {
+  interface Candidate { url: string; area: number; fits: boolean; h264: boolean }
+  const mp4: Candidate[] = [];
+  const hls: string[] = [];
+  const add = (url: string | undefined, container: string | undefined, codec: string | undefined, w?: number, h?: number) => {
+    if (!url || !isAllowedVideo(url)) return;
+    const isHls = container === 'm3u8' || /mpegurl/i.test(container ?? '') || /\.m3u8(\?|$)/.test(url);
+    if (isHls) {
+      hls.push(url);
+      return;
+    }
+    if (container && !/mp4/i.test(container)) return;
+    if (!container && !/\.mp4(\?|$)/.test(url)) return;
+    const size = sizeOf(url, w, h);
+    const area = size.w && size.h ? size.w * size.h : 0;
+    const fits = area > 0 && Math.max(size.w!, size.h!) <= PLAYABLE_SIDE;
+    mp4.push({ url, area, fits, h264: !codec || /h264|avc/i.test(codec) });
+  };
+
+  for (const raw of Array.isArray(media.formats) ? (media.formats as unknown[]) : []) {
+    const f = obj(raw);
+    if (f) add(str(f.url), str(f.container), str(f.codec), num(f.width), num(f.height));
+  }
+  for (const raw of Array.isArray(media.variants) ? (media.variants as unknown[]) : []) {
+    const v = obj(raw);
+    if (v) add(str(v.url), str(v.content_type), undefined);
+  }
+  add(str(media.url), undefined, undefined, num(media.width), num(media.height));
+
+  const rank = (c: Candidate): number => (c.h264 ? 0 : 4) + (c.fits ? 0 : c.area ? 1 : 2);
+  mp4.sort((a, b) => rank(a) - rank(b) || (a.fits ? b.area - a.area : a.area - b.area));
+  return [...new Set([...mp4.map((c) => c.url), ...hls])].slice(0, 4);
 }
 
 /** FxTwitter's answer, reduced to what a card draws. */
@@ -208,7 +270,7 @@ export function normalizeVx(json: unknown): SocialPost | undefined {
       if (src) media.push({ kind: 'photo', src, ...dims });
     } else if ((m.type === 'video' || m.type === 'gif') && isAllowedVideo(url)) {
       const poster = proxied(str(m.thumbnail_url));
-      media.push({ kind: m.type, src: url, ...(poster ? { poster } : {}), ...dims });
+      media.push({ kind: m.type, src: url, sources: [url], ...(poster ? { poster } : {}), ...dims });
     }
   }
   const replies = num(t.replies);
@@ -274,19 +336,30 @@ async function resolveShort(code: string): Promise<string | undefined> {
 }
 
 /**
- * A pin's video as a file a <video> can play. The page lists several renditions;
- * a plain mp4 is taken when there is one, and a streaming playlist (which most
- * browsers cannot play) is turned into the mp4 that sits beside it.
+ * A pin's video as files a <video> can play, best first.
+ *
+ * The page lists several renditions. A plain mp4 is taken when there is one,
+ * the 720p one first. A streaming playlist, which is what newer pins mostly
+ * carry, gives the 720p mp4 that sits beside it on the CDN, and then the
+ * playlist itself, which Android and iOS play natively, in case that mp4 was
+ * never made.
  */
-export function pinVideo(html: string): string | undefined {
+export function pinVideos(html: string): string[] {
   const clean = (u: string) => u.replace(/\\u002F/gi, '/').replace(/\\\//g, '/');
   const mp4 = [...html.matchAll(/https:(?:\\?\/){2}v1\.pinimg\.com(?:\\?\/)videos[^"'\s<>]*?\.mp4/g)].map((m) => clean(m[0]));
-  const best = mp4.find((u) => /720p/.test(u)) ?? mp4[0];
-  if (best && isAllowedVideo(best)) return best;
-  const hls = /https:(?:\\?\/){2}v1\.pinimg\.com(?:\\?\/)videos[^"'\s<>]*?\.m3u8/.exec(html)?.[0];
-  if (!hls) return undefined;
-  const converted = clean(hls).replace('/hls/', '/720p/').replace(/\.m3u8$/, '.mp4');
-  return isAllowedVideo(converted) ? converted : undefined;
+  const hls = [...html.matchAll(/https:(?:\\?\/){2}v1\.pinimg\.com(?:\\?\/)videos[^"'\s<>]*?\.m3u8/g)].map((m) => clean(m[0]));
+  const ordered = [
+    ...mp4.filter((u) => /720p/.test(u)),
+    ...mp4.filter((u) => !/720p/.test(u)),
+    ...hls.map((u) => u.replace('/hls/', '/720p/').replace(/\.m3u8$/, '.mp4')),
+    ...hls,
+  ];
+  return [...new Set(ordered)].filter(isAllowedVideo).slice(0, 4);
+}
+
+/** The first of `pinVideos`, for callers that want one file. */
+export function pinVideo(html: string): string | undefined {
+  return pinVideos(html)[0];
 }
 
 async function pin(id: string): Promise<SocialPost | undefined> {
@@ -330,8 +403,9 @@ async function pin(id: string): Promise<SocialPost | undefined> {
   const h = Number(found.h) || num(o?.thumbnail_height);
   const src = proxied(biggestPin(image));
   if (!src) return undefined;
-  const videoUrl = pinVideo(html) ?? str(found.video);
-  const video = videoUrl && isAllowedVideo(videoUrl) ? videoUrl : undefined;
+  const og = str(found.video);
+  const videos = [...new Set([...pinVideos(html), ...(og && isAllowedVideo(og) ? [og] : [])])];
+  const video = videos[0];
   const title = str(o?.title) ?? str(found.title);
   const author = str(o?.author_name) ?? str(found.author);
   const description = str(found.description);
@@ -344,7 +418,7 @@ async function pin(id: string): Promise<SocialPost | undefined> {
     ...(description && description !== title ? { text: description.slice(0, 300) } : {}),
     media: [
       video
-        ? { kind: 'video', src: video, poster: src, ...(w ? { w } : {}), ...(h ? { h } : {}) }
+        ? { kind: 'video', src: video, sources: videos, poster: src, ...(w ? { w } : {}), ...(h ? { h } : {}) }
         : { kind: 'photo', src, ...(w ? { w } : {}), ...(h ? { h } : {}) },
     ],
   };
