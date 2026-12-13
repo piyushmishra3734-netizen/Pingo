@@ -3,7 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { Download, Share, Volume2, VolumeX, X } from 'lucide-react';
 import './wrapped.css';
 import { PixelObject, PixelPainting, Sparkles } from './PixelArt.js';
+import { useProfile } from '@pingo/core';
 import { useWrappedMusic } from './music.js';
+import { seenKey } from './WrappedCircle.js';
 import { renderShareCard, saveCard, shareCard } from './share-card.js';
 import { explored, fetchWrapped, minutesTogether, persona, topPercent, wrappedYear, type WrappedFriend, type WrappedStats } from './wrapped-api.js';
 
@@ -293,6 +295,7 @@ export function WrappedScreen() {
   const [index, setIndex] = useState(0);
   const [held, setHeld] = useState(false);
   const pressedAt = useRef(0);
+  const user = useProfile().profile?.id;
   const musicStop = useRef<() => void>(() => undefined);
 
   useEffect(() => {
@@ -312,12 +315,12 @@ export function WrappedScreen() {
   const close = useCallback(() => {
     musicStop.current();
     try {
-      localStorage.setItem(`pingo:wrapped-seen:${year}`, '1');
+      if (user) localStorage.setItem(seenKey(user, year), '1');
     } catch {
       /* fine */
     }
     navigate(-1);
-  }, [navigate, year]);
+  }, [navigate, year, user]);
 
   // Share: a sheet with the picture that will go out, then the phone's share sheet.
   const [sheet, setSheet] = useState(false);

@@ -101,13 +101,21 @@ function localTv(year: number): { titles: number; minutes: number } {
  * The year is worked out once on the server (wrapped_snapshots) and once more
  * kept here, so a replay, a second open or a slow network never asks again.
  * The phone's own TV numbers are added fresh each time; they cost nothing.
+ *
+ * Kept per account: one phone can sign in to more than one, and each must only
+ * ever see its own year.
  */
-const keptKey = (year: number) => `pingo:wrapped:${year}`;
+const keptKey = (user: string, year: number) => `pingo:wrapped:${user}:${year}`;
 
 export async function fetchWrapped(year: number): Promise<WrappedStats> {
+  const { data: session } = await getSupabaseClient().auth.getSession();
+  const user = session.session?.user.id;
+  if (!user) throw new Error('Sign in to see your Wrapped.');
   let server: Omit<WrappedStats, 'tv_titles' | 'tv_minutes'> | null = null;
   try {
-    const kept = localStorage.getItem(keptKey(year));
+    // The first build kept it under the year alone, shared by every account.
+    localStorage.removeItem(`pingo:wrapped:${year}`);
+    const kept = localStorage.getItem(keptKey(user, year));
     if (kept) server = JSON.parse(kept);
   } catch {
     /* read it from the server instead */
@@ -117,7 +125,7 @@ export async function fetchWrapped(year: number): Promise<WrappedStats> {
     if (error) throw new Error(error.message);
     server = data as unknown as Omit<WrappedStats, 'tv_titles' | 'tv_minutes'>;
     try {
-      localStorage.setItem(keptKey(year), JSON.stringify(server));
+      localStorage.setItem(keptKey(user, year), JSON.stringify(server));
     } catch {
       /* storage full: it is asked again next time, which is still one small row */
     }

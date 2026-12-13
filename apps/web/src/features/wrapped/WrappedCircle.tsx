@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useProfile } from '@pingo/core';
 import { PixelObject } from './PixelArt.js';
 import { wrappedYear } from './wrapped-api.js';
 
@@ -13,8 +14,9 @@ import { wrappedYear } from './wrapped-api.js';
  * watched.
  */
 
-const seenKey = (year: number) => `pingo:wrapped-seen:${year}`;
-const autoKey = (year: number) => `pingo:wrapped-auto:${year}`;
+/** Per account: a second account on the same phone gets its own first open. */
+export const seenKey = (user: string, year: number) => `pingo:wrapped-seen:${user}:${year}`;
+const autoKey = (user: string, year: number) => `pingo:wrapped-auto:${user}:${year}`;
 
 function read(key: string): boolean {
   try {
@@ -27,21 +29,25 @@ function read(key: string): boolean {
 export function WrappedCircle() {
   const navigate = useNavigate();
   const year = wrappedYear();
-  const [seen] = useState(() => (year == null ? true : read(seenKey(year))));
+  const user = useProfile().profile?.id;
+  const [seen, setSeen] = useState(true);
+  useEffect(() => {
+    setSeen(year == null || !user ? true : read(seenKey(user, year)));
+  }, [year, user]);
 
   // First open of the season: show it once, a moment after the chats appear.
   useEffect(() => {
-    if (year == null || read(autoKey(year)) || read(seenKey(year))) return;
+    if (year == null || !user || read(autoKey(user, year)) || read(seenKey(user, year))) return;
     const timer = window.setTimeout(() => {
       try {
-        localStorage.setItem(autoKey(year), '1');
+        localStorage.setItem(autoKey(user, year), '1');
       } catch {
         return;
       }
       navigate('/wrapped');
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [year, navigate]);
+  }, [year, user, navigate]);
 
   if (year == null) return null;
 
