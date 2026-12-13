@@ -7,6 +7,8 @@ import { publicAppUrl } from '../../lib/public-origin.js';
 export interface SocialMedia {
   kind: 'photo' | 'video' | 'gif';
   src: string;
+  /** Video only: files to try in order when one will not play. */
+  sources?: string[];
   poster?: string;
   w?: number;
   h?: number;
@@ -34,9 +36,20 @@ export const assetUrl = (src: string): string => (src.startsWith('/api/') ? publ
  */
 const posts = new Map<string, Promise<SocialPost | null>>();
 
+/**
+ * Bumped when the answer's shape changes, so a phone or the edge holding an
+ * older answer (pictures that never loaded, a 4K-only video) asks again.
+ */
+const VERSION = 2;
+
 function endpoint(link: SocialLink): string {
-  if (link.platform === 'x') return `/api/social?p=x&user=${encodeURIComponent(link.user ?? 'i')}&id=${link.id}`;
-  return link.short ? `/api/social?p=pin&short=${link.id}` : `/api/social?p=pin&id=${link.id}`;
+  const path =
+    link.platform === 'x'
+      ? `/api/social?p=x&user=${encodeURIComponent(link.user ?? 'i')}&id=${link.id}`
+      : link.short
+        ? `/api/social?p=pin&short=${link.id}`
+        : `/api/social?p=pin&id=${link.id}`;
+  return `${path}&v=${VERSION}`;
 }
 
 function load(link: SocialLink): Promise<SocialPost | null> {

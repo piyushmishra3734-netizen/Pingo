@@ -38,7 +38,17 @@ async function answer(request: Request): Promise<Response> {
   const target = new URL(request.url).searchParams.get('u') ?? '';
   if (!isAllowedImage(target)) return nothing(DAY);
   try {
-    const res = await fetch(target, { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'error' });
+    /*
+     * `manual`, not `error`: Workers does not implement the `error` redirect
+     * mode and throws on it before sending anything, which turned every picture
+     * into a 404. A redirect is still refused - it is not `ok` - so the allowlist
+     * above stays the only say over which host is read.
+     */
+    const res = await fetch(target, {
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      redirect: 'manual',
+      headers: { Accept: 'image/jpeg,image/png,image/*;q=0.8' },
+    });
     const type = res.headers.get('content-type') ?? '';
     const length = Number(res.headers.get('content-length') ?? 0);
     if (!res.ok || !type.startsWith('image/') || length > MAX_BYTES) return nothing(3600);
