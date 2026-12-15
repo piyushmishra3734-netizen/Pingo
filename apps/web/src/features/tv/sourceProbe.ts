@@ -73,6 +73,38 @@ export interface MovieDub {
 }
 
 const FRAMEXTV_API = 'https://api.framextv.tech';
+
+/*
+ * Asking a source API from this device's own local server.
+ *
+ * FrameXTV's API answers only a list of sites: localhost (the phone app's
+ * page is https://localhost) and its own, not pingochat.pages.dev, which is
+ * what the desktop app and the browser load. The desktop's local server (the
+ * one MovieBox uses) has `/source`, which makes the ask from the computer
+ * itself; older desktop builds and the phone do not, and ask directly.
+ */
+let localSourceBase: Promise<string | null> | null = null;
+function sourceRelay(): Promise<string | null> {
+  const port = (window as unknown as { pingoDesktop?: { movieboxPort?: number } }).pingoDesktop?.movieboxPort;
+  if (!port) return Promise.resolve(null);
+  if (!localSourceBase) {
+    const base = `http://127.0.0.1:${port}`;
+    localSourceBase = fetch(`${base}/health`)
+      .then(async (r) => ((r.ok && ((await r.json()) as { source?: boolean }).source) ? base : null))
+      .catch(() => {
+        localSourceBase = null;
+        return null;
+      });
+  }
+  return localSourceBase;
+}
+
+/** A source API's answer: through this device's local server when it has one, else directly. */
+async function sourceFetch(url: string, signal: AbortSignal): Promise<Response> {
+  const relay = await sourceRelay();
+  if (relay) return fetch(`${relay}/source?u=${encodeURIComponent(url)}`, { signal });
+  return fetch(url, { headers: { accept: 'application/json' }, signal });
+}
 /**
  * How long one provider gets, start to finish.
  *
@@ -287,10 +319,7 @@ export async function probeResolver(
   }
 
   const result = await withTimeout(async (signal) => {
-    const response = await fetch(`${FRAMEXTV_API}/api/stream?${query}`, {
-      headers: { accept: 'application/json' },
-      signal,
-    });
+    const response = await sourceFetch(`${FRAMEXTV_API}/api/stream?${query}`, signal);
     if (!response.ok) return null;
     return (await response.json()) as { success?: boolean; sources?: ApiSource[]; subtitles?: ApiSubtitle[] };
   }, PROBE_TIMEOUT_MS);

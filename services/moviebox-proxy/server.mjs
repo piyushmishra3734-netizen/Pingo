@@ -24,7 +24,7 @@
 
 import { createServer } from 'node:http';
 import http2 from 'node:http2';
-import { Readable } from 'node:stream';
+import { Readable, pipeline } from 'node:stream';
 
 const PORT = Number(process.env.PORT || 10000);
 const TMDB_TOKEN = (process.env.TMDB_TOKEN || process.env.TMDB_API_KEY || '').trim();
@@ -311,15 +311,30 @@ async function proxyStream(req, res, target, referer) {
     return json(res, { error: 'host not allowed' }, 403);
   }
 
+  // A seek, a closed tab or a dropped CDN ends a stream early: cancel the
+  // download and end only this request, never the whole server.
+  const cancel = new AbortController();
+  res.on('close', () => cancel.abort());
+
   const range = req.headers.range;
-  const upstream = await fetch(target, {
-    headers: {
-      'user-agent': UA,
-      ...(referer ? { referer } : {}),
-      ...(range ? { range } : {}),
-    },
-  });
-  if (upstream.status >= 400) return json(res, { error: `upstream ${upstream.status}` }, 502);
+  let upstream;
+  try {
+    upstream = await fetch(target, {
+      headers: {
+        'user-agent': UA,
+        ...(referer ? { referer } : {}),
+        ...(range ? { range } : {}),
+      },
+      signal: cancel.signal,
+    });
+  } catch {
+    if (!res.headersSent && !res.destroyed) json(res, { error: 'upstream unreachable' }, 502);
+    return;
+  }
+  if (upstream.status >= 400) {
+    cancel.abort();
+    return json(res, { error: `upstream ${upstream.status}` }, 502);
+  }
 
   const headers = { ...CORS };
   for (const name of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
@@ -331,7 +346,7 @@ async function proxyStream(req, res, target, referer) {
 
   res.writeHead(upstream.status, headers);
   if (!upstream.body) return res.end();
-  Readable.fromWeb(upstream.body).pipe(res);
+  pipeline(Readable.fromWeb(upstream.body), res, () => cancel.abort());
 }
 
 /** The same request over HTTP/2, which some CDNs demand from datacenter IPs. */
@@ -369,7 +384,7 @@ function http2Status(target, referer) {
   });
 }
 
-const server = createServer(async (req, res) => {
+async function handle(req, res) {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, CORS);
     return res.end();
@@ -464,6 +479,13 @@ const server = createServer(async (req, res) => {
       : `https://embedmaster.link/tv/${tmdbId}/${season}/${episode}`;
 
   return json(res, { sources: [{ name: 'EmbedMaster', url: embed, type: 'embed' }] });
+}
+
+const server = createServer((req, res) => {
+  handle(req, res).catch(() => {
+    if (res.headersSent || res.destroyed) res.destroy();
+    else json(res, { error: 'proxy failed' }, 502);
+  });
 });
 
 server.listen(PORT, () => {

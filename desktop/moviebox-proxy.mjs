@@ -21,7 +21,7 @@
  */
 
 import { createServer } from 'node:http';
-import { Readable } from 'node:stream';
+import { Readable, pipeline } from 'node:stream';
 import { Agent } from 'undici';
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';
@@ -341,16 +341,38 @@ async function proxyStream(req, res, target, referer) {
     return json(res, { error: 'host not allowed' }, 403);
   }
 
+  /*
+   * A film stream ends early all the time: the player seeks (it drops this
+   * request and asks for a new range), the window closes, or the CDN or the
+   * Wi-Fi cuts out. With a bare .pipe() the stream's 'error' had no listener,
+   * which is an uncaught exception in Electron's main process - the app showed
+   * an error box and the proxy was gone until PINGO was restarted. Now the
+   * download is cancelled when the player goes away, and an error ends only
+   * this one request.
+   */
+  const cancel = new AbortController();
+  res.on('close', () => cancel.abort());
+
   const range = req.headers.range;
-  const upstream = await fetch(target, {
-    headers: {
-      'user-agent': UA,
-      ...(referer ? { referer } : {}),
-      ...(range ? { range } : {}),
-    },
-    dispatcher,
-  });
-  if (upstream.status >= 400) return json(res, { error: `upstream ${upstream.status}` }, 502);
+  let upstream;
+  try {
+    upstream = await fetch(target, {
+      headers: {
+        'user-agent': UA,
+        ...(referer ? { referer } : {}),
+        ...(range ? { range } : {}),
+      },
+      dispatcher,
+      signal: cancel.signal,
+    });
+  } catch {
+    if (!res.headersSent && !res.destroyed) json(res, { error: 'upstream unreachable' }, 502);
+    return;
+  }
+  if (upstream.status >= 400) {
+    cancel.abort();
+    return json(res, { error: `upstream ${upstream.status}` }, 502);
+  }
 
   const headers = { ...CORS };
   for (const name of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
@@ -362,7 +384,39 @@ async function proxyStream(req, res, target, referer) {
 
   res.writeHead(upstream.status, headers);
   if (!upstream.body) return res.end();
-  Readable.fromWeb(upstream.body).pipe(res);
+  pipeline(Readable.fromWeb(upstream.body), res, () => cancel.abort());
+}
+
+/*
+ * Source lookups from this computer (/source?u=…).
+ *
+ * Some source APIs answer only pages on their own list of sites (FrameXTV's
+ * /api/stream allows localhost and its own site, not pingochat.pages.dev), so
+ * the app's page cannot ask them itself. The ask goes out from here instead,
+ * from the viewer's own connection, like MovieBox. Only the small JSON
+ * answer passes through; the video is still fetched by the player directly.
+ * A new service is one more host here.
+ */
+const SOURCE_HOSTS = ['api.framextv.tech'];
+
+async function proxySource(res, target) {
+  let parsed;
+  try {
+    parsed = new URL(target);
+  } catch {
+    return json(res, { error: 'bad url' }, 400);
+  }
+  if (parsed.protocol !== 'https:' || !SOURCE_HOSTS.includes(parsed.hostname)) {
+    return json(res, { error: 'host not allowed' }, 403);
+  }
+  const upstream = await withTimeout(
+    (signal) => fetch(parsed, { headers: { accept: 'application/json', 'user-agent': UA }, signal }),
+    20000,
+  );
+  if (!upstream) return json(res, { error: 'source is not answering' }, 504);
+  const body = await upstream.text();
+  res.writeHead(upstream.status, { ...CORS, 'Content-Type': upstream.headers.get('content-type') || 'application/json' });
+  res.end(body);
 }
 
 async function handle(req, res) {
@@ -374,7 +428,14 @@ async function handle(req, res) {
 
   const url = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`);
 
-  if (url.pathname === '/health') return json(res, { ok: true });
+  // `source`: this build can ask source APIs for the page (see proxySource).
+  if (url.pathname === '/health') return json(res, { ok: true, source: true });
+
+  if (url.pathname === '/source') {
+    const target = (url.searchParams.get('u') ?? '').trim();
+    if (!target) return json(res, { error: 'u is required' }, 400);
+    return proxySource(res, target);
+  }
 
   if (url.pathname === '/stream') {
     const target = (url.searchParams.get('u') ?? '').trim();
@@ -446,7 +507,11 @@ async function handle(req, res) {
 export function startMovieBoxProxy() {
   return new Promise((resolve, reject) => {
     const server = createServer((req, res) => {
-      handle(req, res).catch(() => json(res, { error: 'proxy failed' }, 502));
+      handle(req, res).catch(() => {
+        // Halfway through a reply there is nothing left to say: just end it.
+        if (res.headersSent || res.destroyed) res.destroy();
+        else json(res, { error: 'proxy failed' }, 502);
+      });
     });
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
