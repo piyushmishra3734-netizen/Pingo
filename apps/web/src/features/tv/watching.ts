@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { noteFriendWatching } from './taste.js';
 
 /**
  * "Watching on Pingo TV": what a friend is watching, right now.
@@ -177,8 +178,12 @@ export function parseWatching(raw: unknown): Watching | undefined {
 export function setFriendWatching(userId: string, w: Watching | undefined) {
   const cur = friends.get(userId);
   if (JSON.stringify(cur) === JSON.stringify(w)) return;
-  if (w) friends.set(userId, w);
-  else friends.delete(userId);
+  if (w) {
+    friends.set(userId, w);
+    // For you: kept on this phone, so the friends row knows what was watched while it was open.
+    const poster = w.i?.match(/\/[A-Za-z0-9._-]{1,80}$/)?.[0] ?? null;
+    noteFriendWatching(userId, { k: `${w.y === 'tv' ? 't' : 'm'}${w.id}`, t: w.n, p: poster, b: null, r: 0 });
+  } else friends.delete(userId);
   friendListeners.forEach((fn) => fn());
 }
 
@@ -204,6 +209,26 @@ export const watchFriendsWatching = subscribeFriends;
 export function useWatching(userId: string | undefined): Watching | undefined {
   const get = () => (userId ? friends.get(userId) : undefined);
   return useSyncExternalStore(subscribeFriends, get, get);
+}
+
+/** Everyone watching something right now, one entry per title: the "Watching now" row. */
+let nowSig = '';
+let nowCached: Array<{ userId: string; w: Watching }> = [];
+const nowList = () => {
+  const sig = [...friends].map(([u, w]) => `${u}:${w.y}${w.id}`).join('|');
+  if (sig === nowSig) return nowCached;
+  const titles = new Set<string>();
+  nowCached = [];
+  for (const [userId, w] of friends) {
+    if (titles.has(`${w.y}${w.id}`)) continue;
+    titles.add(`${w.y}${w.id}`);
+    nowCached.push({ userId, w });
+  }
+  nowSig = sig;
+  return nowCached;
+};
+export function useFriendsWatchingNow(): Array<{ userId: string; w: Watching }> {
+  return useSyncExternalStore(subscribeFriends, nowList, nowList);
 }
 
 /** "Dune: Part Two" or "Arcane · S1 E3" */

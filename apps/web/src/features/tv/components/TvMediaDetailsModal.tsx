@@ -1,6 +1,7 @@
 import { TvLogo } from './TvLogo.js';
 import React, { useEffect, useState } from 'react';
-import { Bookmark, Check, Clock, Film, Loader2, Play, Send, Star, Tv, X } from 'lucide-react';
+import { Bookmark, Check, Clock, EyeOff, Film, Loader2, Play, Send, Star, Tv, X } from 'lucide-react';
+import { keyOf, logTaste, noteDetails } from '../taste.js';
 import { cn } from '@pingo/ui';
 import type { MediaType, TmdbMedia, TmdbMediaDetails } from '../types.js';
 import { fetchDetails, getTmdbBackdropUrl, getTmdbPosterUrl } from '../api/tmdb.js';
@@ -30,6 +31,7 @@ export function TvMediaDetailsModal({
   const [loading, setLoading] = useState(true);
   const { isSaved, toggleWatchlist } = useWatchlist();
   const [sharing, setSharing] = useState(false);
+  const [hidden, setHidden] = useState(false);
 
   const title = media.title || media.name || 'Untitled';
   const mediaType: MediaType = media.media_type || (media.title ? 'movie' : 'tv');
@@ -55,7 +57,9 @@ export function TvMediaDetailsModal({
     let active = true;
     setLoading(true);
 
+    logTaste(keyOf(media, mediaType), 'details');
     void fetchDetails(mediaType, media.id).then((data) => {
+      if (data) noteDetails(media, mediaType, data);
       if (!active) return;
       setDetails(data);
       setLoading(false);
@@ -185,7 +189,10 @@ export function TvMediaDetailsModal({
 
             <button
               type="button"
-              onClick={() => onPlayTrailer(media)}
+              onClick={() => {
+                logTaste(keyOf(media, mediaType), 'trailer');
+                onPlayTrailer(media);
+              }}
               className="tvm-press flex items-center gap-1.5 rounded-md bg-white/15 px-5 py-2.5 text-sm font-semibold text-white hover:bg-white/25"
             >
               <span>Watch Trailer</span>
@@ -207,11 +214,28 @@ export function TvMediaDetailsModal({
 
             <button
               type="button"
-              onClick={() => setSharing(true)}
+              onClick={() => {
+                logTaste(keyOf(media, mediaType), 'share');
+                setSharing(true);
+              }}
               className="tvm-press flex items-center gap-1.5 rounded-md bg-white/15 px-5 py-2.5 text-sm font-semibold text-white hover:bg-white/25"
             >
               <Send className="size-4" />
               <span>Share</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const next = !hidden;
+                setHidden(next);
+                logTaste(keyOf(media, mediaType), next ? 'hide' : 'unhide');
+              }}
+              aria-pressed={hidden}
+              className="tvm-press flex items-center gap-1.5 rounded-md bg-white/15 px-5 py-2.5 text-sm font-semibold text-white hover:bg-white/25"
+            >
+              <EyeOff className="size-4" />
+              <span>{hidden ? 'Hidden from For you' : 'Not for me'}</span>
             </button>
           </div>
 

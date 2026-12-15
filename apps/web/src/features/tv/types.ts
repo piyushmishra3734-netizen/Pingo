@@ -86,6 +86,15 @@ export interface TmdbMediaDetails {
   similar?: {
     results: TmdbMedia[];
   };
+  /** TMDB's own "if you liked this": the neighbours PINGO's For you starts from. */
+  recommendations?: {
+    results: TmdbMedia[];
+  };
+  /** TMDB keywords: films carry `keywords`, series `results`. */
+  keywords?: {
+    keywords?: Array<{ id: number; name: string }>;
+    results?: Array<{ id: number; name: string }>;
+  };
 }
 
 export interface TmdbResponse<T = TmdbMedia> {

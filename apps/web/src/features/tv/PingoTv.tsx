@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import './tv-motion.css';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Bookmark, Download, History, Loader2, MessageCircle, Search, Trash2, X } from 'lucide-react';
@@ -31,8 +31,13 @@ import { useWatchlist } from './hooks/useWatchlist.js';
 import { closeMini, currentMini, openMini } from './mini-player.js';
 import { startNativeMovieBoxProxy } from './native-proxy.js';
 import { clearWatched, recordWatched, removeWatched, useWatchHistory, watchedAsMedia, type WatchedItem } from './hooks/useWatchHistory.js';
+import { backfillHistory, endPlaying, enrichPage, noteTitles, seedProfile } from './taste.js';
+import { useForYou, type ForYouRow } from './hooks/useForYou.js';
+import { useHomeFeed, type ExtraRow } from './feed/useHomeFeed.js';
+import { checkAccount } from './account.js';
+import { setAutoNext, useAutoNext } from './components/TvUpNext.js';
 import { TvLandscapeCard } from './components/TvLandscapeCard.js';
-import { setMyWatching, setShareWatching, smallPoster, useShareWatching, useWatching, watchingPath } from './watching.js';
+import { setMyWatching, setShareWatching, smallPoster, useFriendsWatchingNow, useShareWatching, useWatching, watchingPath } from './watching.js';
 import { TvLogo } from './components/TvLogo.js';
 import { TvHeroBanner } from './components/TvHeroBanner.js';
 import { TvMediaRail } from './components/TvMediaRail.js';
@@ -51,6 +56,9 @@ const TvTrailerPlayer = React.lazy(() => import('./components/TvTrailerPlayer.js
 const TvStreamPlayer = React.lazy(() => import('./components/TvStreamPlayer.js'));
 
 export function PingoTv() {
+  // Another account signed in since the last visit: its own history and taste load (account.ts).
+  // In an effect, not in render: the reload tells other components to redraw.
+  useLayoutEffect(() => void checkAccount(), []);
   const location = useLocation();
   const navigate = useNavigate();
   const route = parseTvPath(location.pathname, location.search);
@@ -75,6 +83,7 @@ export function PingoTv() {
   // The server the film is playing from, told to friends so they can open the same one.
   const [sourceNow, setSourceNow] = useState<string | undefined>(undefined);
   const shareWatching = useShareWatching();
+  const autoNext = useAutoNext();
   const watchKey = route.kind === 'watch' ? `${route.type}-${route.id}-${route.season}-${route.episode}` : '';
   useEffect(() => setEpisodeNow(null), [watchKey]);
   // Posters and TMDB answers: their connections opened before the first row asks.
@@ -154,6 +163,7 @@ export function PingoTv() {
       RAIL_LOADERS[key]()
         .catch(() => [] as TmdbMedia[])
         .then((items) => {
+          noteTitles(items);
           if (active) setRails((was) => ({ ...was, [key]: items }));
         });
     void Promise.all(FIRST_RAILS.map(load)).finally(() => {
@@ -205,8 +215,118 @@ export function PingoTv() {
   useEffect(() => {
     if (route.kind !== 'watch' || !overlayMedia) return;
     recordWatched(overlayMedia, route.type, episodeNow?.s ?? route.season, episodeNow?.e ?? route.episode);
+    return () => endPlaying();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [watchKey, overlayMedia?.id, episodeNow?.s, episodeNow?.e]);
+
+  // For you: the viewer's own rows. The old on-phone history seeds them once.
+  useEffect(() => {
+    backfillHistory(history);
+    void seedProfile(history);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const homeActive = tab === 'home' && route.kind === 'tab';
+  const forYou = useForYou(homeActive);
+  // Keywords for the titles on the page, so the micro-genres can form.
+  useEffect(() => {
+    if (tab !== 'home') return;
+    const all = Object.values(rails).flat();
+    if (all.length > 20) void enrichPage(all);
+  }, [rails, tab]);
+  const personal = (id: string) => forYou?.rows.find((row) => row.id === id);
+  // Friends watching right now (watch along's live presence): tap to join them.
+  const watchingNow = useFriendsWatchingNow();
+  const watchingNowMedia: TmdbMedia[] = watchingNow.map(({ w }) => ({
+    id: w.id,
+    media_type: w.y,
+    ...(w.y === 'tv' ? { name: w.n } : { title: w.n }),
+    overview: '',
+    poster_path: w.i?.match(/\/[A-Za-z0-9._-]{1,80}$/)?.[0] ?? null,
+    backdrop_path: null,
+    vote_average: 0,
+  }));
+  /*
+   * The home page from the feed engine (feed/engine.ts): the viewer's whole
+   * history clustered into interests, rows shared out in proportion to them,
+   * micro-genres named Netflix's way, one row for the newest title, one to
+   * explore. PINGO's own Top 10, friends and language rows join as candidates.
+   */
+  const railList = useMemo(() => Object.values(rails), [rails]);
+  const extras = useMemo<ExtraRow[]>(() => {
+    const out: ExtraRow[] = [];
+    const top = forYou?.rows.find((row) => row.id === 'top');
+    if (top) out.push({ id: 'top', kind: 'top10', label: top.label, items: top.items, relevance: 0.5, keepOrder: true });
+    const friends = forYou?.rows.find((row) => row.id === 'friends');
+    if (friends) out.push({ id: 'friends', kind: 'friends', label: friends.label, items: friends.items, relevance: 0.3 });
+    const lang = forYou?.rows.find((row) => row.id.startsWith('lang:'));
+    if (lang) out.push({ id: lang.id, kind: 'lang', label: lang.label, items: lang.items, relevance: 0.3 });
+    // What India is watching, reordered for this viewer: one row, and only if it beats the personal ones.
+    const trending = [...(rails.trendingIndia ?? []), ...(rails.trendingWorld ?? [])];
+    if (trending.length >= 6) out.push({ id: 'trending', kind: 'trending', label: 'Trending Now', items: trending, relevance: 0.25 });
+    return out;
+  }, [forYou, rails.trendingIndia, rails.trendingWorld]);
+  const watchedKeys = useMemo(() => new Set(history.map((h) => `${h.type === 'tv' ? 't' : 'm'}${h.id}`)), [history]);
+  const feed = useHomeFeed(homeActive, railList, extras, watchedKeys);
+  // The banner: the best recent titles of the viewer's largest interest.
+  const heroPicks = feed && feed.hero.length >= 3 ? feed.hero.slice(0, 6) : [];
+  const personalRail = (row: ForYouRow | undefined) =>
+    row && (
+      <TvMediaRail
+        key={row.id}
+        title={row.label}
+        {...(row.why ? { sub: row.why } : {})}
+        items={row.items}
+        onSelect={open}
+        {...(row.top10 ? { isTop10: true } : {})}
+        {...(row.counts ? { caption: (m: TmdbMedia) => { const c = row.counts?.[m.id] ?? 0; return c ? `${c} friend${c > 1 ? 's' : ''}` : undefined; } } : {})}
+      />
+    );
+
+  const SUB: Partial<Record<string, string>> = { explore: 'Outside what you usually watch', just: 'Fresh from your last watch', foryou: 'From everything you watch' };
+  const homeRows = () => {
+    const general: Array<{ id: string; title: string; items: TmdbMedia[]; extra?: Parameters<typeof rail>[2] }> = [
+      { id: 'trendingIndia', title: 'Trending in India', items: r('trendingIndia'), extra: { landscape: true, caption: (m) => (m.trend_rank ? `#${m.trend_rank} · ${m.trend_note ?? ''}` : '') } },
+      { id: 'top10', title: 'Top 10 in India Today', items: r('top10'), extra: { sub: 'Sabse zyada dekhe ja rahe Indian movies aur series', isTop10: true } },
+      { id: 'webSeries', title: 'Must-watch Indian Web Series', items: r('webSeries'), extra: { sub: 'Scam 1992 se Panchayat tak' } },
+      { id: 'newHindi', title: 'New Hindi Releases', items: r('newHindi') },
+      { id: 'south', title: 'South Blockbusters', items: r('south'), extra: { sub: 'Tamil, Telugu, Malayalam aur Kannada ke hits' } },
+      { id: 'crime', title: 'Desi Crime and Thrillers', items: r('crime'), extra: { landscape: true } },
+      { id: 'hiAction', title: 'Bollywood Action', items: r('hiAction') },
+      { id: 'hiComedy', title: 'Bollywood Comedy', items: r('hiComedy') },
+      { id: 'hiRomance', title: 'Pyaar, Ishq aur Romance', items: r('hiRomance') },
+      { id: 'desiHorror', title: 'Desi Horror', items: r('desiHorror') },
+      { id: 'serials', title: 'Ghar Ghar ke TV Serials', items: r('serials'), extra: { landscape: true } },
+      { id: 'classics', title: 'All-time Bollywood Classics', items: r('classics') },
+      { id: 'hollywood', title: 'Hollywood Hits', items: r('hollywood'), extra: { sub: 'Duniya bhar ki badi films' } },
+      { id: 'trendingWorld', title: 'Trending Worldwide', items: r('trendingWorld'), extra: { landscape: true } },
+      { id: 'anime', title: 'Anime and Asian Dramas', items: r('anime') },
+    ];
+    // Below the personal page: the editors' rows, minus what the page above already shows.
+    const editorial = general.map((g) => {
+      const left = feed ? g.items.filter((m) => !feed.shown.has(`${m.media_type === 'tv' ? 't' : 'm'}${m.id}`)) : g.items;
+      return <React.Fragment key={g.id}>{rail(g.title, left.length >= 6 ? left : g.items, g.extra)}</React.Fragment>;
+    });
+    if (!feed || !feed.rows.length) {
+      // Before the engine has enough to go on: PINGO's own rows, then the editors'.
+      return (
+        <>
+          {personalRail(personal('top'))}
+          {personalRail(personal('foryou'))}
+          {personalRail(personal('friends'))}
+          {personalRail(forYou?.rows.find((row) => row.id.startsWith('lang:')))}
+          {editorial}
+        </>
+      );
+    }
+    return (
+      <>
+        {/* Only the personal page: the editors' fixed rows pulled every taste back to the same place. */}
+        {feed.rows.map((row) => (
+          <TvMediaRail key={row.id} title={row.label} {...(SUB[row.kind] ? { sub: SUB[row.kind]! } : {})} items={row.items} onSelect={open} {...(row.ranked ? { isTop10: true } : {})} />
+        ))}
+      </>
+    );
+  };
 
   const tabs: Array<{ id: TvTab; label: string }> = [
     { id: 'home', label: 'Home' },
@@ -361,7 +481,7 @@ export function PingoTv() {
             <div key={tab} className="tvm-page">
               {tab === 'home' && (
                 <>
-                  {hero(r('trendingIndia'))}
+                  {hero(heroPicks.length >= 3 ? heroPicks : r('trendingIndia'))}
                   <div className="relative z-10 -mt-6 md:-mt-10">
                     <div className="min-w-0">
                       {history.length > 0 &&
@@ -381,21 +501,22 @@ export function PingoTv() {
                             }}
                           />
                         )}
-                      {rail('Trending in India', r('trendingIndia'), { landscape: true, caption: (m) => (m.trend_rank ? `#${m.trend_rank} · ${m.trend_note ?? ''}` : '') })}
-                      {rail('Top 10 in India Today', r('top10'), { sub: 'Sabse zyada dekhe ja rahe Indian movies aur series', isTop10: true })}
-                      {rail('Must-watch Indian Web Series', r('webSeries'), { sub: 'Scam 1992 se Panchayat tak' })}
-                      {rail('New Hindi Releases', r('newHindi'))}
-                      {rail('South Blockbusters', r('south'), { sub: 'Tamil, Telugu, Malayalam aur Kannada ke hits' })}
-                      {rail('Desi Crime and Thrillers', r('crime'), { landscape: true })}
-                      {rail('Bollywood Action', r('hiAction'))}
-                      {rail('Bollywood Comedy', r('hiComedy'))}
-                      {rail('Pyaar, Ishq aur Romance', r('hiRomance'))}
-                      {rail('Desi Horror', r('desiHorror'))}
-                      {rail('Ghar Ghar ke TV Serials', r('serials'), { landscape: true })}
-                      {rail('All-time Bollywood Classics', r('classics'))}
-                      {rail('Hollywood Hits', r('hollywood'), { sub: 'Duniya bhar ki badi films' })}
-                      {rail('Trending Worldwide', r('trendingWorld'), { landscape: true })}
-                      {rail('Anime and Asian Dramas', r('anime'))}
+                      {watchingNowMedia.length > 0 && (
+                        <TvMediaRail
+                          title="Watching now"
+                          sub="Your friends, live. Tap to watch along"
+                          items={watchingNowMedia}
+                          onSelect={(m) => {
+                            const hit = watchingNow.find(({ w }) => w.id === m.id && w.y === m.media_type);
+                            if (hit) navigate(watchingPath(hit.w, hit.userId));
+                          }}
+                          caption={(m) => {
+                            const hit = watchingNow.find(({ w }) => w.id === m.id && w.y === m.media_type);
+                            return hit?.w.y === 'tv' && hit.w.s ? `Live · S${hit.w.s} E${hit.w.e ?? 1}` : 'Live';
+                          }}
+                        />
+                      )}
+                      {homeRows()}
                     </div>
                   </div>
                 </>
@@ -485,6 +606,13 @@ export function PingoTv() {
                           <small className="block text-[12.5px] text-text-secondary">Friends see it on your photo and can watch along. Off when your activity status is off.</small>
                         </span>
                         <Toggle checked={shareWatching} onChange={setShareWatching} labelledBy="tv-share-watching" size="sm" />
+                      </div>
+                      <div className="mb-5 -mt-3 flex items-center gap-3 rounded-lg bg-white/[0.06] px-4 py-3">
+                        <span className="min-w-0 flex-1">
+                          <b id="tv-auto-next" className="block text-[15px] font-semibold">Play next episode automatically</b>
+                          <small className="block text-[12.5px] text-text-secondary">After 10 seconds. Asks first after 3 in a row, and after midnight.</small>
+                        </span>
+                        <Toggle checked={autoNext} onChange={setAutoNext} labelledBy="tv-auto-next" size="sm" />
                       </div>
 
                       {watchlist.length === 0 ? (

@@ -8,6 +8,7 @@
  * leaves the device) and, from this version on, how long PINGO TV played.
  */
 import { getSupabaseClient } from '../../lib/supabase/client.js';
+import { checkAccount, scoped } from '../tv/account.js';
 
 export interface WrappedFriend {
   id: string;
@@ -86,7 +87,7 @@ export function addWatchSeconds(seconds: number): void {
 
 function localTv(year: number): { titles: number; minutes: number } {
   try {
-    const history = JSON.parse(localStorage.getItem('pingo:tv-history:v1') ?? '[]') as Array<{ at?: number }>;
+    const history = JSON.parse((checkAccount(), localStorage.getItem(scoped('pingo:tv-history:v1'))) ?? '[]') as Array<{ at?: number }>;
     const from = new Date(year, 0, 1).getTime();
     const to = new Date(year + 1, 0, 1).getTime();
     const titles = history.filter((h) => typeof h.at === 'number' && h.at >= from && h.at < to).length;

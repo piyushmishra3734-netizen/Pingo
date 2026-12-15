@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { MediaType, TmdbMedia } from '../types.js';
+import { setPlaying } from '../taste.js';
+import { adoptShared, onAccountChange, scoped } from '../account.js';
 
 /**
  * What this person watched last, on this device: the "Continue Watching" rail
@@ -28,7 +30,9 @@ const MAX = 40;
 
 function read(): WatchedItem[] {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? '[]') as unknown;
+    // Per account: a second account on this phone has its own Continue Watching (account.ts).
+    adoptShared(KEY);
+    const raw = JSON.parse(localStorage.getItem(scoped(KEY)) ?? '[]') as unknown;
     return Array.isArray(raw) ? (raw as WatchedItem[]).filter((w) => w && typeof w.id === 'number' && typeof w.title === 'string').slice(0, MAX) : [];
   } catch {
     return [];
@@ -38,8 +42,13 @@ function read(): WatchedItem[] {
 let items: WatchedItem[] = read();
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((fn) => fn());
+onAccountChange(() => {
+  items = read();
+  emit();
+});
 
 export function recordWatched(media: TmdbMedia, type: MediaType, s?: number, e?: number) {
+  setPlaying(media, type);
   const entry: WatchedItem = {
     id: media.id,
     type,
@@ -54,7 +63,7 @@ export function recordWatched(media: TmdbMedia, type: MediaType, s?: number, e?:
   };
   items = [entry, ...items.filter((w) => !(w.id === entry.id && w.type === entry.type))].slice(0, MAX);
   try {
-    localStorage.setItem(KEY, JSON.stringify(items));
+    localStorage.setItem(scoped(KEY), JSON.stringify(items));
   } catch {
     // Private mode: it holds for this visit.
   }
@@ -64,7 +73,7 @@ export function recordWatched(media: TmdbMedia, type: MediaType, s?: number, e?:
 export function clearWatched() {
   items = [];
   try {
-    localStorage.removeItem(KEY);
+    localStorage.removeItem(scoped(KEY));
   } catch {
     // ignore
   }
@@ -74,7 +83,7 @@ export function clearWatched() {
 export function removeWatched(id: number, type: MediaType) {
   items = items.filter((w) => !(w.id === id && w.type === type));
   try {
-    localStorage.setItem(KEY, JSON.stringify(items));
+    localStorage.setItem(scoped(KEY), JSON.stringify(items));
   } catch {
     // ignore
   }

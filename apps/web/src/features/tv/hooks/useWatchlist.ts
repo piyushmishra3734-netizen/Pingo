@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { MediaType, TmdbMedia, WatchlistItem } from '../types.js';
+import { keyOf, logTaste } from '../taste.js';
 import { getSupabaseClient, isSupabaseConfigured } from '../../../lib/supabase/client.js';
 
 const LOCAL_STORAGE_KEY = 'pingo:tv:watchlist';
@@ -194,8 +195,10 @@ export function useWatchlist() {
       const mediaType: MediaType = media.media_type || (media.title ? 'movie' : 'tv');
       if (isSaved(media.id, mediaType)) {
         removeFromWatchlist(media.id, mediaType);
+        logTaste(keyOf(media, mediaType), 'unlist');
       } else {
         addToWatchlist(media);
+        logTaste(keyOf(media, mediaType), 'list');
       }
     },
     [isSaved, addToWatchlist, removeFromWatchlist],

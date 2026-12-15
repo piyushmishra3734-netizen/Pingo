@@ -7,6 +7,7 @@ import { clearNowPlaying, showNowPlaying } from '../../native/media-controls.js'
 import { TvPlayerChrome, type ChromeDownload } from './TvPlayerChrome.js';
 import type { StreamEntry, SubtitleOption } from '../sourceProbe.js';
 import { addWatchSeconds } from '../../wrapped/wrapped-api.js';
+import { reportPlayed } from '../taste.js';
 import { usePublishPlayhead, useWatchSync, type SyncTarget } from '../watch-sync.js';
 
 interface TvHlsPlayerProps {
@@ -53,6 +54,8 @@ interface TvHlsPlayerProps {
   syncWith?: SyncTarget | undefined;
   /** Called once, two minutes before the end: the next episode is got ready then. */
   onNearEnd?: (() => void) | undefined;
+  /** The film reached its end (Up next for series). */
+  onEnded?: (() => void) | undefined;
   /** The full-screen button in the controls (the page decides what full screen means here). */
   fullscreen?: { on: boolean; toggle: () => void } | undefined;
   /** MovieBox's languages for this title (each its own file), for the Audio menu. */
@@ -129,6 +132,7 @@ export function TvHlsPlayer({
   onActivity,
   syncWith,
   onNearEnd,
+  onEnded,
   fullscreen,
   dubs,
   dubIndex,
@@ -272,7 +276,11 @@ export function TvHlsPlayer({
     const tick = () => {
       const step = video.currentTime - pos;
       pos = video.currentTime;
-      if (!video.paused && step > 0 && step < 5) played += step;
+      if (!video.paused && step > 0 && step < 5) {
+        played += step;
+        // For you: real seconds watched, and how far into the film.
+        reportPlayed(step, Number.isFinite(video.duration) && video.duration > 0 ? video.currentTime / video.duration : 0);
+      }
       if (played >= 15) {
         addWatchSeconds(played);
         played = 0;
@@ -299,6 +307,15 @@ export function TvHlsPlayer({
   // Two minutes from the end, once per film: the next episode is looked up while this one finishes.
   const nearEndRef = useRef(onNearEnd);
   nearEndRef.current = onNearEnd;
+  const endedRef = useRef(onEnded);
+  endedRef.current = onEnded;
+  useEffect(() => {
+    const video = videoEl;
+    if (!video) return;
+    const ended = () => endedRef.current?.();
+    video.addEventListener('ended', ended);
+    return () => video.removeEventListener('ended', ended);
+  }, [videoEl]);
   useEffect(() => {
     const video = videoEl;
     if (!video) return;

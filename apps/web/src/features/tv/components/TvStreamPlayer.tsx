@@ -27,6 +27,7 @@ import { setPopupGuard } from '../../native/popup-guard.js';
 import { pushBackHandler } from '../../native/back-stack.js';
 import { TvFindingScreen } from './TvFindingScreen.js';
 import { getTmdbBackdropUrl, getTmdbPosterUrl } from '../api/tmdb.js';
+import { TvUpNext, nextEpisodeOf, resetChain } from './TvUpNext.js';
 import { canDownload, cancelDownload, deleteDownload, downloadKey, formatBytes, localUrl, retryDownload, startDownload, useDownload } from '../downloads.js';
 import type { ChromeDownload } from './TvPlayerChrome.js';
 import { TvSourceMenu } from './TvSourceMenu.js';
@@ -653,6 +654,9 @@ export function TvStreamPlayer({
   const [season, setSeason] = useState<number>(initialSeason);
   const [sharing, setSharing] = useState(false);
   const [episode, setEpisode] = useState<number>(initialEpisode);
+  // Up next: the episode offered when this one ends.
+  const [upNext, setUpNext] = useState<{ season: number; episode: number } | null>(null);
+  useEffect(() => setUpNext(null), [season, episode]);
   useEffect(() => {
     onEpisodeChange?.(season, episode);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2252,6 +2256,13 @@ export function TvStreamPlayer({
                               }),
                           }
                         : {})}
+                      {...(isTv && !mini
+                        ? {
+                            onEnded: () => {
+                              void nextEpisodeOf(media.id, season, episode).then((n) => n && setUpNext(n));
+                            },
+                          }
+                        : {})}
                       format={localFormat ?? activeProbe?.format}
                       title={title}
                       subtitles={activeProbe?.subtitles ?? []}
@@ -2272,6 +2283,21 @@ export function TvStreamPlayer({
                       }}
                     />
                   ) : null}
+                  {upNext && !mini && (
+                    <TvUpNext
+                      next={upNext}
+                      onPlay={() => {
+                        const n = upNext;
+                        setUpNext(null);
+                        setSeason(n.season);
+                        setEpisode(n.episode);
+                      }}
+                      onDismiss={() => {
+                        resetChain();
+                        setUpNext(null);
+                      }}
+                    />
+                  )}
 
                   {/* The finding screen lasts until the film is actually moving. */}
                   {!settled && finding}
@@ -2356,6 +2382,7 @@ export function TvStreamPlayer({
                       season={season}
                       episode={episode}
                       onPick={(s, e) => {
+                        resetChain();
                         setSeason(s);
                         setEpisode(e);
                       }}
@@ -2409,6 +2436,7 @@ export function TvStreamPlayer({
               season={season}
               episode={episode}
               onPick={(s, e) => {
+                resetChain();
                 setSeason(s);
                 setEpisode(e);
               }}

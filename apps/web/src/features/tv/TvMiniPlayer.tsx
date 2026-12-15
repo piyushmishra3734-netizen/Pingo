@@ -6,6 +6,7 @@ import { closeMini, updateMini, useMini } from './mini-player.js';
 import { TvLogo } from './components/TvLogo.js';
 import { setMyWatching, useWatching, watchingLine, watchPathFor } from './watching.js';
 import { recordWatched } from './hooks/useWatchHistory.js';
+import { endPlaying } from './taste.js';
 
 const TvStreamPlayer = React.lazy(() => import('./components/TvStreamPlayer.js'));
 
@@ -83,7 +84,10 @@ export function TvMiniPlayer() {
   }, [target?.media.id, target?.season, target?.episode, target?.along?.id, sourceNow]);
   // Closed: nothing left to say to friends.
   useEffect(() => {
-    if (!target) setMyWatching(undefined);
+    if (!target) {
+      setMyWatching(undefined);
+      endPlaying();
+    }
   }, [target]);
 
   /*
