@@ -74,9 +74,9 @@ public class MovieBoxProxyPlugin extends Plugin {
     private static final String CLIENT_INFO = "{\"timezone\":\"Asia/Calcutta\"}";
     private static final String MOVIEBOX_API = "https://h5-api.aoneroom.com/wefeed-h5api-bff";
     private static final String MOVIEBOX_HOST = "moviebox.ph";
-    private static final String SUPABASE_URL = "https://gpijpmepzowwhvgkriqu.supabase.co";
+    private static final String SUPABASE_URL = "https://acuaktbumqtvriqadfcu.supabase.co";
     private static final String SUPABASE_ANON_KEY =
-            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdwaWpwbWVwem93d2h2Z2tyaXF1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg4NTAwNzIsImV4cCI6MjEwNDQyNjA3Mn0.GcgRHHIalzDUyLpXzJS-FW6ocq1w8FMrgFSoqxaVIYs";
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFjdWFrdGJ1bXF0dnJpcWFkZmN1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTczNzAwMTYsImV4cCI6MjExMjk0NjAxNn0.K1rVgkunkS9hHEzHXV_qlMm9OdiBKG373DQwxJeSgm8";
 
     /*
      * DNS-over-HTTPS, because Jio and similar carriers answer the CDN's

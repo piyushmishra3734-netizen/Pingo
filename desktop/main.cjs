@@ -19,7 +19,7 @@ const { app, BrowserWindow, shell, session, Menu } = require('electron');
 const path = require('node:path');
 
 const APP = 'https://pingochat.pages.dev';
-const AUTHORIZE = 'https://gpijpmepzowwhvgkriqu.supabase.co/auth/v1/authorize';
+const AUTHORIZE = 'https://acuaktbumqtvriqadfcu.supabase.co/auth/v1/authorize';
 
 let win;
 /** The loopback port the MovieBox proxy listens on; 0 until it starts. */

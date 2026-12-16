@@ -23,4 +23,4 @@ git checkout fc6bd13 && git apply ../upstream.patch && cp ../wrangler.toml .
 npm install && npx wrangler deploy
 ```
 
-`saavn-proxy`: `npx supabase functions deploy saavn-proxy --project-ref gpijpmepzowwhvgkriqu --use-api --no-verify-jwt`
+`saavn-proxy`: `npx supabase functions deploy saavn-proxy --project-ref acuaktbumqtvriqadfcu --use-api --no-verify-jwt`

@@ -13,7 +13,7 @@ binding = "SONGS"
 bucket_name = "pingo"
 
 [vars]
-SUPABASE_URL = "https://gpijpmepzowwhvgkriqu.supabase.co"
+SUPABASE_URL = "https://acuaktbumqtvriqadfcu.supabase.co"
 
 # SUPABASE_ANON_KEY is set with `wrangler secret put SUPABASE_ANON_KEY` (the
 # project's public anon key - the same one the app ships with). It is only used

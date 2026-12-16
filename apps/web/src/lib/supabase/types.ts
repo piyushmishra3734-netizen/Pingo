@@ -6,7 +6,7 @@
  * output rather than extending it by hand:
  *
   *   pnpm dlx supabase gen types typescript \
-  *     --project-id gpijpmepzowwhvgkriqu \
+  *     --project-id acuaktbumqtvriqadfcu \
  *     --schema public \
  *     > apps/web/src/lib/supabase/types.ts
  *

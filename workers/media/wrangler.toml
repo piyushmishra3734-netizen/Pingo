@@ -23,4 +23,4 @@ binding = "MEDIA"
 bucket_name = "pingo"
 
 [vars]
-SUPABASE_URL = "https://gpijpmepzowwhvgkriqu.supabase.co"
+SUPABASE_URL = "https://acuaktbumqtvriqadfcu.supabase.co"

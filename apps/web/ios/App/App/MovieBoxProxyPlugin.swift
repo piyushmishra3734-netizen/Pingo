@@ -37,9 +37,9 @@ public class MovieBoxProxyPlugin: CAPPlugin, CAPBridgedPlugin {
     private static let clientInfo = "{\"timezone\":\"Asia/Calcutta\"}"
     private static let movieBoxAPI = "https://h5-api.aoneroom.com/wefeed-h5api-bff"
     private static let movieBoxHost = "moviebox.ph"
-    private static let supabaseURL = "https://gpijpmepzowwhvgkriqu.supabase.co"
+    private static let supabaseURL = "https://acuaktbumqtvriqadfcu.supabase.co"
     private static let supabaseAnonKey =
-        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdwaWpwbWVwem93d2h2Z2tyaXF1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg4NTAwNzIsImV4cCI6MjEwNDQyNjA3Mn0.GcgRHHIalzDUyLpXzJS-FW6ocq1w8FMrgFSoqxaVIYs"
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFjdWFrdGJ1bXF0dnJpcWFkZmN1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTczNzAwMTYsImV4cCI6MjExMjk0NjAxNn0.K1rVgkunkS9hHEzHXV_qlMm9OdiBKG373DQwxJeSgm8"
 
     private var listener: NWListener?
     private var port: UInt16 = 0

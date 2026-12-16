@@ -219,7 +219,7 @@ than `ready` — an embed is a page, not a proven stream.
 cd workers/tv && npx wrangler deploy
 
 # the function (TMDB_TOKEN is the same secret functions/tmdb uses)
-supabase functions deploy tv-hindi --project-ref gpijpmepzowwhvgkriqu
+supabase functions deploy tv-hindi --project-ref acuaktbumqtvriqadfcu
 supabase secrets set TV_PROXY_URL=https://pingo-tv.<your-subdomain>.workers.dev
 ```
 
@@ -295,7 +295,7 @@ source is reported as `reachable` with an `embedUrl` rather than `ready`.
 ### Deploying it
 
 ```sh
-supabase functions deploy tv-netmirror --project-ref gpijpmepzowwhvgkriqu
+supabase functions deploy tv-netmirror --project-ref acuaktbumqtvriqadfcu
 ```
 
 `TMDB_TOKEN` is the same secret `functions/tmdb` and `functions/tv-hindi` use.

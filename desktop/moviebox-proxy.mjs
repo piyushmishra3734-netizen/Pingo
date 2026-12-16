@@ -31,9 +31,9 @@ const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36';
 const CLIENT_INFO = '{"timezone":"Asia/Calcutta"}';
 
-const SUPABASE_URL = 'https://gpijpmepzowwhvgkriqu.supabase.co';
+const SUPABASE_URL = 'https://acuaktbumqtvriqadfcu.supabase.co';
 const SUPABASE_ANON_KEY =
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdwaWpwbWVwem93d2h2Z2tyaXF1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg4NTAwNzIsImV4cCI6MjEwNDQyNjA3Mn0.GcgRHHIalzDUyLpXzJS-FW6ocq1w8FMrgFSoqxaVIYs';
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFjdWFrdGJ1bXF0dnJpcWFkZmN1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTczNzAwMTYsImV4cCI6MjExMjk0NjAxNn0.K1rVgkunkS9hHEzHXV_qlMm9OdiBKG373DQwxJeSgm8';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',

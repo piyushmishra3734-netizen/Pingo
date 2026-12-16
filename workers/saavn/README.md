@@ -46,7 +46,7 @@ sound in its name get JioSaavn's radio unchanged.
 
 ```sh
 # 1. the proxy, with the language cookie
-npx supabase functions deploy saavn-proxy --project-ref gpijpmepzowwhvgkriqu --use-api --no-verify-jwt
+npx supabase functions deploy saavn-proxy --project-ref acuaktbumqtvriqadfcu --use-api --no-verify-jwt
 
 # 2. the Worker
 cd workers/saavn && npx wrangler deploy

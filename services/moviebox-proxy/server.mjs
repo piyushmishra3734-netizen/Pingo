@@ -35,10 +35,10 @@ const TMDB_TOKEN = (process.env.TMDB_TOKEN || process.env.TMDB_API_KEY || '').tr
  * answer is a few kilobytes — the film's bytes are what this service exists to
  * move off Supabase, not the metadata.
  */
-const SUPABASE_URL = (process.env.SUPABASE_URL || 'https://gpijpmepzowwhvgkriqu.supabase.co').replace(/\/+$/, '');
+const SUPABASE_URL = (process.env.SUPABASE_URL || 'https://acuaktbumqtvriqadfcu.supabase.co').replace(/\/+$/, '');
 const SUPABASE_ANON_KEY = (
   process.env.SUPABASE_ANON_KEY ||
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdwaWpwbWVwem93d2h2Z2tyaXF1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg4NTAwNzIsImV4cCI6MjEwNDQyNjA3Mn0.GcgRHHIalzDUyLpXzJS-FW6ocq1w8FMrgFSoqxaVIYs'
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFjdWFrdGJ1bXF0dnJpcWFkZmN1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTczNzAwMTYsImV4cCI6MjExMjk0NjAxNn0.K1rVgkunkS9hHEzHXV_qlMm9OdiBKG373DQwxJeSgm8'
 ).trim();
 
 const TMDB_BASE = 'https://api.themoviedb.org/3';

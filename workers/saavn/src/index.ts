@@ -53,7 +53,7 @@ interface Env {
   SAAVN_PROXY?: string;
 }
 
-const PROXY = 'https://gpijpmepzowwhvgkriqu.supabase.co/functions/v1/saavn-proxy';
+const PROXY = 'https://acuaktbumqtvriqadfcu.supabase.co/functions/v1/saavn-proxy';
 const LANGS = new Set(['hindi', 'english', 'punjabi', 'tamil', 'telugu', 'marathi', 'gujarati', 'bengali', 'kannada', 'bhojpuri', 'malayalam', 'urdu', 'haryanvi', 'rajasthani', 'odia', 'assamese']);
 
 type Raw = Record<string, unknown>;
