@@ -15,7 +15,7 @@ is only what changed for the next one.
 3. **Extensions:** `before-restore.sql` on the new project.
 4. **Dump and restore:**
    `OLD_REF=gpijpmepzowwhvgkriqu NEW_REF=<new> OLD_PASSWORD='...' NEW_PASSWORD='...' bash supabase/migrate/dump-restore.sh`
-5. **Storage policies (3b), then `after-restore.sql`** with `NEW_PROJECT_REF_HERE`
+5. **Storage policies (3b), `realtime-policies.sql` (calls and notifications are refused without it), then `after-restore.sql`** with `NEW_PROJECT_REF_HERE`
    replaced by the new ref in both places, and the two vault secrets minted.
 6. **Files:** `TARGET_URL=https://<new>.supabase.co node supabase/migrate/copy-storage.mjs --check`, then without `--check`.
    Most chat media is on Cloudflare R2 now and does not move; only what is
