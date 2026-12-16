@@ -192,25 +192,7 @@ export const STREAM_PROVIDERS: StreamProvider[] = [
         ? `https://vidfast.vc/movie/${id}?autoPlay=true`
         : `https://vidfast.vc/tv/${id}/${s}/${e}?autoPlay=true`,
   },
-  {
-    id: 'autoembed',
-    name: 'AutoEmbed',
-    badge: 'Tap to Play',
-    buildUrl: (type, id, s, e) =>
-      type === 'movie'
-        ? `https://autoembed.co/movie/tmdb/${id}`
-        : `https://autoembed.co/tv/tmdb/${id}-${s}-${e}`,
-  },
-  {
-    id: 'vidrock',
-    name: 'VidRock',
-    badge: 'Movies',
-    autoStarts: true,
-    buildUrl: (type, id, s, e) =>
-      type === 'movie'
-        ? `https://vidrock.net/movie/${id}`
-        : `https://vidrock.net/tv/${id}/${s}/${e}`,
-  },
+  // AutoEmbed (all servers failed) and VidRock (redirected the whole page to an ad site) were removed on 2026-12-16 after a check in the browser.
   {
     id: 'nontongo',
     name: 'NontonGo',
@@ -354,8 +336,6 @@ const SOURCE_ORDER: Record<MediaType, readonly string[]> = {
     'vidfast',
     'nontongo',
     'embedmaster',
-    'autoembed',
-    'vidrock',
     'fx-bowler',
     'fx-rootrider',
     'fx-musketeer',
@@ -386,7 +366,6 @@ const SOURCE_ORDER: Record<MediaType, readonly string[]> = {
     'netmirror',
     'embedmaster',
     'nontongo',
-    'autoembed',
     'vidfast',
     'fx-giant',
     'fx-bowler',
