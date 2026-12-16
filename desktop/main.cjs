@@ -123,7 +123,7 @@ function createWindow() {
     icon: path.join(__dirname, 'build', 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
-      additionalArguments: [`--pingo-moviebox-port=${movieboxPort}`],
+      additionalArguments: [`--pingo-moviebox-port=${movieboxPort}`, `--pingo-version=${app.getVersion()}`],
       contextIsolation: true,
       sandbox: true,
       spellcheck: true,

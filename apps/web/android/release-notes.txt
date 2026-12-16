@@ -1,10 +1,3 @@
-PINGO Wrapped: your 2026 on PINGO - your people, your songs, your award
-PINGO Wrapped: share your year as a picture to WhatsApp, Instagram and more
-PINGO TV: lighter and quicker - smoother scrolling and faster taps
-PINGO TV: download films and episodes in the player to watch without internet
-PINGO TV: settings like YouTube - quality, audio language, subtitles, speed
-PINGO TV: the right language plays first time, and a smoother, more polished look
-PINGO TV: MovieBox starts faster and finds the dub in your language
-PINGO TV: choose from every quality MovieBox has for a film
-PINGO TV: a smoother player on computers, and a pause during loading stays paused
-Stories: mention friends first, search for anyone else
+PINGO has moved to a new server: chats, calls, notifications and PINGO TV work again
+Please sign in once after updating - your chats are all still here
+PINGO Music works again

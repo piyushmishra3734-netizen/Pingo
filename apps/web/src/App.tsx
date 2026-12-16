@@ -28,6 +28,7 @@ import { demoOn, demoServices } from './screens/dev/demo-services.js';
 import { LiveProvider } from './features/live/LiveContext.js';
 import { MusicLinkRoute } from './features/music/MusicLinkRoute.js';
 import { UpdateNotice } from './features/updates/UpdateNotice.js';
+import { DesktopUpdateNotice } from './features/updates/DesktopUpdateNotice.js';
 import { SettingsProvider } from './features/settings/SettingsContext.js';
 import { StickerProvider } from './features/stickers/StickerContext.js';
 import { StoryProvider } from './features/stories/StoryContext.js';

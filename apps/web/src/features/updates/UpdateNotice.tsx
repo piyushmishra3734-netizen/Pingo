@@ -36,6 +36,9 @@ import { UpdateRequired } from './UpdateRequired.js';
  * Both update screens, mounted once: the blocking one for a build the server
  * has turned away (`UpdateRequired`), and the operator's notice.
  */
+/** The first APK on the new Supabase project (acuaktbumqtvriqadfcu); anything older is asked every launch. */
+const MUST_HAVE_BUILD = 2605101;
+
 export function UpdateNotice() {
   return (
     <>
@@ -86,7 +89,9 @@ function Notice() {
       const newest = native ? await loadLatest() : null;
       if (cancelled) return;
       if (newest && isBehind(info?.build, newest.versionCode)) {
-        if (!shouldShow(true, readSeen(), 'latest', readPromptAt())) return;
+        // Builds before the server move cannot reach the new project: ask on every launch, not once a day.
+        const critical = isBehind(info?.build, MUST_HAVE_BUILD);
+        if (!critical && !shouldShow(true, readSeen(), 'latest', readPromptAt())) return;
         writePromptAt();
         setLatest(newest);
         setBehind(true);
