@@ -45,6 +45,8 @@ import {
 } from '../source-intel.js';
 import {
   prewarmMovieBox,
+  prewarmResolvers,
+  WARM_RESOLVERS,
   probeHindiSource,
   probeIframe,
   probeNetMirrorSource,
@@ -2248,12 +2250,17 @@ export function TvStreamPlayer({
                       {...(menuDubs.length > 0 ? { dubs: menuDubs.map((d) => d.name), dubIndex: menuDubIndex, onDub: pickMenuDub } : {})}
                       {...(download ? { download } : {})}
                       {...(!mini ? { fullscreen: fullscreenControl } : {})}
-                      {...(isTv && provider.isHindi
+                      {...(isTv
                         ? {
-                            onNearEnd: () =>
-                              prewarmMovieBox(media.id, mediaType, season, episode + 1, {
-                                ...(media.original_language ? { originalLanguage: media.original_language } : {}),
-                              }),
+                            // The next episode's answer, ready before it is asked for: MovieBox when that is
+                            // what is playing, and FrameXTV's servers either way (answers only, no pieces).
+                            onNearEnd: () => {
+                              if (provider.isHindi)
+                                prewarmMovieBox(media.id, mediaType, season, episode + 1, {
+                                  ...(media.original_language ? { originalLanguage: media.original_language } : {}),
+                                });
+                              prewarmResolvers(WARM_RESOLVERS.tv, mediaType, media.id, season, episode + 1);
+                            },
                           }
                         : {})}
                       {...(isTv && !mini

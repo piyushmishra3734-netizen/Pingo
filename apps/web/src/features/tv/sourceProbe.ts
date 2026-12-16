@@ -304,7 +304,101 @@ export function pickSubtitles(raw: ApiSubtitle[] | undefined): SubtitleOption[] 
  * walked, and the first one that is a real, decodable, reachable video playlist
  * is the one that counts.
  */
-export async function probeResolver(
+/**
+ * A FrameXTV answer, kept for a few minutes (like MovieBox's, see
+ * `probeHindiSource`): opening a film's page asks already (`prewarmResolvers`),
+ * so the player finds it waiting. A question on its way is shared; only a
+ * playable answer is kept.
+ */
+export function probeResolver(
+  apiProvider: string,
+  type: MediaType,
+  id: number | string,
+  season: number,
+  episode: number,
+): Promise<SourceProbe> {
+  const key = `${apiProvider}:${type}:${id}:${type === 'tv' ? `${season}:${episode}` : '0:0'}`;
+  const kept = resolverAnswers.get(key);
+  if (kept && Date.now() - kept.at < RESOLVER_KEEP_MS) return kept.answer;
+  const answer = askResolver(apiProvider, type, id, season, episode).then((probe) => {
+    if (probe.status !== 'ready') resolverAnswers.delete(key);
+    return probe;
+  });
+  resolverAnswers.set(key, { answer, at: Date.now() });
+  return answer;
+}
+
+/** FrameXTV's playlist addresses carry an expiry well past this; it only has to cover "opened the page, then pressed play". */
+const RESOLVER_KEEP_MS = 8 * 60_000;
+const resolverAnswers = new Map<string, { answer: Promise<SourceProbe>; at: number }>();
+
+/**
+ * Gets a film ready on FrameXTV before the play button, the way
+ * `prewarmMovieBox` does for MovieBox: each named server is asked now, and
+ * with `bytes` the first few pieces of the first one that answers are fetched,
+ * about 2-4 MB of the viewer's own data. The CDN lets them be cached
+ * (max-age of months), so the player takes them from the browser's cache and
+ * starts at once. Nothing goes through PINGO's servers. Never throws.
+ */
+export function prewarmResolvers(
+  providers: readonly string[],
+  type: MediaType,
+  id: number,
+  season = 1,
+  episode = 1,
+  options: { bytes?: boolean } = {},
+): void {
+  void (async () => {
+    try {
+      const answers = providers.map((p) => probeResolver(p, type, id, season, episode));
+      if (!options.bytes) return;
+      // The first in the list that answers playable is the one the player most likely opens.
+      for (const answer of answers) {
+        const probe = await answer;
+        if (probe.status !== 'ready' || !probe.url) continue;
+        const read = (url: string) => withTimeout(async (signal) => (await fetch(url, { signal })).text(), PROBE_TIMEOUT_MS);
+        const entries = (text: string) => text.split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith('#'));
+        let playlist = probe.url;
+        let text = await read(playlist);
+        if (!text) return;
+        // A master playlist lists qualities, not pieces: warm the first (the one listed best).
+        if (/#EXT-X-STREAM-INF/i.test(text)) {
+          const variant = entries(text)[0];
+          if (!variant) return;
+          playlist = new URL(variant, playlist).href;
+          text = await read(playlist);
+          if (!text) return;
+        }
+        for (const piece of entries(text).slice(0, WARM_PIECES)) {
+          await fetch(new URL(piece, playlist).href).then((r) => r.arrayBuffer()).catch(() => undefined);
+        }
+        return;
+      }
+    } catch {
+      // A head start, not a promise: the player asks again if this did not work.
+    }
+  })();
+}
+
+/**
+ * The FrameXTV servers worth asking ahead, per kind: the ones the player
+ * tries first (Giant has films only, so series start at Super Barbarian).
+ */
+export const WARM_RESOLVERS: Record<MediaType, readonly string[]> = {
+  movie: ['giant', 'super_barbarian'],
+  tv: ['super_barbarian', 'bowler'],
+};
+
+/** Fetching pieces ahead costs the viewer data: not on mobile data, not when they asked to save it. */
+export function canWarmBytes(): boolean {
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean; type?: string } }).connection;
+  return !connection?.saveData && connection?.type !== 'cellular';
+}
+
+/** Pieces fetched ahead: Giant's run 3-7 s and ~0.5 MB each, so this is the first ~25 s. */
+const WARM_PIECES = 5;
+
+async function askResolver(
   apiProvider: string,
   type: MediaType,
   id: number | string,

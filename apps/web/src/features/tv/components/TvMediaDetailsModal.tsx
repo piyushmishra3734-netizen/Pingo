@@ -10,7 +10,7 @@ import { TvMediaCard } from './TvMediaCard.js';
 import { TvEpisodeBrowser } from './TvEpisodeBrowser.js';
 import { useWatchHistory } from '../hooks/useWatchHistory.js';
 import { TvShareSheet } from './TvShareSheet.js';
-import { prewarmMovieBox } from '../sourceProbe.js';
+import { WARM_RESOLVERS, canWarmBytes, prewarmMovieBox, prewarmResolvers } from '../sourceProbe.js';
 
 interface TvMediaDetailsModalProps {
   media: TmdbMedia;
@@ -50,6 +50,8 @@ export function TvMediaDetailsModal({
       bytes: true,
       ...(media.original_language ? { originalLanguage: media.original_language } : {}),
     });
+    // FrameXTV the same way: its answer now, and on Wi-Fi its first pieces too.
+    prewarmResolvers(WARM_RESOLVERS[mediaType], mediaType, media.id, resume?.s ?? 1, resume?.e ?? 1, { bytes: canWarmBytes() });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [media.id, mediaType]);
 
