@@ -385,8 +385,8 @@ export function prewarmResolvers(
  * tries first (Giant has films only, so series start at Super Barbarian).
  */
 export const WARM_RESOLVERS: Record<MediaType, readonly string[]> = {
-  movie: ['giant', 'super_barbarian'],
-  tv: ['super_barbarian', 'bowler'],
+  movie: ['giant', 'bowler'],
+  tv: ['bowler', 'giant'],
 };
 
 /** Fetching pieces ahead costs the viewer data: not on mobile data, not when they asked to save it. */
