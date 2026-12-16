@@ -36,7 +36,7 @@
  */
 do $$
 declare
-  new_ref  text := 'gpijpmepzowwhvgkriqu';
+  new_ref  text := 'NEW_PROJECT_REF_HERE';  -- the new project's ref: the 20 letters in its URL
   old_ref  text;
   fn       record;
   rewritten text;
@@ -97,7 +97,7 @@ end $$;
  */
 do $$
 declare
-  new_ref text := 'gpijpmepzowwhvgkriqu';
+  new_ref text := 'NEW_PROJECT_REF_HERE';  -- the same ref again
   old_ref text;
   c       record;
   hits    bigint;

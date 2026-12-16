@@ -1,5 +1,43 @@
 # Moving PINGO to another Supabase project
 
+## Moving again (the second move, from `gpijpmepzowwhvgkriqu`)
+
+The scripts here were written for the first move and now take the projects as
+settings instead of naming them. Everything below the line further down is the
+record of the first move and still explains *why* each step exists; this part
+is only what changed for the next one.
+
+1. **Make the new project** (same region, `ap-south-1`). Do **not** run any
+   `alter default privileges ... grant all` on it before restoring (see 3b).
+2. **Before:** `fingerprint.sql` and the row-count query on the old project.
+   A restricted project may still accept a direct database connection even
+   while its API answers 402; if it refuses, the restriction has to clear first.
+3. **Extensions:** `before-restore.sql` on the new project.
+4. **Dump and restore:**
+   `OLD_REF=gpijpmepzowwhvgkriqu NEW_REF=<new> OLD_PASSWORD='...' NEW_PASSWORD='...' bash supabase/migrate/dump-restore.sh`
+5. **Storage policies (3b), then `after-restore.sql`** with `NEW_PROJECT_REF_HERE`
+   replaced by the new ref in both places, and the two vault secrets minted.
+6. **Files:** `TARGET_URL=https://<new>.supabase.co node supabase/migrate/copy-storage.mjs --check`, then without `--check`.
+   Most chat media is on Cloudflare R2 now and does not move; only what is
+   still in Supabase Storage does.
+7. **Edge functions: 27 now, not 10.** `supabase link --project-ref <new>` then
+   `supabase functions deploy`. Their secrets cannot be read back from the old
+   project, so they come from wherever you keep them. The names the code reads:
+   `CF_ACCOUNT_ID CF_AI_TOKEN CF_IMAGE_MODEL CF_IMAGE_STEPS CF_TTS_MODEL CF_TURN_API_TOKEN CF_TURN_KEY_ID CF_TURN_TOKEN_ID CF_VISION_MODEL FCM_SERVICE_ACCOUNT_B64 FIREBASE_PROJECT_ID LIVEKIT_API_KEY LIVEKIT_API_SECRET LIVEKIT_URL MEDIA_PURGE_KEY MEDIA_SWEEPER_SECRET MEDIA_URL NVIDIA_API_KEY NVIDIA_BASE_URL NVIDIA_MODEL OPENAI_API_KEY OPENAI_BASE_URL OPENAI_IMAGE_GENERATION OPENAI_IMAGE_MODEL OPENAI_MODEL OPENAI_NUDGE_MODEL OPENAI_POLISH_MODEL OPENAI_REALTIME_MAX_SECONDS OPENAI_REALTIME_MODEL OPENAI_REALTIME_VAD OPENAI_TRANSCRIBE_MODEL OPENAI_VOICE_REASONING_EFFORT OPENAI_WEB_SEARCH PUSH_TRIGGER_SECRET SAAVN_URL SARVAM_API_KEY SARVAM_STT_MODEL SARVAM_TTS_MODEL SARVAM_TTS_SPEAKER SARVAM_TTS_TEMPERATURE SEND_SMS_HOOK_SECRET SPICY_API_KEY SPICY_BASE_URL SPICY_MODEL TMDB_API_KEY TMDB_TOKEN TURN_PROVIDER TURN_STATIC_AUTH_SECRET TURN_URLS TV_PROXY_URL TWILIO_ACCOUNT_SID TWILIO_AUTH_TOKEN TWILIO_FROM TWILIO_MESSAGING_SERVICE_SID TWOFACTOR_API_KEY`
+   (not every one is required; a missing one turns its feature off).
+8. **Point the code at it:** `NEW_REF=<new> NEW_ANON_KEY=<publishable key> node supabase/migrate/repoint.mjs`,
+   read what it would change, then again with `--write`. It covers the native
+   MovieBox proxies, the Workers, package.json and `.mcp.json`. Then
+   `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` in `apps/web/.env` **and** in
+   Cloudflare Pages build settings, redeploy the Workers, a new APK (the native
+   proxy carries the URL), and an OTA.
+9. **Auth:** Google provider, redirect URLs, site URL, SMS hook, in the new
+   project dashboard. Everybody is signed out once (new JWT secret); accounts,
+   chats and device keys come across.
+10. **After:** `fingerprint.sql` on the new project, compared with step 2.
+
+---
+
 Everything here was checked against the live project on 2026-09-07, not written
 from memory. Where a number appears — 55 tables, 113 policies, 149 stored files —
 it was counted.

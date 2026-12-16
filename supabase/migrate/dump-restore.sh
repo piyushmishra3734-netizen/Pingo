@@ -28,9 +28,13 @@
 
 set -euo pipefail
 
-OLD_REF='lppzoqgvshhmxqsvggug'
-NEW_REF='gpijpmepzowwhvgkriqu'
-REGION='ap-south-1'
+# Which project is left and which is moved into. Set them for each move:
+#   OLD_REF=gpijpmepzowwhvgkriqu NEW_REF=<new> bash supabase/migrate/dump-restore.sh
+# (The first move, on 2026-09-07, was lppzoqgvshhmxqsvggug -> gpijpmepzowwhvgkriqu.)
+OLD_REF="${OLD_REF:-gpijpmepzowwhvgkriqu}"
+NEW_REF="${NEW_REF:?Set NEW_REF to the ref of the new project (the 20 letters in its URL).}"
+REGION="${REGION:-ap-south-1}"
+if [ "$OLD_REF" = "$NEW_REF" ]; then echo "OLD_REF and NEW_REF are the same project." >&2; exit 1; fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN="$HERE/../../.tools/pgsql/bin"

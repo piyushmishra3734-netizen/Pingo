@@ -49,8 +49,9 @@ const PAGE = 100;
  */
 const ATTEMPTS = 3;
 
-const DEFAULT_SOURCE = 'https://lppzoqgvshhmxqsvggug.supabase.co';
-const DEFAULT_TARGET = 'https://gpijpmepzowwhvgkriqu.supabase.co';
+// The project being left. The target has no default: it is a new project every move.
+const DEFAULT_SOURCE = 'https://gpijpmepzowwhvgkriqu.supabase.co';
+const DEFAULT_TARGET = '';
 
 /**
  * Asked for rather than required in the environment.
@@ -86,6 +87,10 @@ const TARGET_KEY = process.env['TARGET_SERVICE_KEY'] || (await ask('New project 
 
 if (!SOURCE_KEY || !TARGET_KEY) {
   console.error('Both service role keys are needed.');
+  process.exit(1);
+}
+if (!/^https:\/\/[a-z]{20}\.supabase\.co$/.test(TARGET_URL)) {
+  console.error('Give the new project URL, like https://abcdefghijklmnopqrst.supabase.co');
   process.exit(1);
 }
 if (SOURCE_URL === TARGET_URL) {
