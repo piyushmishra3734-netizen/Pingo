@@ -28,18 +28,17 @@ import {
   LiveMotion,
   LiveIconButton,
   LiveReconnecting,
-  LiveStage,
   LiveWeakConnection,
-  RemoteVideo,
   buzz,
   readBumpStreak,
   useTapGestures,
   LiveFilesButton,
 } from './LiveWidgets.js';
 import { LiveFilesSheet } from './LiveFiles.js';
+import { LiveRoomView, remoteTile } from './LiveRoomView.js';
 import { fetchLiveGrant, useLiveSession, useMountedRef } from './useLiveSession.js';
 
-const EMPTY_FEED: LiveViewerFeed = { camera: undefined, guest: undefined, screen: undefined, cameraOff: false, micOff: false };
+const EMPTY_FEED: LiveViewerFeed = { camera: undefined, guests: {}, screen: undefined, cameraOff: false, micOff: false };
 
 export function LiveViewerScreen() {
   const { liveId } = useParams<{ liveId: string }>();
@@ -98,7 +97,8 @@ export function LiveViewerScreen() {
   const watchers = viewers.filter((viewer) => viewer.userId !== meId);
   const audience = watchers.length + 1;
   const mySeat = guests.find((guest) => guest.userId === meId);
-  const onAirGuest = guests.find((guest) => guest.status === 'joined');
+  const onAirGuests = guests.filter((guest) => guest.status === 'joined');
+  const [speaking, setSpeaking] = useState<string[]>([]);
 
   // Follow state drives the button beside the host's name.
   useEffect(() => {
@@ -162,6 +162,9 @@ export function LiveViewerScreen() {
           },
           onQuality: (isWeak) => {
             if (mounted.current) setWeak(isWeak);
+          },
+          onSpeakers: (ids) => {
+            if (mounted.current) setSpeaking(ids);
           },
         });
         if (cancelled) {
@@ -342,54 +345,29 @@ export function LiveViewerScreen() {
       className="relative flex h-full touch-none flex-col overflow-hidden bg-black select-none"
     >
       <LiveMotion />
-      {feed.guest && !feed.screen ? (
-        /* A guest on air: host above, guest below, the way the host sees it. */
-        <div className="absolute inset-0 flex flex-col bg-black">
-          <div className="relative h-1/2 overflow-hidden">
-            <LiveStage
-              camera={feed.camera}
-              screen={feed.screen}
-              cameraOff={feed.cameraOff && Boolean(feed.camera)}
-              swapped={swapped}
-              onSwap={() => setSwapped((value) => !value)}
-              name={live.hostName}
-              id={live.hostId}
-              {...(live.hostAvatarUrl ? { avatarUrl: live.hostAvatarUrl } : {})}
-              waiting={!joined}
-              chrome={chrome}
-              note="Camera is off"
+      <LiveRoomView
+        tiles={[
+          remoteTile(feed.camera, {
+            id: live.hostId,
+            name: live.hostName,
+            ...(live.hostAvatarUrl ? { avatarUrl: live.hostAvatarUrl } : {}),
+            cameraOff: feed.cameraOff,
+            muted: feed.micOff && Boolean(feed.camera),
+            note: 'Camera is off',
+          }),
+          ...Object.entries(feed.guests).map(([id, stream]) => {
+            const seat = onAirGuests.find((guest) => guest.userId === id);
+            return remoteTile(stream, { id, name: seat?.userName ?? 'Guest', ...(seat?.userAvatarUrl ? { avatarUrl: seat.userAvatarUrl } : {}) });
+          }),
+        ]}
+        screen={feed.screen}
+        screenOwner={live.hostName}
+        speaking={speaking}
+        chrome={chrome}
+        swapped={swapped}
+        onSwap={() => setSwapped((value) => !value)}
+        waiting={!joined}
       />
-          </div>
-          <div className="relative h-1/2 overflow-hidden border-t border-black">
-            <RemoteVideo stream={feed.guest} label={`${onAirGuest?.userName ?? 'Guest'}'s video`} />
-            {onAirGuest && (
-              <span className="absolute bottom-3 left-4 text-[13px] font-semibold text-white [text-shadow:0_1px_6px_rgba(0,0,0,0.6)]">
-                {onAirGuest.userName}
-              </span>
-            )}
-          </div>
-        </div>
-      ) : (
-        <LiveStage
-          camera={feed.camera}
-          screen={feed.screen}
-          cameraOff={feed.cameraOff && Boolean(feed.camera)}
-          swapped={swapped}
-          onSwap={() => setSwapped((value) => !value)}
-          name={live.hostName}
-          id={live.hostId}
-          {...(live.hostAvatarUrl ? { avatarUrl: live.hostAvatarUrl } : {})}
-          waiting={!joined}
-          chrome={chrome}
-          note="Camera is off"
-      />
-      )}
-      {/* With a screen up, the guest rides in the corner under the host. */}
-      {feed.guest && feed.screen && (
-        <div className="absolute right-4 bottom-[13rem] z-[5] aspect-[3/4] w-[96px] overflow-hidden rounded-2xl bg-neutral-900 ring-1 ring-white/10 sm:w-[132px]">
-          <RemoteVideo stream={feed.guest} label={`${onAirGuest?.userName ?? 'Guest'}'s video`} compact />
-        </div>
-      )}
 
       <LiveHearts hearts={hearts} />
       {reconnecting ? <LiveReconnecting /> : weak && joined && <LiveWeakConnection />}
@@ -416,7 +394,8 @@ export function LiveViewerScreen() {
           <LiveHostCluster
             onViewers={() => setShowViewers(true)}
             micOff={joined && feed.micOff && Boolean(feed.camera)}
-            hostName={onAirGuest ? `${live.hostName} + ${onAirGuest.userName.split(' ')[0]}` : live.hostName}
+            recording={Boolean(live.recordingSince)}
+            hostName={onAirGuests.length > 0 ? `${live.hostName} + ${onAirGuests.length}` : live.hostName}
             hostId={live.hostId}
             {...(live.hostAvatarUrl ? { hostAvatarUrl: live.hostAvatarUrl } : {})}
             viewerCount={audience}

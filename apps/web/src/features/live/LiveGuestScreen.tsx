@@ -32,6 +32,7 @@ import {
 import { LiveFilesSheet } from './LiveFiles.js';
 import { fetchLiveGrant, useLiveSession, useMountedRef } from './useLiveSession.js';
 import { useLivePreview } from './useLivePreview.js';
+import { LiveRoomView, remoteTile } from './LiveRoomView.js';
 
 export function LiveGuestScreen() {
   const { liveId } = useParams<{ liveId: string }>();
@@ -62,6 +63,10 @@ export function LiveGuestScreen() {
   const roomRef = useRef<(Pick<LiveGuestRoom, 'leave'> & Partial<Pick<LiveGuestRoom, 'replaceStream'>>) | undefined>(undefined);
   const [hostStream, setHostStream] = useState<MediaStream | undefined>();
   const [hostScreen, setHostScreen] = useState<MediaStream | undefined>();
+  /** Other guests on the stage, by user id. */
+  const [others, setOthers] = useState<Record<string, MediaStream>>({});
+  const [speaking, setSpeaking] = useState<string[]>([]);
+  const [swapped, setSwapped] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
   const [chrome, setChrome] = useState(true);
   const [leaving, setLeaving] = useState(false);
@@ -110,6 +115,7 @@ export function LiveGuestScreen() {
               if (mounted.current) {
                 setHostStream(feed.camera);
                 setHostScreen(feed.screen);
+                setOthers(feed.guests);
               }
             },
             onHostLeft: () => {
@@ -143,11 +149,23 @@ export function LiveGuestScreen() {
         const { joinLiveAsGuest } = await import('../../lib/livekit/live-room.js');
         if (cancelled) return;
         const room = await joinLiveAsGuest(grant, preview.stream!, {
-          onCoStream: (_userId, stream) => {
-            if (mounted.current) setHostStream(new MediaStream(stream.getTracks()));
+          onCoStream: (userId, stream) => {
+            if (!mounted.current) return;
+            const copy = new MediaStream(stream.getTracks());
+            if (userId === live.hostId) setHostStream(copy);
+            else setOthers((previous) => ({ ...previous, [userId]: copy }));
           },
-          onCoGone: () => {
-            if (mounted.current) setHostStream(undefined);
+          onCoGone: (userId) => {
+            if (!mounted.current) return;
+            if (userId === live.hostId) setHostStream(undefined);
+            else
+              setOthers((previous) => {
+                const { [userId]: _gone, ...rest } = previous;
+                return rest;
+              });
+          },
+          onSpeakers: (ids) => {
+            if (mounted.current) setSpeaking(ids);
           },
           onDisconnected: () => {
             if (mounted.current) setPreviewMode(true);
@@ -223,62 +241,57 @@ export function LiveGuestScreen() {
   return (
     <div ref={gestures} className="relative flex h-full touch-none flex-col overflow-hidden bg-black select-none">
       <LiveMotion />
-      {/* ---- split: host above, you below ---------------------------------- */}
-      <div className="absolute inset-0 flex flex-col">
-        <div className="relative h-1/2 overflow-hidden">
-          {hostScreen ? (
-            <>
-              <RemoteVideo stream={hostScreen} label={`${live.hostName}'s screen`} fit="contain" />
-              {/* Their voice keeps playing while the screen has the picture. */}
-              {hostStream && <div className="invisible absolute size-0"><RemoteVideo stream={hostStream} label={`${live.hostName}'s camera`} /></div>}
-            </>
-          ) : hostStream ? (
-            <RemoteVideo stream={hostStream} label={`${live.hostName}'s video`} />
-          ) : (
-            <div className="absolute inset-0 grid place-items-center px-8 text-center">
-              <p className="flex items-center gap-2 text-[13px] text-white/60">
-                <span className="size-1.5 animate-pulse rounded-full bg-white/60" aria-hidden />
-                Connecting to {live.hostName}
-              </p>
-            </div>
-          )}
-          <span className="absolute bottom-3 left-4 text-[13px] font-semibold text-white [text-shadow:0_1px_6px_rgba(0,0,0,0.6)]">
-            {live.hostName}
-          </span>
+      {/* ---- the stage: host, the other guests, and you ------------------- */}
+      <LiveRoomView
+        tiles={[
+          remoteTile(hostStream, {
+            id: live.hostId,
+            name: live.hostName,
+            ...(live.hostAvatarUrl ? { avatarUrl: live.hostAvatarUrl } : {}),
+            note: 'Connecting',
+          }),
+          ...Object.entries(others).map(([id, stream]) => {
+            const seat = guests.find((guest) => guest.userId === id);
+            return remoteTile(stream, { id, name: seat?.userName ?? 'Guest', ...(seat?.userAvatarUrl ? { avatarUrl: seat.userAvatarUrl } : {}) });
+          }),
+          {
+            id: meId ?? 'me',
+            name: 'You',
+            ...(session.myAvatarUrl ? { avatarUrl: session.myAvatarUrl } : {}),
+            node:
+              preview.status === 'starting' ? (
+                <div className="grid size-full place-items-center">
+                  <PingoDot state="loading" size={6} label="Starting camera" />
+                </div>
+              ) : ready && !preview.cameraOff ? (
+                <LocalVideo stream={preview.stream} mirror={preview.facing === 'user'} />
+              ) : undefined,
+            video: preview.status === 'starting' || (ready && !preview.cameraOff),
+            muted: preview.muted,
+            note: preview.status === 'audio' ? 'No camera. They can hear you.' : 'Your camera is off',
+          },
+        ]}
+        screen={hostScreen}
+        screenOwner={live.hostName}
+        speaking={speaking}
+        chrome={chrome}
+        swapped={swapped}
+        onSwap={() => setSwapped((value) => !value)}
+      />
+      {preview.status === 'failed' && (
+        <div className="absolute inset-x-0 top-1/3 z-10 flex justify-center">
+          <button
+            type="button"
+            onClick={preview.goHeadless}
+            className="focus-ring rounded-full bg-white px-4 py-2 text-[13px] font-semibold text-black"
+          >
+            Continue without camera
+          </button>
         </div>
-        <div className="relative h-1/2 overflow-hidden border-t border-black">
-          {ready && !preview.cameraOff ? (
-            <LocalVideo stream={preview.stream} mirror={preview.facing === 'user'} />
-          ) : preview.status === 'failed' ? (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-8 text-center">
-              <p className="text-[13px] text-white/70">Camera isn't available</p>
-              <button
-                type="button"
-                onClick={preview.goHeadless}
-                className="focus-ring rounded-full bg-white px-4 py-2 text-[13px] font-semibold text-black"
-              >
-                Continue without camera
-              </button>
-            </div>
-          ) : preview.status === 'starting' ? (
-            <div className="absolute inset-0 grid place-items-center">
-              <PingoDot state="loading" size={6} label="Starting camera" />
-            </div>
-          ) : (
-            <div className="absolute inset-0 grid place-items-center px-8 text-center">
-              <p className="text-[13px] text-white/60">{preview.status === 'audio' ? 'No camera. They can hear you.' : 'Your camera is off'}</p>
-            </div>
-          )}
-          <span className="absolute bottom-3 left-4 flex items-center gap-2 text-[13px] font-semibold text-white tabular-nums [text-shadow:0_1px_6px_rgba(0,0,0,0.6)]">
-            <LiveTag />
-            You · <LiveTimer startedAt={live.startedAt} />
-          </span>
-          {previewMode && (
-            <span className="absolute top-3 left-4 text-[12px] text-white/60">Not connected</span>
-          )}
-        </div>
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-72 bg-gradient-to-t from-black/70 to-transparent" />
-      </div>
+      )}
+      {previewMode && chrome && (
+        <p className="absolute top-[calc(max(0.875rem,env(safe-area-inset-top))+3.25rem)] left-4 z-10 text-[12px] text-white/60">Not connected</p>
+      )}
 
       <LiveHearts hearts={hearts} />
 

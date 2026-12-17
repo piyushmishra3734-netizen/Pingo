@@ -106,7 +106,10 @@ export function LiveHostCluster({
   onFollow,
   onViewers,
   micOff,
+  recording,
 }: {
+  /** The host is recording: said to everyone, as meeting apps do. */
+  recording?: boolean;
   /** Tapping the name and count opens who is watching. */
   onViewers?: () => void;
   /** The host muted themselves: said once, quietly, next to the count. */
@@ -136,6 +139,12 @@ export function LiveHostCluster({
           <Eye size={13} strokeWidth={2} aria-hidden />
           {viewerCount}
           {micOff && <MicOff size={13} strokeWidth={2} className="ml-1 text-white/70" aria-label="Muted" />}
+          {recording && (
+            <span className="ml-1 flex items-center gap-1 text-white" aria-label="Recording">
+              <span className="size-1.5 animate-pulse rounded-full bg-danger" aria-hidden />
+              REC
+            </span>
+          )}
         </span>
       </button>
       {followLabel && (

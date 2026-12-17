@@ -13,7 +13,7 @@
  * table.
  */
 
-import type { LiveComment, LiveGuest, LiveStream } from '../../features/live/types.js';
+import type { LiveAudience, LiveComment, LiveGuest, LiveStream } from '../../features/live/types.js';
 
 import { r2Upload } from '../r2-media.js';
 import { getSupabaseClient, type PingoSupabaseClient } from './client.js';
@@ -88,6 +88,8 @@ export class SupabaseLiveService {
       ...(row.ended_at ? { endedAt: Date.parse(row.ended_at) } : {}),
       ...(typeof row.goal_target === 'number' && row.goal_target > 0 ? { goalTarget: row.goal_target } : {}),
       ...(row.goal_title ? { goalTitle: row.goal_title } : {}),
+      audience: row.audience === 'link' ? 'link' : 'friends',
+      ...(row.recording_since ? { recordingSince: Date.parse(row.recording_since) } : {}),
     };
   }
 
@@ -153,7 +155,24 @@ export class SupabaseLiveService {
         .eq('status', 'live')
         .order('started_at', { ascending: false });
       if (error) throw error;
-      const rows = (data ?? []) as LiveStreamRow[];
+      let rows = (data ?? []) as LiveStreamRow[];
+      if (rows.length === 0) return [];
+      /*
+       * An open-by-link live is readable by anyone signed in, but the rail is
+       * for people you know: keep link lives only from hosts you follow.
+       */
+      const open = rows.filter((row) => row.audience === 'link');
+      if (open.length > 0) {
+        const me = await this.#userId().catch(() => undefined);
+        const { data: followed } = await this.#client
+          .from('follows')
+          .select('followee_id')
+          .eq('follower_id', me ?? '')
+          .eq('status', 'accepted')
+          .in('followee_id', [...new Set(open.map((row) => row.host_id))]);
+        const known = new Set(((followed ?? []) as { followee_id: string }[]).map((row) => row.followee_id));
+        rows = rows.filter((row) => row.audience !== 'link' || row.host_id === me || known.has(row.host_id));
+      }
       if (rows.length === 0) return [];
       const profiles = await this.#profiles([...new Set(rows.map((row) => row.host_id))]);
       return rows.map((row) => this.#toLive(row, profiles.get(row.host_id)));
@@ -182,12 +201,13 @@ export class SupabaseLiveService {
   }
 
   /** Starts a live. The `on_live_started` trigger notifies mutuals. */
-  async startLive(title: string): Promise<LiveStream> {
+  async startLive(title: string, audience: LiveAudience = 'friends'): Promise<LiveStream> {
     const me = await this.#userId();
     try {
       const { data, error } = await this.#client
         .from('live_streams')
-        .insert({ host_id: me, status: 'live', title: title.trim().slice(0, 80) })
+        // `audience` only when it is not the default, so this works before its column exists.
+        .insert({ host_id: me, status: 'live', title: title.trim().slice(0, 80), ...(audience === 'link' ? { audience } : {}) })
         .select('*')
         .single();
       if (error) throw error;
@@ -198,6 +218,14 @@ export class SupabaseLiveService {
       if (isMissingTable(cause)) throw new LiveUnavailableError();
       throw cause;
     }
+  }
+
+  /** Tells the room the host started (or stopped) recording. */
+  async setRecording(liveId: string, on: boolean): Promise<void> {
+    await this.#client
+      .from('live_streams')
+      .update({ recording_since: on ? new Date().toISOString() : null })
+      .eq('id', liveId);
   }
 
   async endLive(liveId: string): Promise<LiveStream | undefined> {

@@ -22,7 +22,13 @@ export interface LiveStream {
   /** Shared hearts goal. Absent target means the host set none. */
   goalTarget?: number;
   goalTitle?: string;
+  /** Mutual friends only, or anyone signed in with the link. */
+  audience: LiveAudience;
+  /** The host is recording, since this instant. */
+  recordingSince?: number;
 }
+
+export type LiveAudience = 'friends' | 'link';
 
 export interface LiveComment {
   id: string;

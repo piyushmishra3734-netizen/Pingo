@@ -44,6 +44,15 @@ export interface LiveRoomEvents {
   onConnection?: (state: 'connected' | 'reconnecting') => void;
   /** This device's own link got weak (or recovered). */
   onQuality?: (weak: boolean) => void;
+  /** Who is talking right now, by identity (this device's own included). */
+  onSpeakers?: (ids: string[]) => void;
+}
+
+function bindSpeakers(room: Room, onSpeakers: ((ids: string[]) => void) | undefined): () => void {
+  if (!onSpeakers) return () => undefined;
+  const changed = (speakers: Participant[]) => onSpeakers(speakers.map((speaker) => speaker.identity));
+  room.on(RoomEvent.ActiveSpeakersChanged, changed);
+  return () => room.off(RoomEvent.ActiveSpeakersChanged, changed);
 }
 
 /** Says when this device's own connection turns poor, and when it recovers. */
@@ -152,11 +161,13 @@ function bindCoStreams(
   room.on(RoomEvent.Disconnected, onGone);
   const unbindConnection = bindConnection(room, events.onConnection);
   const unbindQuality = bindQuality(room, events.onQuality);
+  const unbindSpeakers = bindSpeakers(room, events.onSpeakers);
 
   return {
     cleanup: () => {
       unbindConnection();
       unbindQuality();
+      unbindSpeakers();
       room.off(RoomEvent.TrackSubscribed, onSubscribed);
       room.off(RoomEvent.TrackUnsubscribed, onUnsubscribed);
       room.off(RoomEvent.ParticipantDisconnected, onLeft);
@@ -315,8 +326,8 @@ export interface LiveViewerRoom {
 export interface LiveViewerFeed {
   /** The host's camera and voice. */
   camera: MediaStream | undefined;
-  /** A guest on air: their own picture and voice, shown beside the host. */
-  guest: MediaStream | undefined;
+  /** Guests on air, each with their own picture and voice, by identity. */
+  guests: Record<string, MediaStream>;
   /** A shared screen, with its sound when the browser sent any. */
   screen: MediaStream | undefined;
   /** The host switched their camera off (the track stays, muted). */
@@ -338,6 +349,7 @@ export interface LiveViewerHandlers {
   onConnected?: () => void;
   onConnection?: (state: 'connected' | 'reconnecting') => void;
   onQuality?: (weak: boolean) => void;
+  onSpeakers?: (ids: string[]) => void;
 }
 
 /** Subscribes to the broadcast. Viewers publish nothing. */
@@ -349,7 +361,7 @@ export async function joinLiveAsViewer(grant: LiveGrant, handlers: LiveViewerHan
    */
   const room = new Room({ adaptiveStream: false, dynacast: true });
   const camera = new MediaStream();
-  const guest = new MediaStream();
+  const guests = new Map<string, MediaStream>();
   const screen = new MediaStream();
 
   const hostState = () => {
@@ -378,20 +390,34 @@ export async function joinLiveAsViewer(grant: LiveGrant, handlers: LiveViewerHan
   const emit = () =>
     handlers.onFeed({
       camera: view(camera),
-      guest: view(guest),
+      guests: Object.fromEntries(
+        [...guests].flatMap(([identity, stream]) => {
+          const shown = view(stream);
+          return shown ? [[identity, shown] as const] : [];
+        }),
+      ),
       screen: view(screen, true),
       ...hostState(),
     });
 
   room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, publication, participant) => {
-    const into = isScreen(publication, participant.identity) ? screen : participant.identity === handlers.hostId ? camera : guest;
+    let into: MediaStream;
+    if (isScreen(publication, participant.identity)) into = screen;
+    else if (participant.identity === handlers.hostId) into = camera;
+    else {
+      into = guests.get(participant.identity) ?? new MediaStream();
+      guests.set(participant.identity, into);
+    }
     into.addTrack(track.mediaStreamTrack);
     emit();
   });
   room.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
     camera.removeTrack(track.mediaStreamTrack);
-    guest.removeTrack(track.mediaStreamTrack);
     screen.removeTrack(track.mediaStreamTrack);
+    for (const [identity, stream] of guests) {
+      stream.removeTrack(track.mediaStreamTrack);
+      if (stream.getTracks().length === 0) guests.delete(identity);
+    }
     emit();
   });
   room.on(RoomEvent.TrackMuted, emit);
@@ -401,11 +427,15 @@ export async function joinLiveAsViewer(grant: LiveGrant, handlers: LiveViewerHan
   // The host leaving is the end of the picture; a guest or a phone screen leaving is not.
   room.on(RoomEvent.ParticipantDisconnected, (participant) => {
     if (participant.identity === handlers.hostId) handlers.onHostLeft();
-    else emit();
+    else {
+      guests.delete(participant.identity);
+      emit();
+    }
   });
   room.on(RoomEvent.Disconnected, handlers.onDisconnected);
   bindConnection(room, handlers.onConnection);
   bindQuality(room, handlers.onQuality);
+  bindSpeakers(room, handlers.onSpeakers);
 
   await room.connect(grant.url, grant.token);
   handlers.onConnected?.();

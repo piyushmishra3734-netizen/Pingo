@@ -117,6 +117,9 @@ export type LiveStreamRow = {
   started_at: string;
   ended_at: string | null;
   created_at: string;
+  /** 20261217000001: who may watch, and whether the host is recording. */
+  audience?: string | null;
+  recording_since?: string | null;
 };
 
 /** One row of `public.live_comments`. Ships in 20260965000000. */
@@ -761,6 +764,7 @@ export type Database = {
           status?: string;
           title?: string;
           livekit_room?: string;
+          audience?: string;
         };
         Update: {
           status?: string;
@@ -773,6 +777,8 @@ export type Database = {
           pinned_comment?: Record<string, unknown> | null;
           goal_target?: number | null;
           goal_title?: string;
+          recording_since?: string | null;
+          audience?: string;
         };
         Relationships: [];
       };

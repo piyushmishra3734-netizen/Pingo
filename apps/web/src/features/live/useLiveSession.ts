@@ -117,6 +117,8 @@ export function useLiveSession(liveId: string | undefined) {
         (payload) => {
           const row = payload.new as {
             status?: string;
+            recording_since?: string | null;
+            audience?: string;
             pinned_comment?: unknown;
             goal_target?: number | null;
             goal_title?: string;
@@ -153,6 +155,16 @@ export function useLiveSession(liveId: string | undefined) {
               return { ...previous, status: 'ended' };
             });
             void refresh();
+          }
+          if ('recording_since' in row || 'audience' in row) {
+            setLive((previous) => {
+              if (!previous) return previous;
+              const recordingSince = typeof row.recording_since === 'string' ? Date.parse(row.recording_since) : undefined;
+              const audience = row.audience === 'link' ? 'link' : 'friends';
+              return previous.recordingSince === recordingSince && previous.audience === audience
+                ? previous
+                : { ...previous, recordingSince, audience };
+            });
           }
           if ('pinned_comment' in row) {
             const saved = row.pinned_comment as { id: string; userName: string; body: string } | null;

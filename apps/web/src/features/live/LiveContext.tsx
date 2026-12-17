@@ -32,7 +32,7 @@ import {
 
 import { getSupabaseClient } from '../../lib/supabase/client.js';
 import { LiveUnavailableError, SupabaseLiveService } from '../../lib/supabase/live-service.js';
-import type { LiveHeart, LivePresenceEvent, LiveStream } from './types.js';
+import type { LiveAudience, LiveHeart, LivePresenceEvent, LiveStream } from './types.js';
 
 export interface LiveRoomEvent {
   heart?: LiveHeart;
@@ -51,7 +51,7 @@ interface LiveContextValue {
   mine: LiveStream | undefined;
   loading: boolean;
   refresh: () => Promise<void>;
-  startLive: (title: string) => Promise<LiveStream>;
+  startLive: (title: string, audience?: LiveAudience) => Promise<LiveStream>;
   endLive: (liveId: string) => Promise<void>;
 }
 
@@ -149,9 +149,9 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   }, [signedIn, refreshSoon]);
 
   const startLive = useCallback(
-    async (title: string) => {
+    async (title: string, audience: LiveAudience = 'friends') => {
       try {
-        const live = await service.startLive(title);
+        const live = await service.startLive(title, audience);
         await refresh();
         return live;
       } catch (cause) {
@@ -163,6 +163,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
           hostUsername: profile?.username ?? '',
           ...(profile?.avatarUrl ? { hostAvatarUrl: profile.avatarUrl } : {}),
           status: 'live',
+          audience,
           title: title.trim().slice(0, 80),
           viewerCount: 0,
           peakViewers: 0,

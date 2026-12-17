@@ -10,6 +10,8 @@
 import { PingoDot, cn } from '@pingo/ui';
 import {
   Ellipsis,
+  CircleDot,
+  Square,
   Video,
   VideoOff,
   Settings2,
@@ -48,7 +50,6 @@ import {
   LiveMicButton,
   LiveReconnecting,
   LiveWeakConnection,
-  LiveStage,
   LiveTag,
   FanRow,
   LocalVideo,
@@ -58,9 +59,13 @@ import {
   LiveFilesButton,
 } from './LiveWidgets.js';
 import { LiveFilesSheet } from './LiveFiles.js';
+import { LiveRoomView, remoteTile } from './LiveRoomView.js';
+import { LiveRecorder, canRecordLive, saveRecording, type RecordSources } from './recorder.js';
 import { fetchLiveGrant, useLiveSession, useMountedRef } from './useLiveSession.js';
 import { useLivePreview } from './useLivePreview.js';
 import { PeoplePicker } from '../stories/PeoplePicker.js';
+
+const MAX_ON_AIR = 3;
 
 export function LiveHostScreen() {
   const { liveId } = useParams<{ liveId: string }>();
@@ -114,7 +119,9 @@ export function LiveHostScreen() {
   const [inviteSent, setInviteSent] = useState(0);
 
   const roomRef = useRef<LiveHostRoom | undefined>(undefined);
-  const [guestStream, setGuestStream] = useState<MediaStream | undefined>();
+  /** Each guest's picture and voice, by user id. */
+  const [guestStreams, setGuestStreams] = useState<Record<string, MediaStream>>({});
+  const [speaking, setSpeaking] = useState<string[]>([]);
   /** What is on air as a screen: this browser's capture, or the phone's native one coming back. */
   const [screen, setScreen] = useState<MediaStream | undefined>();
   const [screenBusy, setScreenBusy] = useState(false);
@@ -124,6 +131,13 @@ export function LiveHostScreen() {
   /** Bumped to go back on air after LiveKit gave up on a reconnect. */
   const [rejoin, setRejoin] = useState(0);
   const [showDevices, setShowDevices] = useState(false);
+  const [swapped, setSwapped] = useState(false);
+  /** The local recording, while one is running. */
+  const [recording, setRecording] = useState<{ recorder: LiveRecorder; startedAt: number } | undefined>();
+  const [savingRecording, setSavingRecording] = useState(false);
+  /** The whole desktop capture (picture and sound), for the recording's mix. */
+  const screenCaptureRef = useRef<MediaStream | undefined>(undefined);
+  const recordSources = useRef<RecordSources>({ faces: [], audio: [] });
   const shareMode = liveScreenShareMode();
   const likesRef = useRef(0);
   const joinsRef = useRef<Set<string>>(new Set());
@@ -133,7 +147,10 @@ export function LiveHostScreen() {
 
   const watchers = viewers.filter((viewer) => viewer.userId !== meId);
   const requests = guests.filter((guest) => guest.status === 'requested');
-  const onAir = guests.find((guest) => guest.status === 'joined');
+  /** Up to three guests on the stage with the host: four faces, like a small meeting. */
+  const onAirAll = guests.filter((guest) => guest.status === 'joined');
+  const onAir = onAirAll[0];
+  const stageFull = onAirAll.length >= MAX_ON_AIR;
 
   // A new face at the door buzzes once. Seen requests never buzz twice.
   useEffect(() => {
@@ -184,10 +201,17 @@ export function LiveHostScreen() {
         let joined: LiveHostRoom | undefined;
         joined = await joinLiveAsHost(grant, preview.stream!, {
           onCoStream: (_userId, stream) => {
-            if (mounted.current) setGuestStream(new MediaStream(stream.getTracks()));
+            if (mounted.current) setGuestStreams((previous) => ({ ...previous, [_userId]: new MediaStream(stream.getTracks()) }));
           },
-          onCoGone: () => {
-            if (mounted.current) setGuestStream(undefined);
+          onCoGone: (userId) => {
+            if (mounted.current)
+              setGuestStreams((previous) => {
+                const { [userId]: _gone, ...rest } = previous;
+                return rest;
+              });
+          },
+          onSpeakers: (ids) => {
+            if (mounted.current) setSpeaking(ids);
           },
           onDisconnected: () => {
             /*
@@ -256,6 +280,7 @@ export function LiveHostScreen() {
       if (screen) {
         if (shareMode === 'native') await stopNativeScreenShare();
         else await room?.stopScreenShare();
+        screenCaptureRef.current = undefined;
         setScreen(undefined);
       } else if (shareMode === 'native') {
         // The system asks for consent; the picture arrives through onScreen.
@@ -264,6 +289,7 @@ export function LiveHostScreen() {
         const captured = await room.startScreenShare(() => {
           if (mounted.current) setScreen(undefined);
         });
+        screenCaptureRef.current = captured;
         if (mounted.current) setScreen(new MediaStream(captured.getVideoTracks()));
       }
       buzz(12);
@@ -273,6 +299,42 @@ export function LiveHostScreen() {
       if (mounted.current) setScreenBusy(false);
     }
   };
+
+  /*
+   * Recording, the meeting-app way: the stage and every voice, encoded on this
+   * computer. The room is told (a REC mark on every screen) for as long as it runs.
+   */
+  const stopRecording = async () => {
+    const running = recording;
+    if (!running || savingRecording) return;
+    setSavingRecording(true);
+    try {
+      const blob = await running.recorder.stop();
+      if (blob.size > 0) saveRecording(blob, running.startedAt);
+    } finally {
+      if (live) void service.setRecording(live.id, false).catch(() => undefined);
+      if (mounted.current) {
+        setRecording(undefined);
+        setSavingRecording(false);
+      }
+    }
+  };
+  const startRecording = () => {
+    if (!live || recording) return;
+    try {
+      const recorder = new LiveRecorder(() => recordSources.current);
+      recorder.start();
+      setRecording({ recorder, startedAt: Date.now() });
+      void service.setRecording(live.id, true).catch(() => undefined);
+      buzz(12);
+    } catch {
+      // The browser could not start it: nothing is recording, nothing is said.
+    }
+  };
+  const recordingRef = useRef(stopRecording);
+  recordingRef.current = stopRecording;
+  // Leaving the screen mid-recording still saves what was recorded.
+  useEffect(() => () => void recordingRef.current().catch(() => undefined), []);
 
   /*
    * Mic and camera: the preview's track switch (holds across a flip) and the
@@ -356,8 +418,8 @@ export function LiveHostScreen() {
   // ---- guest handshake -------------------------------------------------------
   const approveGuest = async (userId: string) => {
     if (!liveId) return;
-    // v1 seats one guest: approving a second waits until the seat is free.
-    if (onAir && onAir.userId !== userId) return;
+    // Four on the stage at most (the host and three).
+    if (stageFull && !onAirAll.some((guest) => guest.userId === userId)) return;
     await service.setGuestStatus(liveId, userId, 'joined');
   };
 
@@ -369,7 +431,10 @@ export function LiveHostScreen() {
   const removeGuest = async (userId: string) => {
     if (!liveId) return;
     await service.setGuestStatus(liveId, userId, 'removed');
-    setGuestStream(undefined);
+    setGuestStreams((previous) => {
+      const { [userId]: _gone, ...rest } = previous;
+      return rest;
+    });
   };
 
   const inviteWatcher = async (userId: string) => {
@@ -419,6 +484,7 @@ export function LiveHostScreen() {
     setConfirmingEnd(false);
     setEnding(true);
     endedAtRef.current = Date.now();
+    await recordingRef.current().catch(() => undefined);
     try {
       await service.updateCounters(live.id, {
         viewerCount: 0,
@@ -519,7 +585,6 @@ export function LiveHostScreen() {
 
   const hasCamera = preview.status === 'ready' && Boolean(preview.stream?.getVideoTracks().length);
   const showFace = hasCamera && cameraOn;
-  const split = Boolean(onAir && guestStream) && !screen;
   const cameraNote =
     hasCamera && !cameraOn
       ? 'Camera is off'
@@ -528,42 +593,59 @@ export function LiveHostScreen() {
       : preview.status === 'headless' || preview.status === 'failed'
         ? 'Camera and microphone are off'
         : undefined;
+  recordSources.current = {
+    screen,
+    faces: [
+      { stream: preview.stream, mirror: preview.facing === 'user', name: meName || 'Host', video: showFace },
+      ...onAirAll.map((guest) => ({
+        stream: guestStreams[guest.userId],
+        name: guest.userName,
+        video: Boolean(guestStreams[guest.userId]?.getVideoTracks().length),
+      })),
+    ],
+    audio: [preview.stream, screenCaptureRef.current, ...Object.values(guestStreams)],
+  };
   const localFace = showFace ? <LocalVideo stream={preview.stream} mirror={preview.facing === 'user'} /> : undefined;
 
   return (
     <div ref={gestures} className="relative flex h-full touch-none flex-col overflow-hidden bg-black select-none">
       <LiveMotion />
       {/* ---- picture ---------------------------------------------------------- */}
-      {split ? (
-        <div className="absolute inset-0 flex flex-col bg-black">
-          <div className="relative h-1/2 overflow-hidden">{localFace}</div>
-          <div className="relative h-1/2 overflow-hidden border-t border-black">
-            <RemoteVideo stream={guestStream} label={`${onAir?.userName}'s video`} />
-            <span className="absolute bottom-3 left-4 text-[13px] font-semibold text-white [text-shadow:0_1px_6px_rgba(0,0,0,0.6)]">
-              {onAir?.userName}
-            </span>
-          </div>
-          <div className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-black/55 to-transparent" />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-72 bg-gradient-to-t from-black/70 to-transparent" />
-        </div>
-      ) : (
-        <LiveStage
-          cameraNode={preview.status === 'starting' ? <div className="grid size-full place-items-center"><PingoDot state="loading" size={8} label="Starting camera" /></div> : localFace}
-          cameraHasVideo={showFace || preview.status === 'starting'}
-          screen={screen}
-          name={meName || 'You'}
-          id={meId}
-          {...(session.myAvatarUrl ? { avatarUrl: session.myAvatarUrl } : {})}
-          chrome={chrome}
-          {...(cameraNote ? { note: cameraNote } : {})}
-        />
-      )}
-      {/* A guest on air while the screen is shared: their face under yours. */}
-      {screen && onAir && guestStream && (
-        <div className="absolute right-4 bottom-[13rem] z-[5] aspect-[3/4] w-[96px] overflow-hidden rounded-2xl bg-neutral-900 ring-1 ring-white/10 sm:w-[132px]">
-          <RemoteVideo stream={guestStream} label={`${onAir.userName}'s video`} />
-        </div>
-      )}
+      <LiveRoomView
+        tiles={[
+          {
+            id: meId ?? 'me',
+            name: meName || 'You',
+            ...(session.myAvatarUrl ? { avatarUrl: session.myAvatarUrl } : {}),
+            node:
+              preview.status === 'starting' ? (
+                <div className="grid size-full place-items-center">
+                  <PingoDot state="loading" size={8} label="Starting camera" />
+                </div>
+              ) : (
+                localFace
+              ),
+            video: showFace || preview.status === 'starting',
+            muted: !micOn,
+            ...(cameraNote ? { note: cameraNote } : {}),
+          },
+          ...onAirAll.map((guest) =>
+            remoteTile(guestStreams[guest.userId], {
+              id: guest.userId,
+              name: guest.userName,
+              ...(guest.userAvatarUrl ? { avatarUrl: guest.userAvatarUrl } : {}),
+              note: 'Connecting',
+              onRemove: () => void removeGuest(guest.userId),
+            }),
+          ),
+        ]}
+        screen={screen}
+        screenOwner={meName || 'You'}
+        speaking={speaking}
+        chrome={chrome}
+        swapped={swapped}
+        onSwap={() => setSwapped((value) => !value)}
+      />
 
       <LiveHearts hearts={hearts} />
       {reconnecting ? <LiveReconnecting /> : weak && connected && <LiveWeakConnection host />}
@@ -585,6 +667,12 @@ export function LiveHostScreen() {
         >
           <LiveTag />
           <LiveTimer startedAt={live.startedAt} className="tabular-nums" />
+          {recording && (
+            <span className="flex items-center gap-1.5 text-white" aria-label="Recording">
+              <span className="size-2 animate-pulse rounded-full bg-danger" aria-hidden />
+              REC
+            </span>
+          )}
           <span className="h-3.5 w-px bg-white/25" aria-hidden />
           <Eye size={15} strokeWidth={1.75} aria-hidden />
           {watchers.length}
@@ -705,23 +793,26 @@ export function LiveHostScreen() {
       {showGuests && (
         <Sheet title="Guests" onClose={() => setShowGuests(false)} elevated>
           <div className="mt-3 space-y-4">
-            {onAir && (
-              <div className="flex items-center gap-3 rounded-2xl bg-online/10 px-3 py-2.5">
+            {onAirAll.map((guest) => (
+              <div key={guest.userId} className="flex items-center gap-3 rounded-2xl bg-online/10 px-3 py-2.5">
                 <span className="grid size-9 shrink-0 place-items-center rounded-full bg-online/20 text-caption font-semibold text-online">
-                  {onAir.userName.slice(0, 1).toUpperCase()}
+                  {guest.userName.slice(0, 1).toUpperCase()}
                 </span>
                 <span className="min-w-0 flex-1 text-body text-ink">
-                  <span className="block truncate font-medium">{onAir.userName}</span>
-                  <span className="block text-caption text-online">On air</span>
+                  <span className="block truncate font-medium">{guest.userName}</span>
+                  <span className="block text-caption text-online">On the stage</span>
                 </span>
                 <button
                   type="button"
-                  onClick={() => void removeGuest(onAir.userId)}
+                  onClick={() => void removeGuest(guest.userId)}
                   className="focus-ring rounded-full bg-danger-soft px-4 py-2 text-caption font-semibold text-danger"
                 >
                   Remove
                 </button>
               </div>
+            ))}
+            {stageFull && (
+              <p className="px-1 text-caption text-text-secondary">The stage is full: four people at a time.</p>
             )}
             {requests.length === 0 && !onAir && (
               <p className="py-3 text-center text-caption text-text-secondary">
@@ -736,7 +827,7 @@ export function LiveHostScreen() {
                 <span className="min-w-0 flex-1 truncate text-body font-medium text-ink">{request.userName}</span>
                 <button
                   type="button"
-                  disabled={Boolean(onAir)}
+                  disabled={stageFull}
                   onClick={() => void approveGuest(request.userId)}
                   className="focus-ring rounded-full bg-brand px-4 py-2 text-caption font-semibold text-on-brand disabled:opacity-40"
                 >
@@ -768,7 +859,7 @@ export function LiveHostScreen() {
                         <span className="min-w-0 flex-1 truncate text-body text-ink">{viewer.userName}</span>
                         <button
                           type="button"
-                          disabled={state === 'invited' || state === 'joined' || Boolean(onAir)}
+                          disabled={state === 'invited' || state === 'joined' || stageFull}
                           onClick={() => void inviteWatcher(viewer.userId)}
                           className="focus-ring rounded-full bg-hover px-3.5 py-1.5 text-caption font-semibold text-ink disabled:opacity-40"
                         >
@@ -815,6 +906,18 @@ export function LiveHostScreen() {
                 onClick={() => {
                   setShowMore(false);
                   setShowDevices(true);
+                }}
+              />
+            )}
+            {desktop && connected && canRecordLive() && (
+              <SheetItem
+                icon={recording ? <Square size={18} strokeWidth={2} /> : <CircleDot size={20} strokeWidth={1.75} className="text-danger" />}
+                label={recording ? (savingRecording ? 'Saving the recording' : 'Stop recording and save') : 'Record'}
+                {...(recording ? {} : { hint: 'Saved to this computer. Everyone sees it is recording.' })}
+                onClick={() => {
+                  setShowMore(false);
+                  if (recording) void stopRecording();
+                  else startRecording();
                 }}
               />
             )}

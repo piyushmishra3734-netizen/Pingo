@@ -16,6 +16,7 @@ import { useNavigate } from 'react-router-dom';
 import { getSupabaseClient } from '../../lib/supabase/client.js';
 import { useLive } from './LiveContext.js';
 import { LiveMicMeter, LocalVideo, buzz } from './LiveWidgets.js';
+import type { LiveAudience } from './types.js';
 import { useLivePreview } from './useLivePreview.js';
 
 export function LiveSetupScreen() {
@@ -24,6 +25,8 @@ export function LiveSetupScreen() {
   const preview = useLivePreview(true);
 
   const [title, setTitle] = useState('');
+  /** Friends (mutuals) by default; a meeting is opened to anyone with the link. */
+  const [audience, setAudience] = useState<LiveAudience>('friends');
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string>();
   /** Mutuals who will be notified the moment this goes live. */
@@ -69,7 +72,7 @@ export function LiveSetupScreen() {
     setError(undefined);
     buzz(20);
     try {
-      const live = await startLive(title);
+      const live = await startLive(title, audience);
       navigate(`/live/host/${live.id}`, { replace: true });
     } catch (cause) {
       // Said out loud, not swallowed: while the backend is still landing,
@@ -173,8 +176,38 @@ export function LiveSetupScreen() {
           aria-label="Live title"
           className="w-full bg-transparent text-center text-[20px] font-semibold text-white outline-none placeholder:text-white/45"
         />
-        <p className="mt-2 flex items-center justify-center gap-3 text-center text-[13px] text-white/55">
-          <span>{notifyCount ? `${notifyCount} ${notifyCount === 1 ? 'friend' : 'friends'} will be notified` : 'Your friends will be notified'}</span>
+        <div className="mt-4 flex justify-center" role="radiogroup" aria-label="Who can watch">
+          <div className="flex rounded-full bg-white/10 p-1">
+            {(
+              [
+                ['friends', 'Friends'],
+                ['link', 'Anyone with the link'],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={audience === value}
+                onClick={() => setAudience(value)}
+                className={cn(
+                  'focus-ring h-8 rounded-full px-3.5 text-[13px] font-semibold transition-colors duration-150',
+                  audience === value ? 'bg-white text-black' : 'text-white/70',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <p className="mt-3 flex items-center justify-center gap-3 text-center text-[13px] text-white/55">
+          <span>
+            {audience === 'link'
+              ? 'Anyone on PINGO with the link can watch'
+              : notifyCount
+                ? `${notifyCount} ${notifyCount === 1 ? 'friend' : 'friends'} will be notified`
+                : 'Your friends will be notified'}
+          </span>
           {preview.stream && <span className="h-3 w-px bg-white/20" aria-hidden />}
           <LiveMicMeter stream={preview.stream} />
         </p>
