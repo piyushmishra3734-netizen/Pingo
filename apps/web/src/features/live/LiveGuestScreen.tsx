@@ -27,7 +27,9 @@ import {
   LocalVideo,
   RemoteVideo,
   useTapGestures,
+  LiveFilesButton,
 } from './LiveWidgets.js';
+import { LiveFilesSheet } from './LiveFiles.js';
 import { fetchLiveGrant, useLiveSession, useMountedRef } from './useLiveSession.js';
 import { useLivePreview } from './useLivePreview.js';
 
@@ -54,6 +56,8 @@ export function LiveGuestScreen() {
   } = session;
   const preview = useLivePreview(true);
   const mounted = useMountedRef();
+  const [showFiles, setShowFiles] = useState(false);
+  const fileCount = session.comments.filter((comment) => comment.file).length;
 
   const roomRef = useRef<(Pick<LiveGuestRoom, 'leave'> & Partial<Pick<LiveGuestRoom, 'replaceStream'>>) | undefined>(undefined);
   const [hostStream, setHostStream] = useState<MediaStream | undefined>();
@@ -337,6 +341,7 @@ export function LiveGuestScreen() {
         {live.goalTarget && (
           <LiveGoal title={live.goalTitle ?? ''} target={live.goalTarget} current={stats.likesCount} />
         )}
+        <LiveFilesButton count={fileCount} onOpen={() => setShowFiles(true)} />
         <div className="max-w-[85%] sm:max-w-sm">
           <LiveComments comments={comments} joins={joins} />
         </div>
@@ -359,6 +364,7 @@ export function LiveGuestScreen() {
       <span className="sr-only" aria-live="polite">
         {viewers.length} watching
       </span>
+      {showFiles && <LiveFilesSheet comments={session.comments} onClose={() => setShowFiles(false)} />}
     </div>
   );
 }

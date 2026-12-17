@@ -307,6 +307,18 @@ export function useLiveSession(liveId: string | undefined) {
   }, [service, live?.id]);
 
   // ---- actions --------------------------------------------------------------
+  /** The host shares a file in the chat. Throws with a line to show. */
+  const sendFile = useCallback(
+    async (file: File, onProgress?: (fraction: number) => void) => {
+      if (!live) return;
+      const saved = await service.postFile(live.id, file, onProgress);
+      setComments((previous) =>
+        previous.some((entry) => entry.id === saved.id) ? previous : [...previous.slice(-79), saved],
+      );
+    },
+    [service, live?.id],
+  );
+
   const sendComment = useCallback(
     async (body: string) => {
       if (!live || !body.trim()) return;
@@ -404,6 +416,7 @@ export function useLiveSession(liveId: string | undefined) {
     meName,
     myAvatarUrl: profile?.avatarUrl,
     sendComment,
+    sendFile,
     sendHeart,
     sendWave,
     sendShout,

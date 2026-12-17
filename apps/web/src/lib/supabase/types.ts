@@ -126,6 +126,11 @@ export type LiveCommentRow = {
   user_id: string;
   body: string;
   created_at: string;
+  /** A file the host shared (20261217000000). Absent on older rows. */
+  file_path?: string | null;
+  file_name?: string | null;
+  file_size?: number | null;
+  file_type?: string | null;
 };
 
 /** One row of `public.live_guests`. Ships in 20260966000000. */
@@ -779,7 +784,15 @@ export type Database = {
       };
       live_comments: {
         Row: LiveCommentRow;
-        Insert: { live_id: string; user_id: string; body: string };
+        Insert: {
+          live_id: string;
+          user_id: string;
+          body: string;
+          file_path?: string | null;
+          file_name?: string | null;
+          file_size?: number | null;
+          file_type?: string | null;
+        };
         Update: Record<string, never>;
         Relationships: [];
       };

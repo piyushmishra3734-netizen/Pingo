@@ -55,7 +55,9 @@ import {
   RemoteVideo,
   buzz,
   useTapGestures,
+  LiveFilesButton,
 } from './LiveWidgets.js';
+import { LiveFilesSheet } from './LiveFiles.js';
 import { fetchLiveGrant, useLiveSession, useMountedRef } from './useLiveSession.js';
 import { useLivePreview } from './useLivePreview.js';
 import { PeoplePicker } from '../stories/PeoplePicker.js';
@@ -86,6 +88,11 @@ export function LiveHostScreen() {
   } = session;
   const preview = useLivePreview(true);
   const mounted = useMountedRef();
+  const [showFiles, setShowFiles] = useState(false);
+  /** A shared file on its way up (0 to 1), and the line if it failed. */
+  const [attaching, setAttaching] = useState<number | undefined>();
+  const [fileError, setFileError] = useState<string>();
+  const fileCount = session.comments.filter((comment) => comment.file).length;
 
   const [previewMode, setPreviewMode] = useState(false);
   const [chrome, setChrome] = useState(true);
@@ -632,6 +639,7 @@ export function LiveHostScreen() {
             <LiveGoal title={live.goalTitle ?? ''} target={live.goalTarget} current={Math.max(stats.likesCount, likesRef.current)} />
           </div>
         )}
+        <LiveFilesButton count={fileCount} onOpen={() => setShowFiles(true)} />
         {!commentsHidden && (
           <>
             {pin && <LivePin comment={pin} canUnpin onUnpin={() => void pinComment(null)} />}
@@ -640,7 +648,31 @@ export function LiveHostScreen() {
             </div>
           </>
         )}
+        {fileError && (
+          <p role="alert" className="text-[13px] text-white/80">
+            {fileError}
+          </p>
+        )}
         <LiveComposer
+          attaching={attaching}
+          onAttach={(file) => {
+            if (file.size > 100 * 1024 * 1024) {
+              setFileError('Files up to 100 MB.');
+              return;
+            }
+            setFileError(undefined);
+            setAttaching(0);
+            void session
+              .sendFile(file, (fraction) => {
+                if (mounted.current) setAttaching(fraction);
+              })
+              .catch((cause: unknown) => {
+                if (mounted.current) setFileError(cause instanceof Error ? cause.message : "Couldn't share the file.");
+              })
+              .finally(() => {
+                if (mounted.current) setAttaching(undefined);
+              });
+          }}
           onSend={(body) => void sendComment(body)}
           onHeart={() => {
             sendHeart();
@@ -1039,6 +1071,7 @@ export function LiveHostScreen() {
           </div>
         </Sheet>
       )}
+      {showFiles && <LiveFilesSheet comments={session.comments} onClose={() => setShowFiles(false)} />}
     </div>
   );
 }

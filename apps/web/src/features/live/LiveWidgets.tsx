@@ -12,11 +12,14 @@
  *   Follow button for viewers (TikTok).
  */
 
+import { formatFileSize, linkify } from '@pingo/core';
 import { Avatar, cn } from '@pingo/ui';
-import { ArrowUp, Eye, Heart, MicOff, Pin, VolumeX, WifiOff, X } from 'lucide-react';
+import { ArrowUp, Download, Eye, FileText, Film, Heart, Image as ImageIcon, LoaderCircle, MicOff, Music, Paperclip, Pin, VolumeX, WifiOff, X } from 'lucide-react';
+
+import { r2Sign } from '../../lib/r2-media.js';
 import { useEffect, useRef, useState } from 'react';
 
-import type { LiveComment, LiveHeart, LivePresenceEvent } from './types.js';
+import type { LiveComment, LiveFile, LiveHeart, LivePresenceEvent } from './types.js';
 
 /**
  * The motion vocabulary, in one place.
@@ -236,10 +239,18 @@ export function LiveComments({
          * Depth by age: the newest lines burn full white, older ones sink.
          * A flat stack of equal lines is a log; a fading one is a room.
          */
-        node: onPin ? (
-          <button
-            type="button"
-            aria-label={`Pin comment by ${comment.userName}`}
+        node: comment.file ? (
+          <div className="live-rise flex max-w-[19rem] flex-col gap-1.5" style={{ animation: 'live-rise 200ms ease-out' }}>
+            <span className="text-[12px] text-white/60 [text-shadow:0_1px_6px_rgba(0,0,0,0.55)]">
+              <span className="font-semibold text-white/75">{comment.userName}</span> shared a file
+            </span>
+            <LiveFileCard file={comment.file} />
+          </div>
+        ) : onPin ? (
+          <div
+            role="button"
+            tabIndex={0}
+            aria-label={`Hold to pin comment by ${comment.userName}`}
             onPointerDown={() => beginHold(comment)}
             onPointerUp={endHold}
             onPointerCancel={endHold}
@@ -252,9 +263,9 @@ export function LiveComments({
           >
             <span className="live-rise block text-[14px] leading-snug text-white [text-shadow:0_1px_6px_rgba(0,0,0,0.55)]" style={{ animation: 'live-rise 200ms ease-out' }}>
               <span className="mr-1.5 font-semibold text-white/70">{comment.userName}</span>
-              {comment.body}
+              <LinkedText text={comment.body} />
             </span>
-          </button>
+          </div>
         ) : (
           <p
             className={cn(
@@ -264,7 +275,7 @@ export function LiveComments({
             style={{ animation: 'live-rise 200ms ease-out' }}
           >
             <span className="mr-1.5 font-semibold text-white/70">{comment.userName}</span>
-            {comment.body}
+            <LinkedText text={comment.body} />
           </p>
         ),
       }),
@@ -315,7 +326,7 @@ export function LivePin({
       <Pin size={14} strokeWidth={2} className="shrink-0 text-white/70" aria-hidden />
       <p className="min-w-0 truncate text-[13px] text-white">
         <span className="mr-1.5 font-semibold text-white/70">{comment.userName}</span>
-        {comment.body}
+        <LinkedText text={comment.body} />
       </p>
       {canUnpin && (
         <button
@@ -377,7 +388,13 @@ export function LiveComposer({
   onHeart,
   onMilestone,
   placeholder = 'Add a comment…',
+  onAttach,
+  attaching,
 }: {
+  /** The host only: pick a file to share in the chat. */
+  onAttach?: (file: File) => void;
+  /** Upload progress, 0 to 1, while a shared file goes up. */
+  attaching?: number | undefined;
   onSend: (body: string) => void;
   onHeart: () => void;
   /** Fires at ×10/25/50 and every ×100: the room should hear about it. */
@@ -448,6 +465,35 @@ export function LiveComposer({
           </button>
         )}
       </div>
+      {onAttach && (
+        <label
+          aria-label={attaching !== undefined ? `Sharing file, ${Math.round(attaching * 100)}%` : 'Share a file'}
+          onPointerDown={(event) => event.stopPropagation()}
+          className={cn(
+            'focus-ring relative grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-white transition-opacity duration-150 active:opacity-60',
+            attaching !== undefined && 'pointer-events-none',
+          )}
+        >
+          {attaching !== undefined ? (
+            <>
+              <LoaderCircle size={22} strokeWidth={1.75} className="animate-spin" aria-hidden />
+              <span className="absolute -bottom-0.5 text-[10px] font-semibold tabular-nums">{Math.round(attaching * 100)}%</span>
+            </>
+          ) : (
+            <Paperclip size={22} strokeWidth={1.75} aria-hidden />
+          )}
+          <input
+            type="file"
+            className="sr-only"
+            disabled={attaching !== undefined}
+            onChange={(event) => {
+              const picked = event.target.files?.[0];
+              event.target.value = '';
+              if (picked) onAttach(picked);
+            }}
+          />
+        </label>
+      )}
       <button
         type="button"
         aria-label="Send a heart"
@@ -936,5 +982,125 @@ export function LiveReconnecting() {
         Reconnecting
       </span>
     </div>
+  );
+}
+
+/**
+ * A file somebody shared in a live, as a card you can tap.
+ *
+ * The link is signed on demand by the media Worker, which asks the database
+ * whether this person may read the comment it came in, so a forwarded link
+ * outlives nothing it should not.
+ */
+export function LiveFileCard({ file, tone = 'dark' }: { file: LiveFile; tone?: 'dark' | 'light' }) {
+  const [href, setHref] = useState<string>();
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    void r2Sign([file.path])
+      .then((urls) => {
+        if (!live) return;
+        const url = urls.get(file.path);
+        if (url) setHref(url);
+        else setFailed(true);
+      })
+      .catch(() => {
+        if (live) setFailed(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [file.path]);
+
+  const type = file.type ?? '';
+  const Icon = type.startsWith('image/') ? ImageIcon : type.startsWith('video/') ? Film : type.startsWith('audio/') ? Music : FileText;
+  const meta = [file.name.includes('.') ? file.name.split('.').pop()!.toUpperCase() : undefined, file.size !== undefined ? formatFileSize(file.size) : undefined]
+    .filter(Boolean)
+    .join(' · ');
+  const dark = tone === 'dark';
+
+  return (
+    <a
+      href={href}
+      download={file.name}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-disabled={!href}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (!href) event.preventDefault();
+      }}
+      className={cn(
+        'focus-ring pointer-events-auto flex w-full min-w-0 items-center gap-3 rounded-xl p-2.5 pr-3 transition-opacity duration-150 active:opacity-70',
+        dark ? 'bg-black/50 text-white ring-1 ring-white/10' : 'text-ink hover:bg-hover',
+        !href && 'cursor-default',
+      )}
+    >
+      <span className={cn('grid size-10 shrink-0 place-items-center rounded-lg', dark ? 'bg-white/10' : 'bg-sunken text-text-secondary')}>
+        <Icon size={19} strokeWidth={1.75} aria-hidden />
+      </span>
+      <span className="min-w-0 flex-1 leading-tight">
+        <span className="block truncate text-[14px] font-medium">{file.name}</span>
+        <span className={cn('mt-0.5 block truncate text-[12px] tabular-nums', dark ? 'text-white/55' : 'text-text-secondary')}>
+          {failed ? 'Not available' : meta || 'File'}
+        </span>
+      </span>
+      {href ? (
+        <Download size={18} strokeWidth={1.75} className={dark ? 'shrink-0 text-white/80' : 'shrink-0 text-text-secondary'} aria-label="Download" />
+      ) : !failed ? (
+        <LoaderCircle size={16} strokeWidth={1.75} className="shrink-0 animate-spin opacity-60" aria-hidden />
+      ) : null}
+    </a>
+  );
+}
+
+/** "Files" above the chat once anything is shared: everything in one list. */
+export function LiveFilesButton({ count, onOpen }: { count: number; onOpen: () => void }) {
+  if (count === 0) return null;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      onPointerDown={(event) => event.stopPropagation()}
+      className="focus-ring flex h-8 w-fit items-center gap-1.5 rounded-full bg-black/40 px-3 text-[13px] font-medium text-white tabular-nums transition-opacity duration-150 active:opacity-70"
+    >
+      <Paperclip size={14} strokeWidth={2} aria-hidden />
+      Files · {count}
+    </button>
+  );
+}
+
+/**
+ * Comment text with its links live.
+ *
+ * `linkify` (packages/core) is the chat's own: it only ever produces http(s)
+ * hrefs, and leaves emails and lookalikes as text. Links open in a new tab and
+ * take taps even where the comment flow ignores them.
+ */
+function LinkedText({ text }: { text: string }) {
+  const parts = linkify(text);
+  if (!parts.some((part) => part.kind === 'link')) return <>{text}</>;
+  return (
+    <>
+      {parts.map((part, index) =>
+        part.kind === 'link' ? (
+          <a
+            key={index}
+            href={part.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
+            className="pointer-events-auto [overflow-wrap:anywhere] text-sky-300 underline decoration-sky-300/40 underline-offset-2"
+          >
+            {part.value}
+          </a>
+        ) : (
+          <span key={index}>{part.value}</span>
+        ),
+      )}
+    </>
   );
 }

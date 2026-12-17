@@ -15,6 +15,7 @@
 
 import type { LiveComment, LiveGuest, LiveStream } from '../../features/live/types.js';
 
+import { r2Upload } from '../r2-media.js';
 import { getSupabaseClient, type PingoSupabaseClient } from './client.js';
 import type { LiveCommentRow, LiveGuestRow, LiveStreamRow, ProfileRow } from './types.js';
 
@@ -99,6 +100,16 @@ export class SupabaseLiveService {
       ...(profile?.avatar_url ? { userAvatarUrl: profile.avatar_url } : {}),
       body: row.body,
       createdAt: Date.parse(row.created_at),
+      ...(row.file_path && row.file_name
+        ? {
+            file: {
+              path: row.file_path,
+              name: row.file_name,
+              ...(typeof row.file_size === 'number' ? { size: row.file_size } : {}),
+              ...(row.file_type ? { type: row.file_type } : {}),
+            },
+          }
+        : {}),
     };
   }
 
@@ -284,6 +295,28 @@ export class SupabaseLiveService {
       if (isMissingTable(cause)) return undefined;
       throw cause;
     }
+  }
+
+  /**
+   * The host shares a file in the live's chat.
+   *
+   * The bytes go to R2 (no Supabase egress when a room of people opens it);
+   * the comment names it, and whoever may read the comment may open the file.
+   */
+  async postFile(liveId: string, file: File, onProgress?: (fraction: number) => void): Promise<LiveComment> {
+    const me = await this.#userId();
+    const type = file.type || 'application/octet-stream';
+    const stored = await r2Upload('doc', file, type, onProgress);
+    if (!stored) throw new Error("Couldn't upload the file. Try again.");
+    const name = file.name.trim().slice(0, 200) || 'File';
+    const { data, error } = await this.#client
+      .from('live_comments')
+      .insert({ live_id: liveId, user_id: me, body: name, file_path: stored.path, file_name: name, file_size: file.size, file_type: type })
+      .select('*')
+      .single();
+    if (error) throw new Error("Couldn't share the file.");
+    const profiles = await this.#profiles([me]);
+    return this.#toComment(data as LiveCommentRow, profiles.get(me));
   }
 
   /** A signed grant into the LiveKit room. Host publishes, viewer subscribes. */

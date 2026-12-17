@@ -32,6 +32,15 @@ export interface LiveComment {
   userAvatarUrl?: string;
   body: string;
   createdAt: number;
+  /** A file the host shared: stored on R2, opened through a signed link. */
+  file?: LiveFile;
+}
+
+export interface LiveFile {
+  path: string;
+  name: string;
+  size?: number;
+  type?: string;
 }
 
 /** A heart burst travelling over the broadcast channel. Ephemeral, like IG. */

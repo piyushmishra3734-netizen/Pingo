@@ -33,7 +33,9 @@ import {
   buzz,
   readBumpStreak,
   useTapGestures,
+  LiveFilesButton,
 } from './LiveWidgets.js';
+import { LiveFilesSheet } from './LiveFiles.js';
 import { fetchLiveGrant, useLiveSession, useMountedRef } from './useLiveSession.js';
 
 const EMPTY_FEED: LiveViewerFeed = { camera: undefined, guest: undefined, screen: undefined, cameraOff: false, micOff: false };
@@ -63,6 +65,8 @@ export function LiveViewerScreen() {
     announceJoin,
   } = session;
   const mounted = useMountedRef();
+  const [showFiles, setShowFiles] = useState(false);
+  const fileCount = session.comments.filter((comment) => comment.file).length;
 
   const roomRef = useRef<LiveViewerRoom | undefined>(undefined);
   const [feed, setFeed] = useState<LiveViewerFeed>(EMPTY_FEED);
@@ -430,6 +434,7 @@ export function LiveViewerScreen() {
           </div>
         )}
 
+        <LiveFilesButton count={fileCount} onOpen={() => setShowFiles(true)} />
         <div className="max-w-[85%] sm:max-w-sm">
           <LiveComments comments={comments} joins={joins} />
         </div>
@@ -527,6 +532,7 @@ export function LiveViewerScreen() {
           />
         </Sheet>
       )}
+      {showFiles && <LiveFilesSheet comments={session.comments} onClose={() => setShowFiles(false)} />}
     </div>
   );
 }
