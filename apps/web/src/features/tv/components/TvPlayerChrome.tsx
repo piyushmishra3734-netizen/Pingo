@@ -26,8 +26,8 @@ import { pushBackHandler } from '../../native/back-stack.js';
  *   the middle glyphs step aside so the eye is on the time.
  * - Paused for a few seconds, the picture dims and the title and what it is
  *   about come up on the left, the way a cinema app does.
- * - The film starts muted (browsers refuse sound without a gesture); the first
- *   touch anywhere here gives it sound.
+ * - The film starts with sound. If a browser refuses that, it plays muted and
+ *   the first touch anywhere here gives it sound.
  *
  * Motion is transform and opacity only, 160 to 500 ms, so it costs the
  * compositor and never the layout.

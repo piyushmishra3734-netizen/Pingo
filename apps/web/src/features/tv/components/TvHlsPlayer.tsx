@@ -371,21 +371,21 @@ export function TvHlsPlayer({
     setError(null);
 
     /*
-     * Start it, and start it muted.
+     * Start it with sound.
      *
-     * Browsers refuse an unmuted `play()` without a user gesture and do it
-     * silently — the manifest parses, the duration appears in the timeline, the
-     * element stays paused at 0:00, which is exactly the "it shows the length
-     * but the film never plays" report. A muted `play()` is always allowed, so
-     * it starts muted and the first tap unmutes it.
+     * The Android app's WebView allows sound without a gesture, and in a
+     * browser the tap that opened the film counts, so an unmuted `play()` goes
+     * through nearly always. Only when the browser still refuses does it start
+     * muted (a refused `play()` otherwise leaves it paused at 0:00, the "shows
+     * the length but never plays" report), and the first tap brings sound back.
      */
     const startPlayback = () => {
       if (!video.paused) return;
       const attempt = video.play();
       if (!attempt) return;
       void attempt.catch(() => {
-        // No gesture yet and the policy refused even muted: the controls are
-        // there, and a tap will unmute and go.
+        // The browser refused sound without a gesture: play muted, and the
+        // first tap gives it sound.
         video.muted = true;
         void video.play().catch(() => undefined);
       });
@@ -410,6 +410,7 @@ export function TvHlsPlayer({
     const unmute = () => {
       video.muted = false;
     };
+    video.muted = false;
     video.addEventListener('pointerdown', unmute, { once: true });
     video.addEventListener('keydown', unmute, { once: true });
 
@@ -726,7 +727,6 @@ export function TvHlsPlayer({
         }}
         playsInline
         autoPlay
-        muted
         preload="metadata"
         poster={poster}
         aria-label={`${title} stream`}
