@@ -336,8 +336,8 @@ async function playCheck(sid, dp, se, ep, bearer) {
   };
 }
 
-async function proxyStream(req, res, target, referer) {
-  if (!/^https:\/\/[a-z0-9.-]+\.(hakunaymatata\.com|aoneroom\.com|moviebox\.ph|mzfi\.me)\//i.test(target)) {
+async function proxyStream(req, res, target, referer, userAgent, allowAnyHost = false) {
+  if (!allowAnyHost && !/^https:\/\/[a-z0-9.-]+\.(hakunaymatata\.com|aoneroom\.com|moviebox\.ph|mzfi\.me)\//i.test(target)) {
     return json(res, { error: 'host not allowed' }, 403);
   }
 
@@ -358,7 +358,7 @@ async function proxyStream(req, res, target, referer) {
   try {
     upstream = await fetch(target, {
       headers: {
-        'user-agent': UA,
+        'user-agent': userAgent || UA,
         ...(referer ? { referer } : {}),
         ...(range ? { range } : {}),
       },
@@ -440,8 +440,25 @@ async function handle(req, res) {
   if (url.pathname === '/stream') {
     const target = (url.searchParams.get('u') ?? '').trim();
     const referer = (url.searchParams.get('r') ?? '').trim();
+    const userAgent = (url.searchParams.get('ua') ?? '').trim();
     if (!target) return json(res, { error: 'u is required' }, 400);
-    return proxyStream(req, res, target, referer);
+    return proxyStream(req, res, target, referer, userAgent);
+  }
+
+  /*
+   * A live channel (iptv-org), proxied.
+   *
+   * Unlike a film, a channel's stream can be on any host — the list is
+   * thousands of broadcasters — and it carries its own referrer and user-agent
+   * that the broadcaster demands. Both are forwarded here; the host is not
+   * restricted because there is no fixed list to restrict it to.
+   */
+  if (url.pathname === '/live') {
+    const target = (url.searchParams.get('u') ?? '').trim();
+    const referer = (url.searchParams.get('r') ?? '').trim();
+    const userAgent = (url.searchParams.get('ua') ?? '').trim();
+    if (!target) return json(res, { error: 'u is required' }, 400);
+    return proxyStream(req, res, target, referer, userAgent, true);
   }
 
   const tmdbId = (url.searchParams.get('tmdb_id') ?? '').trim();

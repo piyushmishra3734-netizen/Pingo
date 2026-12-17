@@ -333,10 +333,15 @@ public class MovieBoxProxyPlugin extends Plugin {
                 String u = query.get("u") == null ? "" : query.get("u");
                 boolean once = "1".equals(query.get("direct")) && straight.add(u);
                 try {
-                    proxyStream(out, query.get("u"), query.get("r"), headers.get("range"));
+                    proxyStream(out, query.get("u"), query.get("r"), headers.get("range"), query.get("ua"), false);
                 } finally {
                     if (once) straight.remove(u);
                 }
+                return;
+            }
+            if ("/live".equals(path)) {
+                // A live channel (iptv-org): any host, with its own referrer and user-agent.
+                proxyStream(out, query.get("u"), query.get("r"), headers.get("range"), query.get("ua"), true);
                 return;
             }
             resolve(out, query);
@@ -485,8 +490,8 @@ public class MovieBoxProxyPlugin extends Plugin {
         film = null;
     }
 
-    private void proxyStream(OutputStream out, String target, String referer, String range) throws IOException {
-        if (target == null || !target.matches("^https://[a-z0-9.-]+\\.(hakunaymatata\\.com|aoneroom\\.com|moviebox\\.ph|mzfi\\.me)/.*")) {
+    private void proxyStream(OutputStream out, String target, String referer, String range, String userAgent, boolean allowAnyHost) throws IOException {
+        if (target == null || (!allowAnyHost && !target.matches("^https://[a-z0-9.-]+\\.(hakunaymatata\\.com|aoneroom\\.com|moviebox\\.ph|mzfi\\.me)/.*"))) {
             writeJson(out, 403, "{\"error\":\"host not allowed\"}");
             return;
         }
@@ -499,7 +504,7 @@ public class MovieBoxProxyPlugin extends Plugin {
 
         Request.Builder builder = new Request.Builder()
                 .url(target)
-                .header("User-Agent", UA);
+                .header("User-Agent", userAgent != null && !userAgent.isEmpty() ? userAgent : UA);
         if (referer != null && !referer.isEmpty()) builder.header("Referer", referer);
         if (range != null && !range.isEmpty()) builder.header("Range", range);
 

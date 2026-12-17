@@ -3,8 +3,15 @@ import './tv-motion.css';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Bookmark, Download, History, Loader2, MessageCircle, Search, Trash2, X } from 'lucide-react';
 import { Toggle, cn } from '@pingo/ui';
-import type { TmdbMedia, TvTab } from './types.js';
+import type { NewsChannel, SportsEvent, TmdbMedia, TvTab } from './types.js';
 import { TAB_PATH, parseTvPath, titlePath, trailerPath, useRouteMedia, watchPath, type TvNavState } from './routes.js';
+import { fetchNewsChannels, liveProxyUrl } from './api/iptv.js';
+import { fetchSportsEvents } from './api/sports.js';
+import { resolveSportsStream } from './api/sports-stream.js';
+import { TvNewsCard } from './components/TvNewsCard.js';
+import { TvSportsCard } from './components/TvSportsCard.js';
+import { TvLivePlayer } from './components/TvLivePlayer.js';
+import { TvLiveRail } from './components/TvLiveRail.js';
 import {
   fetchBollywoodClassics,
   fetchByGenre,
@@ -93,6 +100,62 @@ export function PingoTv() {
   useEffect(() => {
     void startNativeMovieBoxProxy();
   }, []);
+
+  /*
+   * Live news and sports.
+   *
+   * The news list is iptv-org's India + Hindi + news channels; the sports list
+   * is TheSportsDB's today and next fixtures. Both are fetched when the tab (or
+   * the home rows) needs them, and cached by their own modules.
+   */
+  const [newsChannels, setNewsChannels] = useState<NewsChannel[]>([]);
+  const [sportsEvents, setSportsEvents] = useState<SportsEvent[]>([]);
+  const [live, setLive] = useState<{ src: string; title: string; poster?: string | null } | null>(null);
+  const [liveMessage, setLiveMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (tab !== 'news' && tab !== 'home') return;
+    let alive = true;
+    void fetchNewsChannels()
+      .then((channels) => {
+        if (alive) setNewsChannels(channels);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [tab]);
+
+  useEffect(() => {
+    if (tab !== 'sports' && tab !== 'home') return;
+    let alive = true;
+    void fetchSportsEvents()
+      .then((events) => {
+        if (alive) setSportsEvents(events);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [tab]);
+
+  const playNews = (channel: NewsChannel) => {
+    const src = liveProxyUrl(channel);
+    if (!src) {
+      setLiveMessage('Live channels need the desktop or mobile app');
+      return;
+    }
+    setLive({ src, title: channel.name, poster: channel.logo });
+  };
+
+  const playSports = async (event: SportsEvent) => {
+    const stream = await resolveSportsStream(event);
+    if (!stream) {
+      setLiveMessage('No stream for this match yet');
+      return;
+    }
+    setLive({ src: stream, title: event.title, poster: event.thumb });
+  };
   useEffect(() => {
     if (route.kind !== 'watch' || !overlayMedia) {
       // The mini player may be the one saying it.
@@ -334,6 +397,8 @@ export function PingoTv() {
     { id: 'shows', label: 'Series' },
     { id: 'anime', label: 'Anime' },
     { id: 'kids', label: 'Kids' },
+    { id: 'news', label: 'News' },
+    { id: 'sports', label: 'Sports' },
   ];
 
   const state = (m: TmdbMedia): { state: TvNavState } => ({ state: { media: m, tab } });
@@ -517,6 +582,24 @@ export function PingoTv() {
                         />
                       )}
                       {homeRows()}
+                      {sportsEvents.length > 0 && (
+                        <TvLiveRail title="Live Sports" sub="Today's matches and what's next">
+                          {sportsEvents.slice(0, 12).map((event) => (
+                            <div key={event.id} className="w-[220px] shrink-0 snap-start md:w-[270px]">
+                              <TvSportsCard event={event} onSelect={playSports} />
+                            </div>
+                          ))}
+                        </TvLiveRail>
+                      )}
+                      {newsChannels.length > 0 && (
+                        <TvLiveRail title="Live News" sub="India · Hindi">
+                          {newsChannels.slice(0, 12).map((channel) => (
+                            <div key={channel.id} className="w-[180px] shrink-0 snap-start md:w-[220px]">
+                              <TvNewsCard channel={channel} onSelect={playNews} />
+                            </div>
+                          ))}
+                        </TvLiveRail>
+                      )}
                     </div>
                   </div>
                 </>
@@ -575,6 +658,30 @@ export function PingoTv() {
                     {rail('Kids Shows', kidsShows, { landscape: true })}
                   </div>
                 </>
+              )}
+
+              {tab === 'news' && (
+                <div className="pt-24 md:pt-20">
+                  <TvLiveRail title="Live News" sub="India · Hindi">
+                    {newsChannels.map((channel) => (
+                      <div key={channel.id} className="w-[180px] shrink-0 snap-start md:w-[220px]">
+                        <TvNewsCard channel={channel} onSelect={playNews} />
+                      </div>
+                    ))}
+                  </TvLiveRail>
+                </div>
+              )}
+
+              {tab === 'sports' && (
+                <div className="pt-24 md:pt-20">
+                  <TvLiveRail title="Live Sports" sub="Today's matches and what's next">
+                    {sportsEvents.map((event) => (
+                      <div key={event.id} className="w-[220px] shrink-0 snap-start md:w-[270px]">
+                        <TvSportsCard event={event} onSelect={playSports} />
+                      </div>
+                    ))}
+                  </TvLiveRail>
+                </div>
               )}
 
               {tab === 'search' && (
@@ -712,6 +819,16 @@ export function PingoTv() {
         <Suspense fallback={<div className="fixed inset-0 z-[220] flex items-center justify-center bg-black/80"><TvLogo className="animate-pulse" /></div>}>
           <TvTrailerPlayer media={overlayMedia} onClose={goBack} />
         </Suspense>
+      )}
+
+      {live && (
+        <TvLivePlayer src={live.src} title={live.title} poster={live.poster} onClose={() => setLive(null)} />
+      )}
+
+      {liveMessage && (
+        <div className="fixed bottom-6 left-1/2 z-[240] -translate-x-1/2 rounded-full bg-black/80 px-4 py-2 text-sm text-white">
+          {liveMessage}
+        </div>
       )}
 
       {route.kind !== 'watch' && <TvChatDrawer variant="browse" open={chatOpen} onClose={() => setChatOpen(false)} {...(alongId ? { alongId } : {})} />}

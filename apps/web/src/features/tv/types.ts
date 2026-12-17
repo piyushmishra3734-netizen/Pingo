@@ -118,7 +118,51 @@ export interface WatchlistItem {
   created_at?: string;
 }
 
-export type TvTab = 'home' | 'movies' | 'shows' | 'anime' | 'kids' | 'search' | 'watchlist';
+export type TvTab = 'home' | 'movies' | 'shows' | 'anime' | 'kids' | 'news' | 'sports' | 'search' | 'watchlist';
+
+/**
+ * A live news channel from iptv-org.
+ *
+ * `logo` is the channel's own logo, used as the card poster. `stream` is the
+ * HLS URL; `referrer` and `userAgent` are the headers the stream needs, which
+ * the local proxy forwards.
+ */
+export interface NewsChannel {
+  id: string;
+  name: string;
+  logo: string | null;
+  stream: string;
+  referrer: string | null;
+  userAgent: string | null;
+  categories: string[];
+  country: string;
+  language: string | null;
+  /** The channel's EPG id, when a guide names it. */
+  epgId?: string;
+}
+
+/**
+ * A live or upcoming sports event from TheSportsDB.
+ *
+ * `start` is the UTC timestamp; the card is active from 15 minutes before it.
+ */
+export interface SportsEvent {
+  id: string;
+  title: string;
+  sport: string;
+  league: string;
+  leagueBadge: string | null;
+  homeTeam: string;
+  awayTeam: string;
+  homeBadge: string | null;
+  awayBadge: string | null;
+  thumb: string | null;
+  start: string;
+  status: string;
+  venue: string | null;
+  /** The stream URL, when a resolver found one. */
+  stream?: string;
+}
 
 export interface TmdbEpisode {
   id: number;

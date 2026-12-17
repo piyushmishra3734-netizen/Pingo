@@ -1,0 +1,53 @@
+import React, { useRef } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+
+interface TvLiveRailProps {
+  title: string;
+  sub?: string;
+  children: React.ReactNode;
+}
+
+/** A horizontal rail for live cards (news channels, sports events). */
+export function TvLiveRail({ title, sub, children }: TvLiveRailProps) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const scroll = (dir: -1 | 1) => {
+    const el = scrollRef.current;
+    if (el) el.scrollBy({ left: dir * el.clientWidth * 0.85, behavior: 'smooth' });
+  };
+
+  return (
+    <section aria-label={title} className="tvm-rail group/rail relative mt-7 first:mt-0">
+      <div className="mb-2 flex items-end justify-between gap-3 px-4 md:px-10">
+        <div className="min-w-0">
+          <h2 className="truncate text-[17px] font-semibold tracking-tight text-white/95 md:text-[22px]">{title}</h2>
+          {sub && <p className="mt-0.5 truncate text-xs text-text-secondary">{sub}</p>}
+        </div>
+        <div className="hidden shrink-0 items-center gap-1.5 opacity-0 transition-opacity group-hover/rail:opacity-100 md:flex">
+          <button
+            type="button"
+            aria-label="Scroll left"
+            onClick={() => scroll(-1)}
+            className="grid size-8 place-items-center rounded-full bg-white/10 text-ink transition hover:bg-white/20 active:scale-95"
+          >
+            <ChevronLeft className="size-4" />
+          </button>
+          <button
+            type="button"
+            aria-label="Scroll right"
+            onClick={() => scroll(1)}
+            className="grid size-8 place-items-center rounded-full bg-white/10 text-ink transition hover:bg-white/20 active:scale-95"
+          >
+            <ChevronRight className="size-4" />
+          </button>
+        </div>
+      </div>
+
+      <div
+        ref={scrollRef}
+        className="flex snap-x snap-proximity gap-2.5 overflow-x-auto scroll-px-4 px-4 pb-3 pt-1.5 md:gap-3.5 md:scroll-px-10 md:px-10 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {children}
+      </div>
+    </section>
+  );
+}
