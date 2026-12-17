@@ -142,8 +142,11 @@ const config: CapacitorConfig = {
      * usually a handful of chunks. See workers/download and
      * scripts/release-ota.mjs.
      *
-     * - Downloaded in the background, applied the next time the app goes to
-     *   the background (`atBackground`), so nothing reloads under anybody.
+     * - Cold start (`onLaunch`): the splash waits while a new build is fetched
+     *   and applied, so PINGO opens on the newest version with no card. Capped
+     *   at 4 s (`autoSplashscreenTimeout`); past that the app opens and the
+     *   update lands next time. After launch it falls back to `atBackground`,
+     *   so nothing reloads under anybody mid-use.
      * - The app confirms each new bundle with `notifyAppReady()` (ota.ts);
      *   one that does not start within 10 s is rolled back by itself.
      * - A new APK (native code changed) clears downloaded bundles
@@ -152,7 +155,9 @@ const config: CapacitorConfig = {
      * - No stats are sent anywhere (`statsUrl: ''`).
      */
     CapacitorUpdater: {
-      autoUpdate: 'atBackground',
+      autoUpdate: 'onLaunch',
+      autoSplashscreen: true,
+      autoSplashscreenTimeout: 4000,
       updateUrl: 'https://download.pingochat.xyz/ota/updates',
       statsUrl: '',
       channelUrl: '',
