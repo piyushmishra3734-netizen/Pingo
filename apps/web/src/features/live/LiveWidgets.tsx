@@ -1088,7 +1088,7 @@ export function LiveFilesButton({ count, onOpen }: { count: number; onOpen: () =
  * hrefs, and leaves emails and lookalikes as text. Links open in a new tab and
  * take taps even where the comment flow ignores them.
  */
-function LinkedText({ text }: { text: string }) {
+export function LinkedText({ text }: { text: string }) {
   const parts = linkify(text);
   if (!parts.some((part) => part.kind === 'link')) return <>{text}</>;
   return (

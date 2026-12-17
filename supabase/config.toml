@@ -138,6 +138,9 @@ verify_jwt = false
 [functions.live-token]
 verify_jwt = false
 
+[functions.meeting-token]
+verify_jwt = false
+
 # Called by Supabase Auth, which has no user session to verify - the same shape
 # as push-send. What replaces the JWT is a Standard Webhooks signature over the
 # raw body, checked before the payload is parsed, and without it the endpoint is

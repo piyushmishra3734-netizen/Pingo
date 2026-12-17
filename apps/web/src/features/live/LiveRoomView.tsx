@@ -10,7 +10,7 @@
  */
 
 import { Avatar, cn } from '@pingo/ui';
-import { MicOff, X } from 'lucide-react';
+import { Hand, MicOff, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { RemoteVideo } from './LiveWidgets.js';
@@ -27,6 +27,8 @@ export interface LiveTile {
   /** One quiet line under the still face. */
   note?: string;
   muted?: boolean;
+  /** A raised hand, shown on the tile. */
+  hand?: boolean;
   /** Host only: take this person off the stage. */
   onRemove?: () => void;
 }
@@ -63,6 +65,11 @@ function Tile({ tile, speaking, small, label }: { tile: LiveTile; speaking: bool
           {!small && tile.note && <p className="text-[13px] text-white/55">{tile.note}</p>}
         </div>
       )}
+      {tile.hand && (
+        <span className="absolute top-2.5 left-2.5 grid size-8 place-items-center rounded-full bg-white text-black" aria-label="Hand raised">
+          <Hand size={16} strokeWidth={2} />
+        </span>
+      )}
       {label && (
         <span className="absolute bottom-2.5 left-3 flex max-w-[80%] items-center gap-1.5 truncate text-[13px] font-semibold text-white [text-shadow:0_1px_6px_rgba(0,0,0,0.6)]">
           {tile.muted && <MicOff size={13} strokeWidth={2} aria-label="Muted" />}
@@ -97,7 +104,10 @@ export function LiveRoomView({
   swapped = false,
   onSwap,
   waiting,
+  bottomInset = 'pb-[calc(max(1rem,env(safe-area-inset-bottom))+4rem)]',
 }: {
+  /** Room kept under the grid for the controls (a meeting's bar is taller). */
+  bottomInset?: string;
   tiles: LiveTile[];
   screen?: MediaStream | undefined;
   /** Whose screen it is, for its label. */
@@ -119,20 +129,38 @@ export function LiveRoomView({
    * More than one face: the grid sits between the top bar and the comment box,
    * so nobody's name (or the host's remove button) ends up under the controls.
    */
+  /*
+   * Rows and columns from the count: a phone keeps two columns, a wide screen
+   * grows to three. More than fit become a "+N" tile, the way meeting apps do.
+   */
+  const fit = wide ? 9 : 8;
+  const overflow = tiles.length > fit ? tiles.length - (fit - 1) : 0;
+  const shown = overflow ? tiles.slice(0, fit - 1) : tiles;
+  const count = shown.length + (overflow ? 1 : 0);
+  const cols = count <= 1 ? 1 : count === 2 ? (wide ? 2 : 1) : wide ? (count <= 4 ? 2 : 3) : 2;
+  const rows = Math.ceil(count / cols);
   const grid = (
     <div
-      className={cn(
-        'grid size-full gap-[2px] bg-black',
-        many && 'pt-[calc(max(0.875rem,env(safe-area-inset-top))+3.25rem)] pb-[calc(max(1rem,env(safe-area-inset-bottom))+4rem)]',
-        tiles.length === 2 && (wide ? 'grid-cols-2' : 'grid-rows-2'),
-        tiles.length >= 3 && 'grid-cols-2 grid-rows-2',
-      )}
+      className={cn('grid size-full gap-[2px] bg-black', many && 'pt-[calc(max(0.875rem,env(safe-area-inset-top))+3.25rem)]', many && bottomInset)}
+      style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }}
     >
-      {tiles.map((tile, index) => (
-        <div key={tile.id} className={cn('relative min-h-0 min-w-0', tiles.length === 3 && index === 0 && !wide && 'col-span-2')}>
+      {shown.map((tile, index) => (
+        <div key={tile.id} className={cn('relative min-h-0 min-w-0', count === 3 && index === 0 && !wide && 'col-span-2')}>
           <Tile tile={tile} speaking={many && talking.has(tile.id)} label={many} />
         </div>
       ))}
+      {overflow > 0 && (
+        <div className="relative flex min-h-0 min-w-0 items-center justify-center bg-neutral-950">
+          <div className="flex -space-x-2">
+            {tiles.slice(fit - 1, fit + 2).map((tile) => (
+              <Avatar key={tile.id} name={tile.name} id={tile.id} {...(tile.avatarUrl ? { src: tile.avatarUrl } : {})} size="md" />
+            ))}
+          </div>
+          <span className="absolute bottom-2.5 left-3 text-[13px] font-semibold text-white">{overflow} more</span>
+          {/* Their voices still play. */}
+          <div className="invisible absolute size-0 overflow-hidden">{tiles.slice(fit - 1).map((tile) => <div key={tile.id}>{tile.node}</div>)}</div>
+        </div>
+      )}
     </div>
   );
 
@@ -157,15 +185,25 @@ export function LiveRoomView({
         ) : (
           <>
             <RemoteVideo stream={screen} label={`${screenOwner ?? 'Host'}'s screen`} fit="contain" />
-            <div className={cn('absolute right-4 z-[5] flex flex-col gap-2 transition-[top] duration-300', cornerTop)}>
-              {tiles.slice(0, 4).map((tile) => (
+            {/* The faces: a column on a wide screen, a strip along the top on a phone so the screen stays clear. */}
+            <div
+              className={cn(
+                'absolute z-[5] flex gap-2 transition-[top] duration-300',
+                wide ? 'right-4 flex-col' : 'scrollbar-none inset-x-4 justify-end overflow-x-auto',
+                cornerTop,
+              )}
+            >
+              {tiles.slice(0, wide ? 4 : 6).map((tile) => (
                 <button
                   key={tile.id}
                   type="button"
                   aria-label={`Show ${tile.name} big`}
                   onClick={onSwap}
                   onPointerDown={(event) => event.stopPropagation()}
-                  className="relative aspect-[3/4] w-[84px] overflow-hidden rounded-xl shadow-[0_8px_24px_rgba(0,0,0,0.45)] ring-1 ring-white/10 sm:w-[120px]"
+                  className={cn(
+                    'relative shrink-0 overflow-hidden rounded-xl shadow-[0_8px_24px_rgba(0,0,0,0.45)] ring-1 ring-white/10',
+                    wide ? 'aspect-[3/4] w-[84px] sm:w-[120px]' : 'aspect-[3/4] w-[64px]',
+                  )}
                 >
                   <Tile tile={tile} speaking={talking.has(tile.id)} small />
                 </button>

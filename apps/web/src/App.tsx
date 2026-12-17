@@ -138,6 +138,8 @@ const WrappedScreen = lazyScreen(() => import('./features/wrapped/WrappedScreen.
 const LiveHostScreen = lazyScreen(() => import('./features/live/LiveHostScreen.js'), 'LiveHostScreen');
 const LiveGuestScreen = lazyScreen(() => import('./features/live/LiveGuestScreen.js'), 'LiveGuestScreen');
 const LiveViewerScreen = lazyScreen(() => import('./features/live/LiveViewerScreen.js'), 'LiveViewerScreen');
+const MeetNewScreen = lazyScreen(() => import('./features/meet/MeetNewScreen.js'), 'MeetNewScreen');
+const MeetScreen = lazyScreen(() => import('./features/meet/MeetScreen.js'), 'MeetScreen');
 const NameScreen = lazyScreen(() => import('./screens/setup/NameScreen.js'), 'NameScreen');
 const PermissionsScreen = lazyScreen(() => import('./screens/setup/PermissionsScreen.js'), 'PermissionsScreen');
 const PhotoScreen = lazyScreen(() => import('./screens/setup/PhotoScreen.js'), 'PhotoScreen');
@@ -547,6 +549,9 @@ export function App() {
                 <Route path="/live/host/:liveId" element={<LiveHostScreen />} />
                 <Route path="/live/guest/:liveId" element={<LiveGuestScreen />} />
                 <Route path="/live/:liveId" element={<LiveViewerScreen />} />
+                {/* Meetings: `new` before the code, so it is never read as one. */}
+                <Route path="/meet/new" element={<MeetNewScreen />} />
+                <Route path="/meet/:code" element={<MeetScreen />} />
                 <Route element={<AppShell />}>
                   <Route path="/chats" element={<ChatsScreen />} />
                   {/* A shared playlist, album or artist: PINGO Music, open on it. */}

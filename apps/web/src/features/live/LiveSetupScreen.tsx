@@ -140,6 +140,14 @@ export function LiveSetupScreen() {
           >
             <X size={20} strokeWidth={1.75} />
           </button>
+          {/* Two ways to go on air: a live for friends, or a meeting anyone with the link joins. */}
+          <div className="flex rounded-full bg-black/35 p-1 text-[13px] font-semibold">
+            <span className="flex h-8 items-center rounded-full bg-white px-4 text-black">Live</span>
+            <button type="button" onClick={() => navigate('/meet/new', { replace: true })} className="focus-ring h-8 rounded-full px-4 text-white/75">
+              Meeting
+            </button>
+          </div>
+          {preview.status !== 'ready' && <span className="size-10" aria-hidden />}
           {preview.status === 'ready' && (
             <button
               type="button"
