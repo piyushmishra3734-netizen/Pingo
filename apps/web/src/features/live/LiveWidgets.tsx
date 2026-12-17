@@ -14,7 +14,7 @@
 
 import { formatFileSize, linkify } from '@pingo/core';
 import { Avatar, cn } from '@pingo/ui';
-import { ArrowUp, Download, Eye, FileText, Film, Heart, Image as ImageIcon, LoaderCircle, MicOff, Music, Paperclip, Pin, VolumeX, WifiOff, X } from 'lucide-react';
+import { ArrowUp, Download, Mic, SignalLow, Eye, FileText, Film, Heart, Image as ImageIcon, LoaderCircle, MicOff, Music, Paperclip, Pin, VolumeX, WifiOff, X } from 'lucide-react';
 
 import { r2Sign } from '../../lib/r2-media.js';
 import { useEffect, useRef, useState } from 'react';
@@ -1102,5 +1102,144 @@ function LinkedText({ text }: { text: string }) {
         ),
       )}
     </>
+  );
+}
+
+/**
+ * How loud the microphone is right now, 0 to 1.
+ *
+ * Measured from a copy of the track, so it still hears you while you are
+ * muted: that is exactly when "you're muted" has to be said.
+ */
+export function useMicLevel(stream: MediaStream | undefined): number {
+  const [level, setLevel] = useState(0);
+  useEffect(() => {
+    const source = stream?.getAudioTracks()[0];
+    if (!source || typeof AudioContext === 'undefined') return;
+    const copy = source.clone();
+    copy.enabled = true;
+    const context = new AudioContext();
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 512;
+    context.createMediaStreamSource(new MediaStream([copy])).connect(analyser);
+    const samples = new Uint8Array(analyser.fftSize);
+    // A suspended context (no tap yet on some phones) wakes on the next touch.
+    const wake = () => void context.resume().catch(() => undefined);
+    wake();
+    window.addEventListener('pointerdown', wake);
+    let smooth = 0;
+    const tick = window.setInterval(() => {
+      analyser.getByteTimeDomainData(samples);
+      let sum = 0;
+      for (const sample of samples) sum += ((sample - 128) / 128) ** 2;
+      const rms = Math.sqrt(sum / samples.length);
+      smooth = Math.max(Math.min(1, rms * 5), smooth * 0.75);
+      setLevel(Math.round(smooth * 20) / 20);
+    }, 90);
+    return () => {
+      window.clearInterval(tick);
+      window.removeEventListener('pointerdown', wake);
+      copy.stop();
+      void context.close().catch(() => undefined);
+    };
+  }, [stream]);
+  return level;
+}
+
+/**
+ * The mic button that answers "can they hear me?".
+ *
+ * A ring fills with your voice while it is on. Muted and talking for a beat,
+ * a line says so, with the way out right on it.
+ */
+export function LiveMicButton({ stream, on, onToggle }: { stream: MediaStream | undefined; on: boolean; onToggle: (on: boolean) => void }) {
+  const level = useMicLevel(stream);
+  const [nudge, setNudge] = useState(false);
+  const levelRef = useRef(level);
+  levelRef.current = level;
+
+  // Muted and still talking: about two thirds of a second of voice says so.
+  useEffect(() => {
+    if (on) {
+      setNudge(false);
+      return;
+    }
+    let voiced = 0;
+    const timer = window.setInterval(() => {
+      voiced = levelRef.current > 0.25 ? voiced + 150 : Math.max(0, voiced - 150);
+      if (voiced >= 600) {
+        voiced = 0;
+        setNudge(true);
+      }
+    }, 150);
+    return () => window.clearInterval(timer);
+  }, [on]);
+
+  useEffect(() => {
+    if (!nudge) return;
+    const timer = window.setTimeout(() => setNudge(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [nudge]);
+
+  return (
+    <>
+      <LiveIconButton
+        label={on ? 'Mute microphone' : 'Unmute microphone'}
+        onClick={() => onToggle(!on)}
+        className={cn(!on && 'bg-white text-black hover:bg-white')}
+      >
+        {on && (
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-0 rounded-full ring-2 ring-online transition-opacity duration-100"
+            style={{ opacity: Math.min(1, level * 1.6) }}
+          />
+        )}
+        {on ? <Mic size={19} strokeWidth={1.75} /> : <MicOff size={19} strokeWidth={1.75} />}
+      </LiveIconButton>
+      {nudge && (
+        <div className="pointer-events-none fixed inset-x-0 top-[calc(max(0.875rem,env(safe-area-inset-top))+3.5rem)] z-30 flex justify-center px-4">
+          <button
+            type="button"
+            onClick={() => onToggle(true)}
+            onPointerDown={(event) => event.stopPropagation()}
+            className="live-pop pointer-events-auto flex items-center gap-2 rounded-full bg-white py-2 pr-2 pl-4 text-[14px] font-medium text-black shadow-[0_8px_24px_rgba(0,0,0,0.35)]"
+            style={{ animation: 'live-pop 200ms ease-out' }}
+          >
+            <MicOff size={16} strokeWidth={2} aria-hidden />
+            You're muted
+            <span className="rounded-full bg-black px-3 py-1 text-[13px] font-semibold text-white">Unmute</span>
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** This device's own link is poor: why the picture may stutter, said once. */
+export function LiveWeakConnection({ host }: { host?: boolean }) {
+  return (
+    <div role="status" className="pointer-events-none absolute inset-x-0 top-[calc(max(0.875rem,env(safe-area-inset-top))+3.5rem)] z-20 flex justify-center px-4">
+      <span className="live-pop flex items-center gap-2 rounded-full bg-black/60 px-3.5 py-1.5 text-[13px] font-medium text-white" style={{ animation: 'live-pop 200ms ease-out' }}>
+        <SignalLow size={15} strokeWidth={2} aria-hidden />
+        {host ? 'Weak connection. Viewers may see you stutter.' : 'Weak connection'}
+      </span>
+    </div>
+  );
+}
+
+/** Before going live: five bars that move with your voice. "Can they hear me?" answered first. */
+export function LiveMicMeter({ stream }: { stream: MediaStream | undefined }) {
+  const level = useMicLevel(stream);
+  if (!stream?.getAudioTracks().length) return null;
+  return (
+    <span className="inline-flex items-center gap-2 text-[13px] text-white/60" aria-label={level > 0.1 ? 'Microphone is picking you up' : 'Microphone is on'}>
+      <Mic size={14} strokeWidth={2} aria-hidden />
+      <span className="flex h-3.5 items-end gap-[3px]" aria-hidden>
+        {[0.08, 0.2, 0.35, 0.5, 0.7].map((step) => (
+          <span key={step} className={cn('w-[3px] rounded-full transition-colors duration-100', level >= step ? 'bg-online' : 'bg-white/25')} style={{ height: `${30 + step * 100}%` }} />
+        ))}
+      </span>
+    </span>
   );
 }

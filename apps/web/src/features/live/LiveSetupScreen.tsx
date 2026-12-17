@@ -15,7 +15,7 @@ import { useNavigate } from 'react-router-dom';
 
 import { getSupabaseClient } from '../../lib/supabase/client.js';
 import { useLive } from './LiveContext.js';
-import { LocalVideo, buzz } from './LiveWidgets.js';
+import { LiveMicMeter, LocalVideo, buzz } from './LiveWidgets.js';
 import { useLivePreview } from './useLivePreview.js';
 
 export function LiveSetupScreen() {
@@ -173,8 +173,10 @@ export function LiveSetupScreen() {
           aria-label="Live title"
           className="w-full bg-transparent text-center text-[20px] font-semibold text-white outline-none placeholder:text-white/45"
         />
-        <p className="mt-2 text-center text-[13px] text-white/55">
-          {notifyCount ? `${notifyCount} ${notifyCount === 1 ? 'friend' : 'friends'} will be notified` : 'Your friends will be notified'}
+        <p className="mt-2 flex items-center justify-center gap-3 text-center text-[13px] text-white/55">
+          <span>{notifyCount ? `${notifyCount} ${notifyCount === 1 ? 'friend' : 'friends'} will be notified` : 'Your friends will be notified'}</span>
+          {preview.stream && <span className="h-3 w-px bg-white/20" aria-hidden />}
+          <LiveMicMeter stream={preview.stream} />
         </p>
         <button
           type="button"

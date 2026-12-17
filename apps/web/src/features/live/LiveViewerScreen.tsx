@@ -9,7 +9,7 @@
  */
 
 import { Avatar, PingoDot, cn } from '@pingo/ui';
-import { Check, Hand, Maximize, Minimize, Send, UserPlus, X } from 'lucide-react';
+import { Check, Hand, Maximize, Minimize, PictureInPicture2, Send, UserPlus, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useProfile, type FollowState } from '@pingo/core';
@@ -29,6 +29,7 @@ import {
   LiveIconButton,
   LiveReconnecting,
   LiveStage,
+  LiveWeakConnection,
   RemoteVideo,
   buzz,
   readBumpStreak,
@@ -71,6 +72,7 @@ export function LiveViewerScreen() {
   const roomRef = useRef<LiveViewerRoom | undefined>(undefined);
   const [feed, setFeed] = useState<LiveViewerFeed>(EMPTY_FEED);
   const [reconnecting, setReconnecting] = useState(false);
+  const [weak, setWeak] = useState(false);
   /** Bumped to join the room again after LiveKit gave up on a reconnect. */
   const [rejoin, setRejoin] = useState(0);
   /** Face big and screen in the corner, by the viewer's choice. */
@@ -157,6 +159,9 @@ export function LiveViewerScreen() {
           },
           onConnection: (state) => {
             if (mounted.current) setReconnecting(state === 'reconnecting');
+          },
+          onQuality: (isWeak) => {
+            if (mounted.current) setWeak(isWeak);
           },
         });
         if (cancelled) {
@@ -281,6 +286,25 @@ export function LiveViewerScreen() {
   };
   const canFullscreen = typeof document !== 'undefined' && Boolean(document.fullscreenEnabled);
 
+  /*
+   * Picture in picture: keep watching in a small window over other apps or
+   * tabs. The big picture goes: the screen when one is shared, else the face.
+   */
+  const canPip = typeof document !== 'undefined' && Boolean(document.pictureInPictureEnabled) && !matchMedia('(pointer: coarse)').matches && Boolean(feed.camera || feed.screen);
+  const togglePip = async () => {
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+        return;
+      }
+      const label = feed.screen && !swapped ? `${live?.hostName}'s screen` : `${live?.hostName}'s camera`;
+      const video = [...(rootRef.current?.querySelectorAll('video') ?? [])].find((element) => element.getAttribute('aria-label') === label);
+      await video?.requestPictureInPicture();
+    } catch {
+      // Refused (no video frame yet, or the browser said no): nothing changes.
+    }
+  };
+
   // ---- states ---------------------------------------------------------------
   if (loading) {
     return (
@@ -368,7 +392,7 @@ export function LiveViewerScreen() {
       )}
 
       <LiveHearts hearts={hearts} />
-      {reconnecting && <LiveReconnecting />}
+      {reconnecting ? <LiveReconnecting /> : weak && joined && <LiveWeakConnection />}
 
       {/* A wave landing: the host noticed you, personally. */}
       {wave && (
@@ -404,6 +428,11 @@ export function LiveViewerScreen() {
           />
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {canPip && (
+            <LiveIconButton label="Picture in picture" onClick={() => void togglePip()}>
+              <PictureInPicture2 size={18} strokeWidth={1.75} />
+            </LiveIconButton>
+          )}
           {canFullscreen && (
             <LiveIconButton label={fullscreen ? 'Exit full screen' : 'Full screen'} onClick={() => void toggleFullscreen()}>
               {fullscreen ? <Minimize size={18} strokeWidth={1.75} /> : <Maximize size={18} strokeWidth={1.75} />}

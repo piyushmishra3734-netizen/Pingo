@@ -10,7 +10,7 @@
  * startup path - same reason the call room is.
  */
 
-import { Room, RoomEvent, Track, type RemoteTrack } from 'livekit-client';
+import { ConnectionQuality, Room, RoomEvent, Track, type Participant, type RemoteTrack } from 'livekit-client';
 
 export interface LiveGrant {
   url: string;
@@ -42,6 +42,24 @@ export interface LiveRoomEvents {
   onScreen?: (stream: MediaStream | undefined) => void;
   /** The network dropped and LiveKit is trying again, or it got back. */
   onConnection?: (state: 'connected' | 'reconnecting') => void;
+  /** This device's own link got weak (or recovered). */
+  onQuality?: (weak: boolean) => void;
+}
+
+/** Says when this device's own connection turns poor, and when it recovers. */
+function bindQuality(room: Room, onQuality: ((weak: boolean) => void) | undefined): () => void {
+  if (!onQuality) return () => undefined;
+  let last: boolean | undefined;
+  const changed = (quality: ConnectionQuality, participant: Participant) => {
+    if (participant.identity !== room.localParticipant.identity) return;
+    const weak = quality === ConnectionQuality.Poor || quality === ConnectionQuality.Lost;
+    if (weak !== last) {
+      last = weak;
+      onQuality(weak);
+    }
+  };
+  room.on(RoomEvent.ConnectionQualityChanged, changed);
+  return () => room.off(RoomEvent.ConnectionQualityChanged, changed);
 }
 
 function bindConnection(room: Room, onConnection: ((state: 'connected' | 'reconnecting') => void) | undefined): () => void {
@@ -133,10 +151,12 @@ function bindCoStreams(
   room.on(RoomEvent.ParticipantDisconnected, onLeft);
   room.on(RoomEvent.Disconnected, onGone);
   const unbindConnection = bindConnection(room, events.onConnection);
+  const unbindQuality = bindQuality(room, events.onQuality);
 
   return {
     cleanup: () => {
       unbindConnection();
+      unbindQuality();
       room.off(RoomEvent.TrackSubscribed, onSubscribed);
       room.off(RoomEvent.TrackUnsubscribed, onUnsubscribed);
       room.off(RoomEvent.ParticipantDisconnected, onLeft);
@@ -317,6 +337,7 @@ export interface LiveViewerHandlers {
    */
   onConnected?: () => void;
   onConnection?: (state: 'connected' | 'reconnecting') => void;
+  onQuality?: (weak: boolean) => void;
 }
 
 /** Subscribes to the broadcast. Viewers publish nothing. */
@@ -384,6 +405,7 @@ export async function joinLiveAsViewer(grant: LiveGrant, handlers: LiveViewerHan
   });
   room.on(RoomEvent.Disconnected, handlers.onDisconnected);
   bindConnection(room, handlers.onConnection);
+  bindQuality(room, handlers.onQuality);
 
   await room.connect(grant.url, grant.token);
   handlers.onConnected?.();

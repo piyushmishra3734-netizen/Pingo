@@ -20,8 +20,6 @@ import {
   Link,
   MessageSquare,
   MessageSquareOff,
-  Mic,
-  MicOff,
   ScreenShare,
   ScreenShareOff,
   SwitchCamera,
@@ -47,7 +45,9 @@ import {
   LiveTimer,
   LiveMotion,
   LiveIconButton,
+  LiveMicButton,
   LiveReconnecting,
+  LiveWeakConnection,
   LiveStage,
   LiveTag,
   FanRow,
@@ -120,6 +120,7 @@ export function LiveHostScreen() {
   const [screenBusy, setScreenBusy] = useState(false);
   const [connected, setConnected] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
+  const [weak, setWeak] = useState(false);
   /** Bumped to go back on air after LiveKit gave up on a reconnect. */
   const [rejoin, setRejoin] = useState(0);
   const [showDevices, setShowDevices] = useState(false);
@@ -210,6 +211,9 @@ export function LiveHostScreen() {
           onConnection: (state) => {
             if (mounted.current) setReconnecting(state === 'reconnecting');
           },
+          onQuality: (isWeak) => {
+            if (mounted.current) setWeak(isWeak);
+          },
         });
         if (cancelled) {
           await joined.leave().catch(() => undefined);
@@ -287,6 +291,23 @@ export function LiveHostScreen() {
     buzz(10);
   };
   const desktop = typeof matchMedia === 'function' && !matchMedia('(pointer: coarse)').matches;
+
+  // Meet's own keys on a computer: Ctrl/Cmd+D for the mic, Ctrl/Cmd+E for the camera.
+  const toggles = useRef({ setMic, setCamera, micOn, cameraOn });
+  toggles.current = { setMic, setCamera, micOn, cameraOn };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      const key = event.key.toLowerCase();
+      if (key !== 'd' && key !== 'e') return;
+      event.preventDefault();
+      const t = toggles.current;
+      if (key === 'd') t.setMic(!t.micOn);
+      else t.setCamera(!t.cameraOn);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const cameras = preview.devices.filter((device) => device.kind === 'videoinput');
   const mics = preview.devices.filter((device) => device.kind === 'audioinput');
 
@@ -545,7 +566,7 @@ export function LiveHostScreen() {
       )}
 
       <LiveHearts hearts={hearts} />
-      {reconnecting && <LiveReconnecting />}
+      {reconnecting ? <LiveReconnecting /> : weak && connected && <LiveWeakConnection host />}
 
       {/* ---- top ------------------------------------------------------------ */}
       <div
@@ -600,9 +621,7 @@ export function LiveHostScreen() {
           </LiveIconButton>
         )}
         {preview.stream && (
-          <LiveIconButton label={micOn ? 'Mute microphone' : 'Unmute microphone'} onClick={() => setMic(!micOn)} className={cn(!micOn && 'bg-white text-black hover:bg-white')}>
-            {micOn ? <Mic size={19} strokeWidth={1.75} /> : <MicOff size={19} strokeWidth={1.75} />}
-          </LiveIconButton>
+          <LiveMicButton stream={preview.stream} on={micOn} onToggle={setMic} />
         )}
         {hasCamera && (
           <LiveIconButton label={cameraOn ? 'Turn camera off' : 'Turn camera on'} onClick={() => setCamera(!cameraOn)} className={cn(!cameraOn && 'bg-white text-black hover:bg-white')}>
