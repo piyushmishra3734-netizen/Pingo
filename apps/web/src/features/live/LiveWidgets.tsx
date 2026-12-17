@@ -13,7 +13,7 @@
  */
 
 import { Avatar, cn } from '@pingo/ui';
-import { ArrowUp, Eye, Heart, Pin, VolumeX, X } from 'lucide-react';
+import { ArrowUp, Eye, Heart, MicOff, Pin, VolumeX, WifiOff, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import type { LiveComment, LiveHeart, LivePresenceEvent } from './types.js';
@@ -102,9 +102,12 @@ export function LiveHostCluster({
   followLabel,
   onFollow,
   onViewers,
+  micOff,
 }: {
   /** Tapping the name and count opens who is watching. */
   onViewers?: () => void;
+  /** The host muted themselves: said once, quietly, next to the count. */
+  micOff?: boolean;
   hostName: string;
   hostId: string;
   hostAvatarUrl?: string;
@@ -129,6 +132,7 @@ export function LiveHostCluster({
           <LiveTag />
           <Eye size={13} strokeWidth={2} aria-hidden />
           {viewerCount}
+          {micOff && <MicOff size={13} strokeWidth={2} className="ml-1 text-white/70" aria-label="Muted" />}
         </span>
       </button>
       {followLabel && (
@@ -707,7 +711,9 @@ export function RemoteVideo({
     element.srcObject = stream;
     element.muted = false;
     setNeedsTap(false);
-    void element.play().catch(() => {
+    void element.play().catch((error: unknown) => {
+      // Interrupted by a newer stream, not refused: the next play() decides.
+      if (error instanceof DOMException && error.name === 'AbortError') return;
       element.muted = true;
       void element.play().catch(() => undefined);
       setNeedsTap(true);
@@ -797,7 +803,15 @@ export function LiveStage({
   waiting,
   chrome,
   note,
+  cameraOff = false,
+  swapped = false,
+  onSwap,
 }: {
+  /** The camera is switched off: show the still face, keep the voice. */
+  cameraOff?: boolean;
+  /** Face big, screen in the corner (a tap on the corner swaps them back). */
+  swapped?: boolean;
+  onSwap?: () => void;
   /** A remote camera + mic. */
   camera?: MediaStream | undefined;
   /** The host's own preview element, in place of `camera`. */
@@ -815,7 +829,7 @@ export function LiveStage({
   /** One quiet line under the still face. */
   note?: string;
 }) {
-  const hasVideo = cameraNode ? Boolean(cameraHasVideo) : Boolean(camera && camera.getVideoTracks().length > 0);
+  const hasVideo = !cameraOff && (cameraNode ? Boolean(cameraHasVideo) : Boolean(camera && camera.getVideoTracks().length > 0));
   const face = cameraNode ?? (camera ? <RemoteVideo stream={camera} label={`${name}'s camera`} compact={Boolean(screen)} /> : null);
 
   const still = (
@@ -837,18 +851,43 @@ export function LiveStage({
     <div className="absolute inset-0 bg-black">
       {screen ? (
         <>
-          <RemoteVideo stream={screen} label={`${name}'s screen`} fit="contain" />
-          {face && (
-            <div
-              className={cn(
-                'absolute right-4 z-[5] aspect-[3/4] w-[96px] overflow-hidden rounded-2xl bg-neutral-900 shadow-[0_8px_24px_rgba(0,0,0,0.45)] ring-1 ring-white/10 transition-[top] duration-300 sm:w-[132px]',
-                chrome ? 'top-[calc(max(0.875rem,env(safe-area-inset-top))+3.75rem)]' : 'top-[max(0.875rem,env(safe-area-inset-top))]',
-                !hasVideo && 'invisible',
-              )}
-            >
-              {face}
-            </div>
-          )}
+          {/* The big picture: the screen, unless the viewer swapped to the face. */}
+          <div className="absolute inset-0">
+            {swapped ? (
+              <>
+                {face && <div className={cn('absolute inset-0', !hasVideo && 'invisible')}>{face}</div>}
+                {!hasVideo && still}
+              </>
+            ) : (
+              <RemoteVideo stream={screen} label={`${name}'s screen`} fit="contain" />
+            )}
+          </div>
+          <button
+            type="button"
+            aria-label={swapped ? 'Show the screen big' : `Show ${name} big`}
+            onClick={onSwap}
+            onPointerDown={(event) => event.stopPropagation()}
+            disabled={!onSwap}
+            className={cn(
+              'absolute right-4 z-[5] aspect-[3/4] w-[96px] overflow-hidden rounded-2xl bg-neutral-900 shadow-[0_8px_24px_rgba(0,0,0,0.45)] ring-1 ring-white/10 transition-[top] duration-300 sm:w-[132px]',
+              swapped && 'aspect-video w-[150px] sm:w-[220px]',
+              chrome ? 'top-[calc(max(0.875rem,env(safe-area-inset-top))+3.75rem)]' : 'top-[max(0.875rem,env(safe-area-inset-top))]',
+              !swapped && !hasVideo && !face && 'invisible',
+            )}
+          >
+            {swapped ? (
+              <RemoteVideo stream={screen} label={`${name}'s screen`} fit="contain" compact />
+            ) : (
+              <>
+                {face && <div className={cn('absolute inset-0', !hasVideo && 'invisible')}>{face}</div>}
+                {!hasVideo && (
+                  <span className="absolute inset-0 grid place-items-center">
+                    <Avatar name={name} id={id} {...(avatarUrl ? { src: avatarUrl } : {})} size="md" />
+                  </span>
+                )}
+              </>
+            )}
+          </button>
         </>
       ) : (
         <>
@@ -885,5 +924,17 @@ export function LocalVideo({ stream, mirror, className }: { stream: MediaStream 
       autoPlay
       className={cn('absolute inset-0 size-full object-cover', mirror && '-scale-x-100', className)}
     />
+  );
+}
+
+/** The network dropped: one quiet line, gone when LiveKit gets back. */
+export function LiveReconnecting() {
+  return (
+    <div role="status" className="pointer-events-none absolute inset-x-0 top-[calc(max(0.875rem,env(safe-area-inset-top))+3.5rem)] z-20 flex justify-center">
+      <span className="live-pop flex items-center gap-2 rounded-full bg-black/60 px-3.5 py-1.5 text-[13px] font-medium text-white" style={{ animation: 'live-pop 200ms ease-out' }}>
+        <WifiOff size={14} strokeWidth={2} aria-hidden />
+        Reconnecting
+      </span>
+    </div>
   );
 }

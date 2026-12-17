@@ -9,7 +9,7 @@
  */
 
 import { Avatar, PingoDot, cn } from '@pingo/ui';
-import { Check, Hand, Send, UserPlus, X } from 'lucide-react';
+import { Check, Hand, Maximize, Minimize, Send, UserPlus, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useProfile, type FollowState } from '@pingo/core';
@@ -27,12 +27,16 @@ import {
   LiveGoal,
   LiveMotion,
   LiveIconButton,
+  LiveReconnecting,
   LiveStage,
+  RemoteVideo,
   buzz,
   readBumpStreak,
   useTapGestures,
 } from './LiveWidgets.js';
 import { fetchLiveGrant, useLiveSession, useMountedRef } from './useLiveSession.js';
+
+const EMPTY_FEED: LiveViewerFeed = { camera: undefined, guest: undefined, screen: undefined, cameraOff: false, micOff: false };
 
 export function LiveViewerScreen() {
   const { liveId } = useParams<{ liveId: string }>();
@@ -61,7 +65,14 @@ export function LiveViewerScreen() {
   const mounted = useMountedRef();
 
   const roomRef = useRef<LiveViewerRoom | undefined>(undefined);
-  const [feed, setFeed] = useState<LiveViewerFeed>({ camera: undefined, screen: undefined });
+  const [feed, setFeed] = useState<LiveViewerFeed>(EMPTY_FEED);
+  const [reconnecting, setReconnecting] = useState(false);
+  /** Bumped to join the room again after LiveKit gave up on a reconnect. */
+  const [rejoin, setRejoin] = useState(0);
+  /** Face big and screen in the corner, by the viewer's choice. */
+  const [swapped, setSwapped] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
   /** In the room. The picture may still be absent: a host on mic only is live too. */
   const [joined, setJoined] = useState(false);
   const [chrome, setChrome] = useState(true);
@@ -106,27 +117,44 @@ export function LiveViewerScreen() {
     if (!live || live.status !== 'live' || roomRef.current) return;
     let cancelled = false;
 
-    announceJoin();
+    if (rejoin === 0) announceJoin();
     (async () => {
       try {
         const grant = await fetchLiveGrant(live.id);
         const { joinLiveAsViewer } = await import('../../lib/livekit/live-room.js');
         if (cancelled) return;
-        const room = await joinLiveAsViewer(
-          grant,
-          (next) => {
+        // eslint-disable-next-line prefer-const
+        let room: LiveViewerRoom | undefined;
+        room = await joinLiveAsViewer(grant, {
+          hostId: live.hostId,
+          onFeed: (next) => {
             if (mounted.current) setFeed(next);
           },
-          () => {
-            if (mounted.current) setFeed({ camera: undefined, screen: undefined });
+          onHostLeft: () => {
+            if (mounted.current) setFeed(EMPTY_FEED);
           },
-          () => {
-            if (mounted.current) setJoined(false);
+          onDisconnected: () => {
+            /*
+             * LiveKit's own reconnect can fail after a network switch (wifi to
+             * mobile data). Not our leave: join again with a fresh pass.
+             */
+            if (!mounted.current || roomRef.current !== room) return;
+            roomRef.current = undefined;
+            setReconnecting(true);
+            window.setTimeout(() => {
+              if (mounted.current) setRejoin((count) => count + 1);
+            }, 1500);
           },
-          () => {
-            if (mounted.current) setJoined(true);
+          onConnected: () => {
+            if (mounted.current) {
+              setJoined(true);
+              setReconnecting(false);
+            }
           },
-        );
+          onConnection: (state) => {
+            if (mounted.current) setReconnecting(state === 'reconnecting');
+          },
+        });
         if (cancelled) {
           await room.leave().catch(() => undefined);
           return;
@@ -134,15 +162,23 @@ export function LiveViewerScreen() {
         roomRef.current = room;
       } catch {
         // No transport (or no grant): comments, hearts and presence still
-        // work - the picture waits for the broadcast instead of erroring.
-        if (mounted.current) setJoined(false);
+        // work. Try again in a while; the live may only just be starting.
+        if (mounted.current && !cancelled) {
+          setJoined(false);
+          // A few tries, not forever: each one asks the server for a pass.
+          if (rejoin < 5) {
+            window.setTimeout(() => {
+              if (mounted.current) setRejoin((count) => count + 1);
+            }, 5000);
+          }
+        }
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [live?.id, live?.status, announceJoin, mounted]);
+  }, [live?.id, live?.status, announceJoin, mounted, rejoin]);
 
   useEffect(() => {
     return () => {
@@ -209,7 +245,37 @@ export function LiveViewerScreen() {
     }, 1600);
   };
 
-  const leave = () => navigate('/chats');
+  const leave = () => {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    navigate('/chats');
+  };
+
+  // A shared screen ends: back to the screen-first layout for the next one.
+  useEffect(() => {
+    if (!feed.screen) setSwapped(false);
+  }, [feed.screen]);
+
+  useEffect(() => {
+    const sync = () => setFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, []);
+
+  /** Full screen; on a phone watching a shared screen, sideways too. */
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        return;
+      }
+      await (rootRef.current ?? document.documentElement).requestFullscreen();
+      const orientation = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+      if (feed.screen && matchMedia('(pointer: coarse)').matches) await orientation.lock?.('landscape').catch(() => undefined);
+    } catch {
+      // Not allowed here (some in-app browsers): the page stays as it is.
+    }
+  };
+  const canFullscreen = typeof document !== 'undefined' && Boolean(document.fullscreenEnabled);
 
   // ---- states ---------------------------------------------------------------
   if (loading) {
@@ -240,20 +306,65 @@ export function LiveViewerScreen() {
   const asked = mySeat?.status === 'requested';
 
   return (
-    <div ref={gestures} className="relative flex h-full touch-none flex-col overflow-hidden bg-black select-none">
+    <div
+      ref={(element) => {
+        gestures.current = element;
+        rootRef.current = element;
+      }}
+      className="relative flex h-full touch-none flex-col overflow-hidden bg-black select-none"
+    >
       <LiveMotion />
-      <LiveStage
-        camera={feed.camera}
-        screen={feed.screen}
-        name={live.hostName}
-        id={live.hostId}
-        {...(live.hostAvatarUrl ? { avatarUrl: live.hostAvatarUrl } : {})}
-        waiting={!joined}
-        chrome={chrome}
-        note="Camera is off"
+      {feed.guest && !feed.screen ? (
+        /* A guest on air: host above, guest below, the way the host sees it. */
+        <div className="absolute inset-0 flex flex-col bg-black">
+          <div className="relative h-1/2 overflow-hidden">
+            <LiveStage
+              camera={feed.camera}
+              screen={feed.screen}
+              cameraOff={feed.cameraOff && Boolean(feed.camera)}
+              swapped={swapped}
+              onSwap={() => setSwapped((value) => !value)}
+              name={live.hostName}
+              id={live.hostId}
+              {...(live.hostAvatarUrl ? { avatarUrl: live.hostAvatarUrl } : {})}
+              waiting={!joined}
+              chrome={chrome}
+              note="Camera is off"
       />
+          </div>
+          <div className="relative h-1/2 overflow-hidden border-t border-black">
+            <RemoteVideo stream={feed.guest} label={`${onAirGuest?.userName ?? 'Guest'}'s video`} />
+            {onAirGuest && (
+              <span className="absolute bottom-3 left-4 text-[13px] font-semibold text-white [text-shadow:0_1px_6px_rgba(0,0,0,0.6)]">
+                {onAirGuest.userName}
+              </span>
+            )}
+          </div>
+        </div>
+      ) : (
+        <LiveStage
+          camera={feed.camera}
+          screen={feed.screen}
+          cameraOff={feed.cameraOff && Boolean(feed.camera)}
+          swapped={swapped}
+          onSwap={() => setSwapped((value) => !value)}
+          name={live.hostName}
+          id={live.hostId}
+          {...(live.hostAvatarUrl ? { avatarUrl: live.hostAvatarUrl } : {})}
+          waiting={!joined}
+          chrome={chrome}
+          note="Camera is off"
+      />
+      )}
+      {/* With a screen up, the guest rides in the corner under the host. */}
+      {feed.guest && feed.screen && (
+        <div className="absolute right-4 bottom-[13rem] z-[5] aspect-[3/4] w-[96px] overflow-hidden rounded-2xl bg-neutral-900 ring-1 ring-white/10 sm:w-[132px]">
+          <RemoteVideo stream={feed.guest} label={`${onAirGuest?.userName ?? 'Guest'}'s video`} compact />
+        </div>
+      )}
 
       <LiveHearts hearts={hearts} />
+      {reconnecting && <LiveReconnecting />}
 
       {/* A wave landing: the host noticed you, personally. */}
       {wave && (
@@ -276,6 +387,7 @@ export function LiveViewerScreen() {
         <div className="min-w-0">
           <LiveHostCluster
             onViewers={() => setShowViewers(true)}
+            micOff={joined && feed.micOff && Boolean(feed.camera)}
             hostName={onAirGuest ? `${live.hostName} + ${onAirGuest.userName.split(' ')[0]}` : live.hostName}
             hostId={live.hostId}
             {...(live.hostAvatarUrl ? { hostAvatarUrl: live.hostAvatarUrl } : {})}
@@ -288,6 +400,11 @@ export function LiveViewerScreen() {
           />
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {canFullscreen && (
+            <LiveIconButton label={fullscreen ? 'Exit full screen' : 'Full screen'} onClick={() => void toggleFullscreen()}>
+              {fullscreen ? <Minimize size={18} strokeWidth={1.75} /> : <Maximize size={18} strokeWidth={1.75} />}
+            </LiveIconButton>
+          )}
           <LiveIconButton label={shared ? 'Link copied' : 'Share live'} onClick={() => void share()}>
             {shared ? <Check size={19} strokeWidth={2} /> : <Send size={18} strokeWidth={1.75} />}
           </LiveIconButton>

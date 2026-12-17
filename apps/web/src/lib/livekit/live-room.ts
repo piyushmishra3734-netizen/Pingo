@@ -40,6 +40,22 @@ export interface LiveRoomEvents {
   onDisconnected: () => void;
   /** A shared screen came on (or changed). Kept apart from faces. */
   onScreen?: (stream: MediaStream | undefined) => void;
+  /** The network dropped and LiveKit is trying again, or it got back. */
+  onConnection?: (state: 'connected' | 'reconnecting') => void;
+}
+
+function bindConnection(room: Room, onConnection: ((state: 'connected' | 'reconnecting') => void) | undefined): () => void {
+  if (!onConnection) return () => undefined;
+  const down = () => onConnection('reconnecting');
+  const up = () => onConnection('connected');
+  room.on(RoomEvent.Reconnecting, down);
+  room.on(RoomEvent.SignalReconnecting, down);
+  room.on(RoomEvent.Reconnected, up);
+  return () => {
+    room.off(RoomEvent.Reconnecting, down);
+    room.off(RoomEvent.SignalReconnecting, down);
+    room.off(RoomEvent.Reconnected, up);
+  };
 }
 
 /** The native Android share joins as `<user>#screen`; see native-screen.ts. */
@@ -53,7 +69,7 @@ async function publishLocal(room: Room, stream: MediaStream): Promise<void> {
   for (const track of stream.getTracks()) {
     await room.localParticipant.publishTrack(track, {
       ...(track.kind === 'audio'
-        ? { audioBitrate: 48_000, dtx: false, red: true }
+        ? { source: Track.Source.Microphone, audioBitrate: 48_000, dtx: false, red: true }
         : {
             source: Track.Source.Camera,
             videoEncoding: { maxBitrate: 1_700_000, maxFramerate: 30 },
@@ -116,9 +132,11 @@ function bindCoStreams(
   room.on(RoomEvent.TrackUnsubscribed, onUnsubscribed);
   room.on(RoomEvent.ParticipantDisconnected, onLeft);
   room.on(RoomEvent.Disconnected, onGone);
+  const unbindConnection = bindConnection(room, events.onConnection);
 
   return {
     cleanup: () => {
+      unbindConnection();
       room.off(RoomEvent.TrackSubscribed, onSubscribed);
       room.off(RoomEvent.TrackUnsubscribed, onUnsubscribed);
       room.off(RoomEvent.ParticipantDisconnected, onLeft);
@@ -215,6 +233,8 @@ export async function joinLiveAsHost(
     stopScreenShare: stopScreen,
     setMicrophoneEnabled(enabled: boolean) {
       for (const publication of room.localParticipant.audioTrackPublications.values()) {
+        // The voice only: a shared screen's sound keeps playing.
+        if (publication.source === Track.Source.ScreenShareAudio) continue;
         if (enabled) void publication.track?.unmute();
         else void publication.track?.mute();
       }
@@ -250,7 +270,12 @@ export async function joinLiveAsGuest(
   stream: MediaStream,
   events: LiveRoomEvents,
 ): Promise<LiveGuestRoom> {
-  const room = new Room({ adaptiveStream: true, dynacast: true });
+  /*
+   * adaptiveStream off: it judges visibility from elements LiveKit attached
+   * itself, and these screens paint raw tracks into their own <video>s, so a
+   * face moving into the corner read as "hidden" and its video stopped.
+   */
+  const room = new Room({ adaptiveStream: false, dynacast: true });
   const bound = bindCoStreams(room, events);
   await room.connect(grant.url, grant.token);
   await publishLocal(room, stream);
@@ -268,54 +293,101 @@ export interface LiveViewerRoom {
 }
 
 export interface LiveViewerFeed {
-  /** The faces and voices: host camera + mic, and a guest's when on air. */
+  /** The host's camera and voice. */
   camera: MediaStream | undefined;
+  /** A guest on air: their own picture and voice, shown beside the host. */
+  guest: MediaStream | undefined;
   /** A shared screen, with its sound when the browser sent any. */
   screen: MediaStream | undefined;
+  /** The host switched their camera off (the track stays, muted). */
+  cameraOff: boolean;
+  /** The host muted their microphone. */
+  micOff: boolean;
 }
 
-/**
- * Subscribes to the broadcast. Viewers publish nothing.
- *
- * `onConnected` fires as soon as the room is joined, before any track: a host
- * on mic only (no camera) is still live, and the screen should say so rather
- * than wait on "Joining" forever.
- */
-export async function joinLiveAsViewer(
-  grant: LiveGrant,
-  onFeed: (feed: LiveViewerFeed) => void,
-  onHostLeft: () => void,
-  onDisconnected: () => void,
-  onConnected?: () => void,
-): Promise<LiveViewerRoom> {
-  const room = new Room({ adaptiveStream: true, dynacast: true });
+export interface LiveViewerHandlers {
+  /** Whose mute state the feed reports. */
+  hostId: string;
+  onFeed: (feed: LiveViewerFeed) => void;
+  onHostLeft: () => void;
+  onDisconnected: () => void;
+  /**
+   * In the room, before any track: a host on mic only is still live, and the
+   * screen should say so rather than wait on "Joining" forever.
+   */
+  onConnected?: () => void;
+  onConnection?: (state: 'connected' | 'reconnecting') => void;
+}
+
+/** Subscribes to the broadcast. Viewers publish nothing. */
+export async function joinLiveAsViewer(grant: LiveGrant, handlers: LiveViewerHandlers): Promise<LiveViewerRoom> {
+  /*
+   * adaptiveStream off: it judges visibility from elements LiveKit attached
+   * itself, and these screens paint raw tracks into their own <video>s, so a
+   * face moving into the corner read as "hidden" and its video stopped.
+   */
+  const room = new Room({ adaptiveStream: false, dynacast: true });
   const camera = new MediaStream();
+  const guest = new MediaStream();
   const screen = new MediaStream();
 
-  // A fresh object per change: React only paints what changes identity.
+  const hostState = () => {
+    const host = room.remoteParticipants.get(handlers.hostId);
+    const cameraPub = host?.getTrackPublication(Track.Source.Camera);
+    const micPub = host?.getTrackPublication(Track.Source.Microphone);
+    return { cameraOff: !cameraPub || cameraPub.isMuted, micOff: !micPub || micPub.isMuted };
+  };
+
+  /*
+   * A new object only when the tracks change. A mute or a publish says
+   * nothing new about the picture, and handing the <video> a new stream for
+   * it reloaded the element: a flash of black, and the sound switched off.
+   */
+  const views = new Map<MediaStream, { key: string; view: MediaStream }>();
+  const view = (source: MediaStream, needsVideo = false): MediaStream | undefined => {
+    const tracks = source.getTracks();
+    if (tracks.length === 0 || (needsVideo && source.getVideoTracks().length === 0)) return undefined;
+    const key = tracks.map((track) => track.id).sort().join(',');
+    const last = views.get(source);
+    if (last?.key === key) return last.view;
+    const next = new MediaStream(tracks);
+    views.set(source, { key, view: next });
+    return next;
+  };
   const emit = () =>
-    onFeed({
-      camera: camera.getTracks().length > 0 ? new MediaStream(camera.getTracks()) : undefined,
-      screen: screen.getVideoTracks().length > 0 ? new MediaStream(screen.getTracks()) : undefined,
+    handlers.onFeed({
+      camera: view(camera),
+      guest: view(guest),
+      screen: view(screen, true),
+      ...hostState(),
     });
 
   room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, publication, participant) => {
-    (isScreen(publication, participant.identity) ? screen : camera).addTrack(track.mediaStreamTrack);
+    const into = isScreen(publication, participant.identity) ? screen : participant.identity === handlers.hostId ? camera : guest;
+    into.addTrack(track.mediaStreamTrack);
     emit();
   });
   room.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
     camera.removeTrack(track.mediaStreamTrack);
+    guest.removeTrack(track.mediaStreamTrack);
     screen.removeTrack(track.mediaStreamTrack);
     emit();
   });
-  room.on(RoomEvent.ParticipantDisconnected, () => {
-    const people = [...room.remoteParticipants.values()].filter((p) => !p.identity.endsWith(SCREEN_SUFFIX));
-    if (people.length === 0) onHostLeft();
+  room.on(RoomEvent.TrackMuted, emit);
+  room.on(RoomEvent.TrackUnmuted, emit);
+  room.on(RoomEvent.TrackPublished, emit);
+  room.on(RoomEvent.TrackUnpublished, emit);
+  // The host leaving is the end of the picture; a guest or a phone screen leaving is not.
+  room.on(RoomEvent.ParticipantDisconnected, (participant) => {
+    if (participant.identity === handlers.hostId) handlers.onHostLeft();
+    else emit();
   });
-  room.on(RoomEvent.Disconnected, onDisconnected);
+  room.on(RoomEvent.Disconnected, handlers.onDisconnected);
+  bindConnection(room, handlers.onConnection);
 
   await room.connect(grant.url, grant.token);
-  onConnected?.();
+  handlers.onConnected?.();
+  emit();
 
   return {
     leave: async () => {

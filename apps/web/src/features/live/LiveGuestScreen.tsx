@@ -8,7 +8,7 @@
  */
 
 import { PingoDot, cn } from '@pingo/ui';
-import { Hand, X } from 'lucide-react';
+import { Hand, Mic, MicOff, SwitchCamera, Video, VideoOff, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
@@ -100,24 +100,24 @@ export function LiveGuestScreen() {
           const grant = await fetchLiveGrant(live.id);
           const { joinLiveAsViewer } = await import('../../lib/livekit/live-room.js');
           if (cancelled) return;
-          const room = await joinLiveAsViewer(
-            grant,
-            (feed) => {
+          const room = await joinLiveAsViewer(grant, {
+            hostId: live.hostId,
+            onFeed: (feed) => {
               if (mounted.current) {
                 setHostStream(feed.camera);
                 setHostScreen(feed.screen);
               }
             },
-            () => {
+            onHostLeft: () => {
               if (mounted.current) {
                 setHostStream(undefined);
                 setHostScreen(undefined);
               }
             },
-            () => {
+            onDisconnected: () => {
               if (mounted.current) setPreviewMode(true);
             },
-          );
+          });
           if (cancelled) {
             await room.leave().catch(() => undefined);
             return;
@@ -243,7 +243,7 @@ export function LiveGuestScreen() {
           </span>
         </div>
         <div className="relative h-1/2 overflow-hidden border-t border-black">
-          {ready ? (
+          {ready && !preview.cameraOff ? (
             <LocalVideo stream={preview.stream} mirror={preview.facing === 'user'} />
           ) : preview.status === 'failed' ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-8 text-center">
@@ -299,6 +299,31 @@ export function LiveGuestScreen() {
           <X size={20} strokeWidth={1.75} />
         </LiveIconButton>
       </div>
+
+      {/* ---- your mic and camera, on the right like the host's -------------- */}
+      {preview.stream && (
+        <div
+          className={cn(
+            'absolute right-3 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+4.25rem)] z-20 flex flex-col gap-2.5',
+            'transition-opacity duration-300',
+            !chrome && 'pointer-events-none opacity-0',
+          )}
+        >
+          {ready && !preview.cameraOff && matchMedia('(pointer: coarse)').matches && (
+            <LiveIconButton label="Flip camera" onClick={preview.flip}>
+              <SwitchCamera size={19} strokeWidth={1.75} />
+            </LiveIconButton>
+          )}
+          <LiveIconButton label={preview.muted ? 'Unmute microphone' : 'Mute microphone'} onClick={() => preview.setMuted(!preview.muted)} className={cn(preview.muted && 'bg-white text-black hover:bg-white')}>
+            {preview.muted ? <MicOff size={19} strokeWidth={1.75} /> : <Mic size={19} strokeWidth={1.75} />}
+          </LiveIconButton>
+          {ready && (
+            <LiveIconButton label={preview.cameraOff ? 'Turn camera on' : 'Turn camera off'} onClick={() => preview.setCameraOff(!preview.cameraOff)} className={cn(preview.cameraOff && 'bg-white text-black hover:bg-white')}>
+              {preview.cameraOff ? <VideoOff size={19} strokeWidth={1.75} /> : <Video size={19} strokeWidth={1.75} />}
+            </LiveIconButton>
+          )}
+        </div>
+      )}
 
       {/* ---- bottom ----------------------------------------------------------- */}
       <div

@@ -31,6 +31,10 @@ export function useLivePreview(active: boolean) {
    * hearts, guests and viewers all work, only the picture is a placeholder.
    */
   const [off, setOff] = useState(false);
+  /** A chosen camera and microphone (desktop picker). Empty means the default. */
+  const [videoId, setVideoId] = useState<string | undefined>();
+  const [audioId, setAudioId] = useState<string | undefined>();
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
 
   useEffect(() => {
     if (!active || off) return;
@@ -53,9 +57,15 @@ export function useLivePreview(active: boolean) {
     setStatus('starting');
     navigator.mediaDevices
       .getUserMedia({
-        audio: true,
+        // A live is a voice in a room: clean it the way a call app does.
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          ...(audioId ? { deviceId: { exact: audioId } } : {}),
+        },
         video: {
-          facingMode: facing,
+          ...(videoId ? { deviceId: { exact: videoId } } : { facingMode: facing }),
           width: { ideal: 720 },
           aspectRatio: { ideal: viewportAspect },
           frameRate: { ideal: 30 },
@@ -65,7 +75,10 @@ export function useLivePreview(active: boolean) {
         (got) => ({ got, audioOnly: false }),
         // Camera and microphone are asked for together, so a missing camera
         // used to take the microphone down with it. Ask for the voice alone.
-        () => navigator.mediaDevices.getUserMedia({ audio: true }).then((got) => ({ got, audioOnly: true })),
+        () =>
+          navigator.mediaDevices
+            .getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, ...(audioId ? { deviceId: { exact: audioId } } : {}) } })
+            .then((got) => ({ got, audioOnly: true })),
       )
       .then(({ got, audioOnly }) => {
         if (cancelled) {
@@ -75,6 +88,13 @@ export function useLivePreview(active: boolean) {
         current = got;
         setStream(got);
         setStatus(audioOnly ? 'audio' : 'ready');
+        // Labels are only readable once a permission is granted, so list now.
+        void navigator.mediaDevices
+          .enumerateDevices()
+          .then((list) => {
+            if (!cancelled) setDevices(list.filter((device) => device.deviceId && device.kind !== 'audiooutput'));
+          })
+          .catch(() => undefined);
       })
       .catch(() => {
         if (!cancelled) setStatus('failed');
@@ -85,7 +105,7 @@ export function useLivePreview(active: boolean) {
       if (current) for (const track of current.getTracks()) track.stop();
       setStream(undefined);
     };
-  }, [active, facing, off]);
+  }, [active, facing, off, videoId, audioId]);
 
   // The element paints whatever the current stream is.
   useEffect(() => {
@@ -106,6 +126,7 @@ export function useLivePreview(active: boolean) {
 
   const flip = useCallback(() => {
     setOff(false);
+    setVideoId(undefined);
     setFacing((previous) => (previous === 'user' ? 'environment' : 'user'));
   }, []);
 
@@ -118,5 +139,26 @@ export function useLivePreview(active: boolean) {
     setStatus('headless');
   }, []);
 
-  return { videoRef, stream, status, facing, flip, muted, setMuted, cameraOff, setCameraOff, goHeadless };
+  /** Picks a camera or microphone by id (desktop). The stream restarts on it. */
+  const chooseDevice = useCallback((kind: 'videoinput' | 'audioinput', id: string) => {
+    if (kind === 'videoinput') setVideoId(id);
+    else setAudioId(id);
+  }, []);
+
+  return {
+    videoRef,
+    stream,
+    status,
+    facing,
+    flip,
+    muted,
+    setMuted,
+    cameraOff,
+    setCameraOff,
+    goHeadless,
+    devices,
+    videoId: videoId ?? stream?.getVideoTracks()[0]?.getSettings().deviceId,
+    audioId: audioId ?? stream?.getAudioTracks()[0]?.getSettings().deviceId,
+    chooseDevice,
+  };
 }

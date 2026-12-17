@@ -10,6 +10,9 @@
 import { PingoDot, cn } from '@pingo/ui';
 import {
   Ellipsis,
+  Video,
+  VideoOff,
+  Settings2,
   Eye,
   Send,
   Hand,
@@ -44,6 +47,7 @@ import {
   LiveTimer,
   LiveMotion,
   LiveIconButton,
+  LiveReconnecting,
   LiveStage,
   LiveTag,
   FanRow,
@@ -108,6 +112,10 @@ export function LiveHostScreen() {
   const [screen, setScreen] = useState<MediaStream | undefined>();
   const [screenBusy, setScreenBusy] = useState(false);
   const [connected, setConnected] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
+  /** Bumped to go back on air after LiveKit gave up on a reconnect. */
+  const [rejoin, setRejoin] = useState(0);
+  const [showDevices, setShowDevices] = useState(false);
   const shareMode = liveScreenShareMode();
   const likesRef = useRef(0);
   const joinsRef = useRef<Set<string>>(new Set());
@@ -164,7 +172,9 @@ export function LiveHostScreen() {
         const grant = await fetchLiveGrant(live.id);
         const { joinLiveAsHost } = await import('../../lib/livekit/live-room.js');
         if (cancelled) return;
-        const joined = await joinLiveAsHost(grant, preview.stream!, {
+        // eslint-disable-next-line prefer-const
+        let joined: LiveHostRoom | undefined;
+        joined = await joinLiveAsHost(grant, preview.stream!, {
           onCoStream: (_userId, stream) => {
             if (mounted.current) setGuestStream(new MediaStream(stream.getTracks()));
           },
@@ -172,14 +182,26 @@ export function LiveHostScreen() {
             if (mounted.current) setGuestStream(undefined);
           },
           onDisconnected: () => {
-            if (mounted.current) {
-              setPreviewMode(true);
-              setConnected(false);
-            }
+            /*
+             * Dropped for good (LiveKit's own reconnect can fail after a network
+             * switch). Not our leave: go back on air with a fresh pass, so the
+             * audience is not left looking at a frozen frame.
+             */
+            if (!mounted.current || roomRef.current !== joined) return;
+            roomRef.current = undefined;
+            setConnected(false);
+            setReconnecting(true);
+            setScreen(undefined);
+            window.setTimeout(() => {
+              if (mounted.current) setRejoin((count) => count + 1);
+            }, 1500);
           },
           // The phone's native share comes back here; a desktop share is set directly.
           onScreen: (stream) => {
             if (mounted.current && shareMode === 'native') setScreen(stream);
+          },
+          onConnection: (state) => {
+            if (mounted.current) setReconnecting(state === 'reconnecting');
           },
         });
         if (cancelled) {
@@ -188,19 +210,31 @@ export function LiveHostScreen() {
         }
         roomRef.current = joined;
         joined.onViewersChanged(() => undefined);
+        // Whatever was switched off before the room was ready stays off on air.
+        joined.setMicrophoneEnabled(!preview.muted);
+        joined.setCameraEnabled(!preview.cameraOff);
         if (mounted.current) {
           setPreviewMode(false);
           setConnected(true);
+          setReconnecting(false);
         }
       } catch {
-        if (!cancelled && mounted.current) setPreviewMode(true);
+        if (!cancelled && mounted.current) {
+          setPreviewMode(true);
+          // A few tries, not forever: each one asks the server for a pass.
+          if (rejoin < 5) {
+            window.setTimeout(() => {
+              if (mounted.current) setRejoin((count) => count + 1);
+            }, 5000);
+          }
+        }
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [live?.id, live?.status, preview.stream, preview.status, mounted]);
+  }, [live?.id, live?.status, preview.stream, preview.status, mounted, rejoin]);
 
   // ---- screen share ----------------------------------------------------------
   const toggleScreen = async () => {
@@ -229,8 +263,25 @@ export function LiveHostScreen() {
     }
   };
 
-  // Mic on/off is the preview's track switch, so it holds across a camera flip.
+  /*
+   * Mic and camera: the preview's track switch (holds across a flip) and the
+   * publication's mute (so viewers see "muted" and a still face, not black).
+   */
   const micOn = !preview.muted;
+  const cameraOn = !preview.cameraOff;
+  const setMic = (on: boolean) => {
+    preview.setMuted(!on);
+    roomRef.current?.setMicrophoneEnabled(on);
+    buzz(10);
+  };
+  const setCamera = (on: boolean) => {
+    preview.setCameraOff(!on);
+    roomRef.current?.setCameraEnabled(on);
+    buzz(10);
+  };
+  const desktop = typeof matchMedia === 'function' && !matchMedia('(pointer: coarse)').matches;
+  const cameras = preview.devices.filter((device) => device.kind === 'videoinput');
+  const mics = preview.devices.filter((device) => device.kind === 'audioinput');
 
   useEffect(() => {
     return () => {
@@ -439,14 +490,17 @@ export function LiveHostScreen() {
   }
 
   const hasCamera = preview.status === 'ready' && Boolean(preview.stream?.getVideoTracks().length);
+  const showFace = hasCamera && cameraOn;
   const split = Boolean(onAir && guestStream) && !screen;
   const cameraNote =
-    preview.status === 'audio'
+    hasCamera && !cameraOn
+      ? 'Camera is off'
+      : preview.status === 'audio'
       ? 'No camera. They can hear you.'
       : preview.status === 'headless' || preview.status === 'failed'
         ? 'Camera and microphone are off'
         : undefined;
-  const localFace = hasCamera ? <LocalVideo stream={preview.stream} mirror={preview.facing === 'user'} /> : undefined;
+  const localFace = showFace ? <LocalVideo stream={preview.stream} mirror={preview.facing === 'user'} /> : undefined;
 
   return (
     <div ref={gestures} className="relative flex h-full touch-none flex-col overflow-hidden bg-black select-none">
@@ -467,7 +521,7 @@ export function LiveHostScreen() {
       ) : (
         <LiveStage
           cameraNode={preview.status === 'starting' ? <div className="grid size-full place-items-center"><PingoDot state="loading" size={8} label="Starting camera" /></div> : localFace}
-          cameraHasVideo={hasCamera || preview.status === 'starting'}
+          cameraHasVideo={showFace || preview.status === 'starting'}
           screen={screen}
           name={meName || 'You'}
           id={meId}
@@ -484,6 +538,7 @@ export function LiveHostScreen() {
       )}
 
       <LiveHearts hearts={hearts} />
+      {reconnecting && <LiveReconnecting />}
 
       {/* ---- top ------------------------------------------------------------ */}
       <div
@@ -532,14 +587,19 @@ export function LiveHostScreen() {
           !chrome && 'pointer-events-none opacity-0',
         )}
       >
-        {hasCamera && (
+        {hasCamera && !desktop && cameraOn && (
           <LiveIconButton label="Flip camera" onClick={preview.flip}>
             <SwitchCamera size={19} strokeWidth={1.75} />
           </LiveIconButton>
         )}
         {preview.stream && (
-          <LiveIconButton label={micOn ? 'Mute microphone' : 'Unmute microphone'} onClick={() => preview.setMuted(micOn)}>
-            {micOn ? <Mic size={19} strokeWidth={1.75} /> : <MicOff size={19} strokeWidth={1.75} className="text-danger" />}
+          <LiveIconButton label={micOn ? 'Mute microphone' : 'Unmute microphone'} onClick={() => setMic(!micOn)} className={cn(!micOn && 'bg-white text-black hover:bg-white')}>
+            {micOn ? <Mic size={19} strokeWidth={1.75} /> : <MicOff size={19} strokeWidth={1.75} />}
+          </LiveIconButton>
+        )}
+        {hasCamera && (
+          <LiveIconButton label={cameraOn ? 'Turn camera off' : 'Turn camera on'} onClick={() => setCamera(!cameraOn)} className={cn(!cameraOn && 'bg-white text-black hover:bg-white')}>
+            {cameraOn ? <Video size={19} strokeWidth={1.75} /> : <VideoOff size={19} strokeWidth={1.75} />}
           </LiveIconButton>
         )}
         {shareMode && connected && (
@@ -697,6 +757,16 @@ export function LiveHostScreen() {
                 setShowGoal(true);
               }}
             />
+            {desktop && preview.devices.length > 0 && (
+              <SheetItem
+                icon={<Settings2 size={20} strokeWidth={1.75} />}
+                label="Camera and microphone"
+                onClick={() => {
+                  setShowMore(false);
+                  setShowDevices(true);
+                }}
+              />
+            )}
             <SheetItem
               icon={<Link size={20} strokeWidth={1.75} />}
               label="Copy live link"
@@ -723,6 +793,36 @@ export function LiveHostScreen() {
             />
             <SheetCancel onClick={() => setShowMore(false)} />
           </div>
+        </Sheet>
+      )}
+
+      {/* ---- devices (desktop) ------------------------------------------------ */}
+      {showDevices && (
+        <Sheet title="Camera and microphone" onClose={() => setShowDevices(false)} elevated>
+          <div className="mt-3 space-y-4">
+            {[
+              { kind: 'videoinput' as const, label: 'Camera', list: cameras, value: preview.videoId },
+              { kind: 'audioinput' as const, label: 'Microphone', list: mics, value: preview.audioId },
+            ]
+              .filter((group) => group.list.length > 0)
+              .map((group) => (
+                <label key={group.kind} className="block">
+                  <span className="mb-1.5 block px-1 text-caption text-text-secondary">{group.label}</span>
+                  <select
+                    value={group.value ?? ''}
+                    onChange={(event) => preview.chooseDevice(group.kind, event.target.value)}
+                    className="focus-ring w-full rounded-2xl border border-line/60 bg-surface px-4 py-3 text-body text-ink outline-none"
+                  >
+                    {group.list.map((device, index) => (
+                      <option key={device.deviceId} value={device.deviceId}>
+                        {device.label || `${group.label} ${index + 1}`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+          </div>
+          <SheetCancel onClick={() => setShowDevices(false)} label="Done" />
         </Sheet>
       )}
 
