@@ -2317,6 +2317,19 @@ export function TvStreamPlayer({
                   onToggleAll={() => setShowAllSources((current) => !current)}
                   openUrl={activeStream ?? activeEmbed ?? streamUrl}
                   openName={provider.name}
+                  audio={{
+                    value: audioPref,
+                    onChange: (pref) => {
+                      requestedSource.current = null;
+                      setAudioPref(pref);
+                      try {
+                        localStorage.setItem(AUDIO_PREF_KEY, pref);
+                      } catch {
+                        // Ignore
+                      }
+                    },
+                  }}
+                  onRetry={handleReload}
                 />
                 </div>
               )}
@@ -2325,33 +2338,9 @@ export function TvStreamPlayer({
               <TvWatchInfo
                 title={title}
                 meta={playerMeta}
-                audioPref={audioPref}
-                onAudio={(pref) => {
-                  requestedSource.current = null;
-                  setAudioPref(pref);
-                  try {
-                    localStorage.setItem(AUDIO_PREF_KEY, pref);
-                  } catch {
-                    // Ignore
-                  }
-                }}
-                {...(isTv
-                  ? {
-                      onNextEpisode: () => {
-                        void nextEpisodeOf(media.id, season, episode).then((n) => {
-                          if (!n) return;
-                          resetChain();
-                          setSeason(n.season);
-                          setEpisode(n.episode);
-                        });
-                      },
-                    }
-                  : {})}
+                about={media.overview || undefined}
                 onShare={() => setSharing(true)}
                 {...(onMinimize ? { onMinimize: () => leave(() => onMinimize(season, episode)) } : {})}
-                onRetry={handleReload}
-                {...(onOpenTrailer ? { onTrailer: () => leave(() => onOpenTrailer(media)) } : {})}
-                onFull={toggleFull}
               />
             )}
           </div>

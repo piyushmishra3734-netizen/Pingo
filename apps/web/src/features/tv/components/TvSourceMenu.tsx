@@ -7,6 +7,7 @@ import {
   Globe,
   Link2,
   Play,
+  RotateCw,
   Server,
   Sparkles,
 } from 'lucide-react';
@@ -35,6 +36,10 @@ interface TvSourceMenuProps {
   openName: string;
   /** The small window: the button is an icon and the list is short. */
   compact?: boolean;
+  /** The language to prefer, chosen here rather than on the page: it is set once and rarely touched. */
+  audio?: { value: 'hi' | 'en' | 'any'; onChange: (value: 'hi' | 'en' | 'any') => void };
+  /** Loads the current source again. */
+  onRetry?: () => void;
 }
 
 /** The source switcher, sitting on the video's top-right corner. */
@@ -50,6 +55,8 @@ export function TvSourceMenu({
   openUrl,
   openName,
   compact = false,
+  audio,
+  onRetry,
 }: TvSourceMenuProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -98,6 +105,38 @@ export function TvSourceMenu({
             compact ? 'bottom-0 right-full mr-1.5 w-32 p-1' : 'mt-2 w-60 max-w-[80vw]',
           )}
         >
+          {!compact && audio && (
+            <>
+              <div className="flex items-center justify-between gap-2 px-3 pb-2 pt-1.5">
+                <span className="text-[12px] font-medium text-white/50">Audio</span>
+                <div role="radiogroup" aria-label="Preferred audio" className="flex rounded-full bg-white/[0.07] p-0.5">
+                  {(
+                    [
+                      ['hi', 'Hindi'],
+                      ['en', 'English'],
+                      ['any', 'Any'],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      role="radio"
+                      aria-checked={audio.value === value}
+                      onClick={() => audio.onChange(value)}
+                      className={cn(
+                        'h-6 rounded-full px-2.5 text-[11.5px] font-semibold transition-colors',
+                        audio.value === value ? 'bg-white text-black' : 'text-white/60 hover:text-white',
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="my-1 h-px bg-white/10" />
+            </>
+          )}
+
           <button
             type="button"
             role="menuitemradio"
@@ -166,6 +205,19 @@ export function TvSourceMenu({
               className="w-full rounded-lg px-3 py-2 text-left text-[12px] text-white/60 transition hover:bg-white/10 hover:text-white"
             >
               {showAll ? 'Only working sources' : `Show ${hiddenCount} not working`}
+            </button>
+          )}
+          {!compact && onRetry && (
+            <button
+              type="button"
+              onClick={() => {
+                onRetry();
+                setOpen(false);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[12px] text-white/60 transition hover:bg-white/10 hover:text-white"
+            >
+              <RotateCw className="size-3.5" />
+              Retry this source
             </button>
           )}
           {/* Some frames load and show nothing, and nothing cross-origin can

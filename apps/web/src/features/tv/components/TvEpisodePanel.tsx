@@ -32,7 +32,7 @@ interface Props {
 export function TvEpisodePanel({ media, isTv, season, episode, onPick, onOpenMedia, alongId, initialTab, drawer = false }: Props) {
   // Watching along: the person is here to talk, so the chat is where it opens.
   const [tab, setTab] = useState<PanelTab>(
-    initialTab && (initialTab !== 'episodes' || isTv) ? initialTab : alongId ? 'chat' : isTv ? 'episodes' : 'details',
+    initialTab && (initialTab !== 'episodes' || isTv) ? initialTab : alongId ? 'chat' : isTv ? 'episodes' : drawer ? 'details' : 'more',
   );
   const [details, setDetails] = useState<TmdbMediaDetails | null>(null);
   const type = isTv ? 'tv' : 'movie';
@@ -45,22 +45,28 @@ export function TvEpisodePanel({ media, isTv, season, episode, onPick, onOpenMed
     };
   }, [type, media.id]);
 
+  /*
+   * Under the film on the page, three tabs: what to watch next in it, who to
+   * talk to about it, and what to watch after it. Its description already sits
+   * above the tabs, so "Details" is only a tab in the full-screen drawer, which
+   * has no page above it.
+   */
   const tabs: Array<{ id: PanelTab; label: string }> = [
     ...(isTv ? [{ id: 'episodes' as const, label: 'Episodes' }] : []),
     { id: 'chat' as const, label: 'Chat' },
-    { id: 'details', label: 'Details' },
-    { id: 'more', label: 'More Like This' },
+    ...(drawer ? [{ id: 'details' as const, label: 'Details' }] : []),
+    { id: 'more', label: 'More like this' },
   ];
 
   return (
     <aside
       aria-label="Episodes and details"
       className={cn(
-        'flex min-h-0 flex-1 flex-col bg-[#0d0e14]',
-        drawer ? 'h-full' : 'border-t border-white/10 lg:w-[390px] lg:flex-none lg:shrink-0 lg:border-l lg:border-t-0',
+        'flex min-h-0 flex-1 flex-col bg-[#090a0f]',
+        drawer ? 'h-full' : 'lg:w-[400px] lg:flex-none lg:shrink-0 lg:border-l lg:border-white/[0.07]',
       )}
     >
-      <div role="tablist" className="flex shrink-0 items-center gap-1 border-b border-white/10 px-3">
+      <div role="tablist" className="flex shrink-0 items-center gap-6 border-b border-white/[0.07] px-4 sm:px-5">
         {tabs.map((t) => (
           <button
             key={t.id}
@@ -68,14 +74,14 @@ export function TvEpisodePanel({ media, isTv, season, episode, onPick, onOpenMed
             role="tab"
             aria-selected={tab === t.id}
             onClick={() => setTab(t.id)}
-            className={cn('-mb-px border-b-2 px-3 py-3 text-[14px] transition-colors', tab === t.id ? 'border-brand font-bold text-brand' : 'border-transparent font-medium text-white/65 hover:text-white')}
+            className={cn('-mb-px border-b-2 py-3 text-[14.5px] font-semibold transition-colors', tab === t.id ? 'border-white text-white' : 'border-transparent text-white/45 hover:text-white/80')}
           >
             {t.label}
           </button>
         ))}
       </div>
 
-      <div className={cn('min-h-0 flex-1 overscroll-contain [scrollbar-width:thin]', tab === 'chat' ? 'flex flex-col overflow-hidden' : 'overflow-y-auto p-3')}>
+      <div className={cn('min-h-0 flex-1 overscroll-contain [scrollbar-width:thin]', tab === 'chat' ? 'flex flex-col overflow-hidden' : 'overflow-y-auto px-2 py-3 sm:px-3')}>
         {tab === 'chat' && <TvWatchChat {...(alongId ? { alongId } : {})} />}
 
         {tab === 'episodes' && isTv && (

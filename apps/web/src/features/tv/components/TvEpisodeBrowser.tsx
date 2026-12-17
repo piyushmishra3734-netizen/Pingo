@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Play } from 'lucide-react';
+import { Check, ChevronDown } from 'lucide-react';
 import { cn } from '@pingo/ui';
 import type { TmdbEpisode, TmdbMedia, TmdbMediaDetails } from '../types.js';
 import { fetchDetails, fetchSeason, getTmdbStillUrl } from '../api/tmdb.js';
@@ -80,45 +80,47 @@ export function TvEpisodeBrowser({ media, current, initialSeason = 1, onPick, va
             {Array.from({ length: knownCount || 24 }, (_, i) => i + 1).map((n) => {
               const on = current?.season === season && current.episode === n;
               return (
-                <button key={n} type="button" onClick={() => onPick(season, n)} className={cn('h-11 rounded-lg text-[15px] font-bold transition', on ? 'bg-brand text-on-brand' : 'bg-white/[0.08] text-white hover:bg-white/15')}>
+                <button key={n} type="button" onClick={() => onPick(season, n)} className={cn('h-11 rounded-xl text-[14px] font-semibold transition', on ? 'bg-white text-black' : 'bg-white/[0.06] text-white/85 hover:bg-white/10')}>
                   {n}
                 </button>
               );
             })}
           </div>
         ) : (
-          <ol className={cn(panel ? 'space-y-1' : 'space-y-1.5 sm:space-y-2')}>
+          <ol className="space-y-1">
             {episodes.map((ep) => {
               const on = current?.season === season && current.episode === ep.episode_number;
               const still = getTmdbStillUrl(ep.still_path);
               return (
                 <li key={ep.id} ref={on ? currentRow : undefined}>
+                  {/* One row per episode, the way streaming apps list them: the still, then what it is. */}
                   <button
                     type="button"
                     onClick={() => onPick(season, ep.episode_number)}
                     aria-current={on ? 'true' : undefined}
                     className={cn(
-                      'group flex w-full gap-3 rounded-lg text-left transition',
-                      panel ? 'items-center p-1.5' : 'items-start p-2 sm:gap-4 sm:p-2.5',
-                      on ? 'bg-white/[0.09] ring-1 ring-white/25' : 'hover:bg-white/[0.06]',
+                      'group flex w-full items-start gap-3.5 rounded-xl p-2 text-left transition-colors',
+                      on ? 'bg-white/[0.05]' : 'hover:bg-white/[0.04]',
                     )}
                   >
-                    <span className={cn('relative shrink-0 overflow-hidden rounded-md bg-white/[0.08]', panel ? 'aspect-video w-[104px]' : 'aspect-video w-[132px] sm:w-[200px]')}>
-                      {still && <img src={still} alt="" loading="lazy" draggable={false} className="size-full object-cover transition-transform duration-500 group-hover:scale-[1.04]" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />}
-                      <span className={cn('absolute inset-0 grid place-items-center bg-black/25 transition-opacity', on ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100')}>
-                        <span className="grid size-9 place-items-center rounded-full bg-black/60 backdrop-blur-sm">
-                          <Play className="size-4 fill-white text-white" />
+                    <span className={cn('relative shrink-0 overflow-hidden rounded-lg bg-white/[0.06]', panel ? 'aspect-video w-[148px]' : 'aspect-video w-[148px] sm:w-[200px]')}>
+                      {still && <img src={still} alt="" loading="lazy" draggable={false} className="size-full object-cover transition-transform duration-500 group-hover:scale-[1.03]" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />}
+                      {on ? (
+                        <span className="absolute inset-0 grid place-items-center bg-black/35">
+                          <span className="flex items-end gap-[3px]" aria-hidden>
+                            {[0, 1, 2].map((i) => (
+                              <span key={i} className="w-[3px] rounded-full bg-white motion-safe:animate-pulse" style={{ height: 8 + i * 4, animationDelay: `${i * 160}ms` }} />
+                            ))}
+                          </span>
                         </span>
-                      </span>
-                      {ep.runtime ? <span className="absolute right-1 bottom-1 rounded bg-black/70 px-1.5 py-px text-[10.5px] font-semibold text-white">{ep.runtime}m</span> : null}
+                      ) : null}
+                      {ep.runtime ? <span className="absolute bottom-1.5 right-1.5 rounded-md bg-black/65 px-1.5 py-px text-[10.5px] font-semibold text-white">{ep.runtime}m</span> : null}
+                      {on && <span aria-hidden className="absolute inset-x-0 bottom-0 h-[3px] bg-white" />}
                     </span>
-                    <span className="min-w-0 flex-1">
-                      <span className={cn('block font-semibold leading-snug text-white', panel ? 'line-clamp-2 text-[13.5px]' : 'line-clamp-2 text-[15px] sm:text-base')}>
-                        <span className="text-white/60">E{ep.episode_number}</span> <span className="mx-0.5 text-white/30">&middot;</span> {ep.name || `Episode ${ep.episode_number}`}
-                      </span>
-                      {!panel && ep.overview && <span className="mt-1 line-clamp-2 block text-[12.5px] leading-snug text-white/60 sm:line-clamp-3 sm:text-[13.5px]">{ep.overview}</span>}
-                      {!panel && ep.air_date && <span className="mt-1.5 block text-[12px] text-white/40">{ep.air_date}</span>}
-                      {panel && <span className="mt-0.5 block text-[12px] text-white/45">{on ? 'Now playing' : ep.air_date ?? ''}</span>}
+                    <span className="min-w-0 flex-1 pt-0.5">
+                      <span className="block text-[12px] font-medium text-white/45">Episode {ep.episode_number}{on ? ' · Now playing' : ''}</span>
+                      <span className="mt-0.5 line-clamp-2 text-[14.5px] font-semibold leading-snug text-white">{ep.name || `Episode ${ep.episode_number}`}</span>
+                      {ep.overview && <span className="mt-1 line-clamp-2 text-[12.5px] leading-snug text-white/50">{ep.overview}</span>}
                     </span>
                   </button>
                 </li>
@@ -162,10 +164,10 @@ function SeasonDropdown({ seasons, value, onChange }: { seasons: { n: number; co
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex h-10 items-center gap-2.5 rounded-md bg-white/[0.1] pr-3 pl-4 text-[15px] font-semibold text-white transition hover:bg-white/[0.16] focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none"
+        className="flex h-9 items-center gap-1.5 rounded-full px-2 text-[15px] font-semibold text-white transition hover:bg-white/[0.06] focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none"
       >
         Season {value}
-        <ChevronDown className={cn('size-4 text-white/70 transition-transform', open && 'rotate-180')} />
+        <ChevronDown className={cn('size-4 text-white/60 transition-transform', open && 'rotate-180')} />
       </button>
 
       {open && (
@@ -184,7 +186,7 @@ function SeasonDropdown({ seasons, value, onChange }: { seasons: { n: number; co
                   <span className="block text-[14.5px] font-semibold">Season {s.n}</span>
                   {s.count > 0 && <span className="block text-[12px] text-white/50">{s.count} episodes</span>}
                 </span>
-                {s.n === value && <Check className="size-4 shrink-0 text-brand" strokeWidth={2.6} />}
+                {s.n === value && <Check className="size-4 shrink-0 text-white" strokeWidth={2.6} />}
               </button>
             </li>
           ))}
