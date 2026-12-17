@@ -21,8 +21,6 @@ export const TAB_PATH: Record<TvTab, string> = {
   shows: '/tv/shows',
   anime: '/tv/anime',
   kids: '/tv/kids',
-  news: '/tv/news',
-  sports: '/tv/sports',
   search: '/tv/search',
   watchlist: '/tv/list',
 };

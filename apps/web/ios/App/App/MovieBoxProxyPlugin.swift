@@ -146,12 +146,7 @@ public class MovieBoxProxyPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         if path == "/stream" {
-            proxy(connection, target: query["u"], referer: query["r"], range: headers["range"], userAgent: query["ua"], allowAnyHost: false)
-            return
-        }
-        if path == "/live" {
-            // A live channel (iptv-org): any host, with its own referrer and user-agent.
-            proxy(connection, target: query["u"], referer: query["r"], range: headers["range"], userAgent: query["ua"], allowAnyHost: true)
+            proxy(connection, target: query["u"], referer: query["r"], range: headers["range"])
             return
         }
         resolve(connection, query: query)
@@ -205,17 +200,17 @@ public class MovieBoxProxyPlugin: CAPPlugin, CAPBridgedPlugin {
 
     // MARK: - The stream, copied straight through
 
-    private func proxy(_ connection: NWConnection, target: String?, referer: String?, range: String?, userAgent: String?, allowAnyHost: Bool) {
+    private func proxy(_ connection: NWConnection, target: String?, referer: String?, range: String?) {
         guard let target,
               let url = URL(string: target),
-              allowAnyHost || target.range(of: #"^https://[a-z0-9.-]+\.(hakunaymatata\.com|aoneroom\.com|moviebox\.ph|mzfi\.me)/"#, options: .regularExpression) != nil
+              target.range(of: #"^https://[a-z0-9.-]+\.(hakunaymatata\.com|aoneroom\.com|moviebox\.ph|mzfi\.me)/"#, options: .regularExpression) != nil
         else {
             respondJSON(connection, status: 403, body: "{\"error\":\"host not allowed\"}")
             return
         }
 
         var request = URLRequest(url: url)
-        request.setValue(userAgent?.isEmpty == false ? userAgent! : Self.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         if let referer, !referer.isEmpty { request.setValue(referer, forHTTPHeaderField: "Referer") }
         if let range, !range.isEmpty { request.setValue(range, forHTTPHeaderField: "Range") }
         request.timeoutInterval = 30
