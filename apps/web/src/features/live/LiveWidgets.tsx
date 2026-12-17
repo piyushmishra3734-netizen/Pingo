@@ -12,7 +12,8 @@
  *   Follow button for viewers (TikTok).
  */
 
-import { Avatar, EyeIcon, HeartIcon, SendIcon, cn } from '@pingo/ui';
+import { Avatar, cn } from '@pingo/ui';
+import { ArrowUp, Eye, Heart, Pin, VolumeX, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import type { LiveComment, LiveHeart, LivePresenceEvent } from './types.js';
@@ -28,34 +29,10 @@ import type { LiveComment, LiveHeart, LivePresenceEvent } from './types.js';
  */
 export function LiveMotion() {
   return (
-    <style>{`@keyframes live-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } } @keyframes live-pop { 0% { opacity: 0; transform: scale(0.6); } 60% { opacity: 1; transform: scale(1.04); } 100% { opacity: 1; transform: scale(1); } } @keyframes live-glow { 0%, 100% { box-shadow: 0 0 10px rgba(220,38,38,0.55), 0 0 2px rgba(220,38,38,0.9); } 50% { box-shadow: 0 0 18px rgba(220,38,38,0.8), 0 0 4px rgba(220,38,38,1); } } @media (prefers-reduced-motion: reduce) { .live-rise, .live-pop { animation: none !important; } }`}</style>
+    <style>{`@keyframes live-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } } @keyframes live-pop { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: none; } } @media (prefers-reduced-motion: reduce) { .live-rise, .live-pop { animation: none !important; } }`}</style>
   );
 }
 
-/**
- * The broadcast grade: vignette, warmth, grain.
- *
- * Sterile video on flat gray is what reads as slop. A broadcast has light:
- * edges fall off into darkness, skin picks up warmth, and film carries a
- * whisper of grain. All three sit in one pointer-transparent layer over the
- * picture, under every control. Subtle on purpose - 5% grain, not a filter.
- */
-export function LiveGrade() {
-  return (
-    <div className="pointer-events-none absolute inset-0" aria-hidden>
-      <div
-        className="absolute inset-0"
-        style={{ background: 'radial-gradient(120% 90% at 50% 42%, transparent 52%, rgba(0,0,0,0.42) 100%)' }}
-      />
-      <div
-        className="absolute inset-0 opacity-[0.05] mix-blend-overlay"
-        style={{
-          backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E")`,
-        }}
-      />
-    </div>
-  );
-}
 
 /**
  * One frosted control, everywhere.
@@ -87,15 +64,15 @@ export function LiveIconButton({
       onClick={onClick}
       onPointerDown={(event) => event.stopPropagation()}
       className={cn(
-        'focus-ring relative grid size-11 shrink-0 place-items-center rounded-full backdrop-blur-glass',
-        'border transition-opacity duration-100 active:opacity-60',
-        danger ? 'border-danger/60 bg-danger text-white' : 'border-white/25 bg-black/35 text-white',
+        'focus-ring relative grid size-10 shrink-0 place-items-center rounded-full',
+        'transition-[opacity,background-color] duration-150 active:opacity-60',
+        danger ? 'bg-danger text-white' : 'bg-black/30 text-white hover:bg-black/45',
         className,
       )}
     >
       {children}
       {alert && (
-        <span className="absolute top-1 right-1 size-2.5 rounded-full border-2 border-backdrop bg-danger" />
+        <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-danger shadow-[0_0_0_2px_rgba(0,0,0,0.35)]" />
       )}
     </button>
   );
@@ -124,7 +101,10 @@ export function LiveHostCluster({
   viewerCount,
   followLabel,
   onFollow,
+  onViewers,
 }: {
+  /** Tapping the name and count opens who is watching. */
+  onViewers?: () => void;
   hostName: string;
   hostId: string;
   hostAvatarUrl?: string;
@@ -134,25 +114,23 @@ export function LiveHostCluster({
   onFollow?: () => void;
 }) {
   return (
-    <span className="flex min-w-0 items-center gap-2">
-      <Avatar name={hostName} id={hostId} {...(hostAvatarUrl ? { src: hostAvatarUrl } : {})} size="md" />
-      <span className="min-w-0">
-        <span className="flex items-center gap-1.5">
-          <span className="truncate text-[0.9375rem] font-semibold tracking-[-0.01em] text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">
-            {hostName}
-          </span>
-          <span
-            className="shrink-0 rounded-md bg-danger px-1.5 py-px text-[0.625rem] font-bold tracking-widest text-white"
-            style={{ animation: 'live-glow 2.4s ease-in-out infinite' }}
-          >
-            LIVE
-          </span>
+    <span className="flex min-w-0 items-center gap-2.5">
+      <Avatar name={hostName} id={hostId} {...(hostAvatarUrl ? { src: hostAvatarUrl } : {})} size="sm" />
+      <button
+        type="button"
+        disabled={!onViewers}
+        onClick={onViewers}
+        onPointerDown={(event) => event.stopPropagation()}
+        aria-label={`${hostName}, ${viewerCount} watching`}
+        className="focus-ring min-w-0 rounded-lg text-left leading-tight disabled:cursor-default"
+      >
+        <span className="block truncate text-[15px] font-semibold text-white [text-shadow:0_1px_8px_rgba(0,0,0,0.45)]">{hostName}</span>
+        <span className="mt-1 flex items-center gap-1.5 text-[12px] font-medium text-white/80 tabular-nums">
+          <LiveTag />
+          <Eye size={13} strokeWidth={2} aria-hidden />
+          {viewerCount}
         </span>
-        <span className="mt-0.5 flex items-center gap-1 text-[0.75rem] font-semibold text-white tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">
-          <EyeIcon size={13} />
-          <span className="tabular-nums">{viewerCount} watching</span>
-        </span>
-      </span>
+      </button>
       {followLabel && (
         <button
           type="button"
@@ -160,11 +138,21 @@ export function LiveHostCluster({
             event.stopPropagation();
             onFollow?.();
           }}
-          className="focus-ring ml-1 shrink-0 rounded-full bg-white/20 px-3 py-1.5 text-caption font-semibold text-white backdrop-blur-glass transition-transform duration-instant active:scale-95"
+          className="focus-ring ml-1 h-8 shrink-0 rounded-full bg-white px-3.5 text-[13px] font-semibold text-black transition-opacity duration-150 active:opacity-70 disabled:bg-white/20 disabled:text-white"
+          disabled={!onFollow}
         >
           {followLabel}
         </button>
       )}
+    </span>
+  );
+}
+
+/** The one red mark: small, still, no glow. */
+export function LiveTag({ className }: { className?: string }) {
+  return (
+    <span className={cn('rounded-[4px] bg-danger px-1.5 py-[3px] text-[10px] leading-none font-bold tracking-[0.06em] text-white', className)}>
+      LIVE
     </span>
   );
 }
@@ -230,7 +218,7 @@ export function LiveComments({
         id: shout.id,
         at: Date.now(),
         node: (
-          <p className="live-pop mx-auto w-fit rounded-full border border-online/40 bg-online/25 px-3 py-1 text-center text-[0.6875rem] font-bold text-white backdrop-blur-glass" style={{ animation: 'live-pop 220ms ease-out' }}>
+          <p className="live-pop mx-auto w-fit rounded-full bg-black/40 px-3 py-1 text-center text-[12px] font-semibold text-white" style={{ animation: 'live-pop 200ms ease-out' }}>
             {shout.text}
           </p>
         ),
@@ -258,20 +246,20 @@ export function LiveComments({
               index < list.length - 4 && 'opacity-60',
             )}
           >
-            <span className="live-rise block text-[0.8125rem] leading-snug text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]" style={{ animation: 'live-rise 180ms ease-out' }}>
-              <span className="mr-1.5 font-semibold text-white/90">{comment.userName}</span>
+            <span className="live-rise block text-[14px] leading-snug text-white [text-shadow:0_1px_6px_rgba(0,0,0,0.55)]" style={{ animation: 'live-rise 200ms ease-out' }}>
+              <span className="mr-1.5 font-semibold text-white/70">{comment.userName}</span>
               {comment.body}
             </span>
           </button>
         ) : (
           <p
             className={cn(
-              'live-rise w-fit max-w-full text-[0.8125rem] leading-snug text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)] transition-opacity duration-500',
+              'live-rise w-fit max-w-full text-[14px] leading-snug text-white [text-shadow:0_1px_6px_rgba(0,0,0,0.55)] transition-opacity duration-500',
               index < list.length - 4 && 'opacity-60',
             )}
-            style={{ animation: 'live-rise 180ms ease-out' }}
+            style={{ animation: 'live-rise 200ms ease-out' }}
           >
-            <span className="mr-1.5 font-semibold text-white/90">{comment.userName}</span>
+            <span className="mr-1.5 font-semibold text-white/70">{comment.userName}</span>
             {comment.body}
           </p>
         ),
@@ -283,7 +271,7 @@ export function LiveComments({
         id: join.id,
         at: join.at,
         node: (
-          <p className="live-rise w-fit text-[0.6875rem] text-white/60 drop-shadow-[0_1px_2px_rgba(0,0,0,0.7)]" style={{ animation: 'live-rise 180ms ease-out' }}>
+          <p className="live-rise w-fit text-[12px] text-white/55 [text-shadow:0_1px_6px_rgba(0,0,0,0.55)]" style={{ animation: 'live-rise 200ms ease-out' }}>
             {join.userName} joined
           </p>
         ),
@@ -295,7 +283,7 @@ export function LiveComments({
     <div
       ref={boxRef}
       className={cn(
-        'flex max-h-52 min-h-0 flex-col justify-end gap-1 overflow-y-auto',
+        'scrollbar-none flex max-h-56 min-h-0 flex-col justify-end gap-1.5 overflow-y-auto [mask-image:linear-gradient(to_bottom,transparent,black_28%)]',
         onPin ? 'pointer-events-auto' : 'pointer-events-none',
       )}
       aria-live="polite"
@@ -319,9 +307,10 @@ export function LivePin({
   onUnpin?: () => void;
 }) {
   return (
-    <div className="live-pop flex w-fit max-w-full items-center gap-2 rounded-full border border-white/25 bg-black/40 py-1 pr-1.5 pl-3 backdrop-blur-glass" style={{ animation: 'live-pop 220ms ease-out' }}>
-      <p className="min-w-0 truncate text-caption text-white">
-        <span className="mr-1.5 font-semibold">📌 {comment.userName}</span>
+    <div className="live-pop flex w-fit max-w-full items-center gap-2 rounded-xl bg-black/40 py-2 pr-2 pl-3" style={{ animation: 'live-pop 200ms ease-out' }}>
+      <Pin size={14} strokeWidth={2} className="shrink-0 text-white/70" aria-hidden />
+      <p className="min-w-0 truncate text-[13px] text-white">
+        <span className="mr-1.5 font-semibold text-white/70">{comment.userName}</span>
         {comment.body}
       </p>
       {canUnpin && (
@@ -329,9 +318,9 @@ export function LivePin({
           type="button"
           aria-label="Unpin comment"
           onClick={onUnpin}
-          className="focus-ring grid size-6 shrink-0 place-items-center rounded-full bg-white/20 text-[0.6875rem] font-bold text-white"
+          className="focus-ring grid size-6 shrink-0 place-items-center rounded-full text-white/70"
         >
-          ×
+          <X size={14} strokeWidth={2} />
         </button>
       )}
     </div>
@@ -364,7 +353,7 @@ export function LiveHearts({ hearts }: { hearts: LiveHeart[] }) {
               ['--drift' as string]: `${((hashId(heart.id) + index * 41) % 48) - 24}px`,
             }}
           >
-            <HeartIcon size={24 + ((hashId(heart.id) + index) % 14)} fill="currentColor" />
+            <Heart size={22 + ((hashId(heart.id) + index) % 10)} fill="currentColor" strokeWidth={0} />
           </span>
         );
       })}
@@ -429,17 +418,7 @@ export function LiveComposer({
 
   return (
     <div className="relative flex items-center gap-2">
-      {combo >= 3 && (
-        <span
-          key={combo}
-          aria-hidden
-          className="live-pop absolute -top-7 right-1 rounded-full bg-danger px-2 py-0.5 text-[0.6875rem] font-bold text-white tabular-nums shadow-sm"
-          style={{ animation: 'live-pop 200ms ease-out' }}
-        >
-          ×{combo}
-        </span>
-      )}
-      <div className="flex min-w-0 flex-1 items-center gap-1 rounded-full border border-white/30 bg-black/30 backdrop-blur-glass">
+      <div className="flex h-11 min-w-0 flex-1 items-center gap-1 rounded-full bg-black/35 ring-1 ring-white/10 transition-[box-shadow] duration-150 focus-within:ring-white/30">
         <input
           value={draft}
           onChange={(event) => setDraft(event.target.value.slice(0, 200))}
@@ -450,7 +429,7 @@ export function LiveComposer({
           onTouchEnd={(event) => event.stopPropagation()}
           placeholder={placeholder}
           aria-label="Add a comment"
-          className="focus-ring min-w-0 flex-1 bg-transparent px-4 py-2.5 text-body text-white outline-none placeholder:text-white/60"
+          className="min-w-0 flex-1 bg-transparent px-4 text-[15px] text-white outline-none placeholder:text-white/50"
         />
         {draft.trim() && (
           <button
@@ -458,10 +437,10 @@ export function LiveComposer({
             aria-label="Send comment"
             onClick={submit}
             onPointerDown={(event) => event.stopPropagation()}
-            className="live-pop focus-ring mr-1 grid size-9 shrink-0 place-items-center rounded-full bg-white text-ink transition-opacity duration-100 active:opacity-60"
-            style={{ animation: 'live-pop 200ms ease-out' }}
+            className="live-pop focus-ring mr-1 grid size-9 shrink-0 place-items-center rounded-full bg-white text-black transition-opacity duration-150 active:opacity-60"
+            style={{ animation: 'live-pop 160ms ease-out' }}
           >
-            <SendIcon size={17} />
+            <ArrowUp size={18} strokeWidth={2.25} />
           </button>
         )}
       </div>
@@ -475,7 +454,7 @@ export function LiveComposer({
           'transition-opacity duration-100 active:opacity-60',
         )}
       >
-        <HeartIcon size={combo >= 25 ? 30 : 26} />
+        <Heart size={24} strokeWidth={1.75} className={cn('transition-transform duration-150', combo > 0 && 'scale-110 fill-danger text-danger')} />
       </button>
     </div>
   );
@@ -524,32 +503,31 @@ export function LiveGoal({
                 animationDelay: `${(i % 4) * 120}ms`,
               }}
             >
-              <HeartIcon size={16 + ((i * 13) % 12)} fill="currentColor" />
+              <Heart size={16 + ((i * 13) % 10)} fill="currentColor" strokeWidth={0} />
             </span>
           ))}
         </div>
       )}
     <div
       className={cn(
-        'rounded-2xl border px-3 py-2 backdrop-blur-glass',
-        done ? 'border-online/50 bg-online/20' : 'border-white/20 bg-black/30',
+        'rounded-xl bg-black/40 px-3 py-2.5',
       )}
       role="status"
       aria-label={done ? `Goal reached: ${title}` : `Goal: ${title}, ${current} of ${target} hearts`}
     >
       <div className="flex items-baseline justify-between gap-2">
-        <p className="min-w-0 truncate text-[0.6875rem] font-semibold text-white">
-          {done ? `🎉 ${title}` : `🎯 ${title || 'Hearts goal'}`}
+        <p className="min-w-0 truncate text-[13px] font-medium text-white">
+          {title || 'Hearts goal'}
         </p>
-        <p className="shrink-0 text-[0.6875rem] font-bold text-white tabular-nums">
+        <p className="shrink-0 text-[12px] font-semibold text-white/70 tabular-nums">
           {done ? 'Done' : `${current}/${target}`}
         </p>
       </div>
-      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/20">
+      <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/15">
         <div
           className={cn(
             'h-full rounded-full transition-[width] duration-500 ease-standard',
-            done ? 'bg-online' : 'bg-brand-gradient',
+            done ? 'bg-online' : 'bg-white',
           )}
           style={{ width: `${Math.round(ratio * 100)}%` }}
         />
@@ -686,7 +664,10 @@ export function FanRow({
         {you && <span className="ml-1.5 text-caption text-brand">· you</span>}
       </span>
       {count !== undefined && (
-        <span className="shrink-0 text-caption font-bold text-danger tabular-nums">♥ {count}</span>
+        <span className="flex shrink-0 items-center gap-1 text-caption font-semibold text-text-secondary tabular-nums">
+          <Heart size={13} fill="currentColor" strokeWidth={0} className="text-danger" aria-hidden />
+          {count}
+        </span>
       )}
       {action}
     </li>
@@ -706,10 +687,16 @@ export function RemoteVideo({
   stream,
   className,
   label,
+  fit = 'cover',
+  compact = false,
 }: {
   stream: MediaStream | undefined;
   className?: string;
   label: string;
+  /** `contain` for a shared screen: every pixel of a document matters. */
+  fit?: 'cover' | 'contain';
+  /** A small corner tile: the sound prompt is just the icon. */
+  compact?: boolean;
 }) {
   const ref = useRef<HTMLVideoElement | null>(null);
   const [needsTap, setNeedsTap] = useState(false);
@@ -739,21 +726,28 @@ export function RemoteVideo({
 
   return (
     <span className={cn('relative block size-full', className)}>
-      <video ref={ref} playsInline aria-label={label} className="absolute inset-0 size-full object-cover" />
+      <video ref={ref} playsInline aria-label={label} className={cn('absolute inset-0 size-full', fit === 'contain' ? 'object-contain' : 'object-cover')} />
       {needsTap && (
         <button
           type="button"
           onClick={unmute}
-          className="focus-ring absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-black/55 px-4 py-2 text-caption font-semibold whitespace-nowrap text-white backdrop-blur-glass transition-opacity duration-100 active:opacity-60"
+          aria-label="Turn sound on"
+          className={cn(
+            'focus-ring absolute top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-full bg-black/55 text-[14px] font-medium whitespace-nowrap text-white transition-opacity duration-150 active:opacity-60',
+            compact ? 'size-10 justify-center' : 'px-4 py-2.5',
+          )}
         >
-          <span aria-hidden>🔇</span> Tap for sound
+          <VolumeX size={17} strokeWidth={1.75} aria-hidden />
+          {!compact && 'Tap for sound'}
         </button>
       )}
     </span>
   );
 }
 
-/** Ticks `mm:ss` (or `h:mm:ss`) from a start instant. */export function useLiveTimer(startedAt: number | undefined): string {  const [now, setNow] = useState(() => Date.now());
+/** Ticks `mm:ss` (or `h:mm:ss`) from a start instant. */
+export function useLiveTimer(startedAt: number | undefined): string {
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
@@ -780,5 +774,116 @@ export function LiveTimer({ startedAt, className }: { startedAt: number | undefi
     <span className={className} role="timer">
       {text}
     </span>
+  );
+}
+
+/**
+ * The picture, for every seat.
+ *
+ * - Camera only: the face fills the screen.
+ * - A shared screen: it fills the screen whole (`contain`, nothing cropped off
+ *   a document), and the face rides small in the corner.
+ * - No picture at all (mic only, or camera off): the face as a still, and the
+ *   voice keeps playing from a hidden element.
+ */
+export function LiveStage({
+  camera,
+  cameraNode,
+  cameraHasVideo,
+  screen,
+  name,
+  id,
+  avatarUrl,
+  waiting,
+  chrome,
+  note,
+}: {
+  /** A remote camera + mic. */
+  camera?: MediaStream | undefined;
+  /** The host's own preview element, in place of `camera`. */
+  cameraNode?: React.ReactNode;
+  /** Whether `cameraNode` shows anything. Remote streams answer for themselves. */
+  cameraHasVideo?: boolean;
+  screen?: MediaStream | undefined;
+  name: string;
+  id: string | undefined;
+  avatarUrl?: string;
+  /** Still joining the room. */
+  waiting?: boolean;
+  /** Controls showing: the corner face steps down below the top bar. */
+  chrome?: boolean;
+  /** One quiet line under the still face. */
+  note?: string;
+}) {
+  const hasVideo = cameraNode ? Boolean(cameraHasVideo) : Boolean(camera && camera.getVideoTracks().length > 0);
+  const face = cameraNode ?? (camera ? <RemoteVideo stream={camera} label={`${name}'s camera`} compact={Boolean(screen)} /> : null);
+
+  const still = (
+    <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-8 text-center">
+      <Avatar name={name} id={id} {...(avatarUrl ? { src: avatarUrl } : {})} size="lg" />
+      <p className="text-[15px] font-semibold text-white">{name}</p>
+      {waiting ? (
+        <p className="flex items-center gap-2 text-[13px] text-white/55">
+          <span className="size-1.5 animate-pulse rounded-full bg-white/60" aria-hidden />
+          Joining
+        </p>
+      ) : (
+        note && <p className="text-[13px] text-white/55">{note}</p>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="absolute inset-0 bg-black">
+      {screen ? (
+        <>
+          <RemoteVideo stream={screen} label={`${name}'s screen`} fit="contain" />
+          {face && (
+            <div
+              className={cn(
+                'absolute right-4 z-[5] aspect-[3/4] w-[96px] overflow-hidden rounded-2xl bg-neutral-900 shadow-[0_8px_24px_rgba(0,0,0,0.45)] ring-1 ring-white/10 transition-[top] duration-300 sm:w-[132px]',
+                chrome ? 'top-[calc(max(0.875rem,env(safe-area-inset-top))+3.75rem)]' : 'top-[max(0.875rem,env(safe-area-inset-top))]',
+                !hasVideo && 'invisible',
+              )}
+            >
+              {face}
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          {face && <div className={cn('absolute inset-0', !hasVideo && 'invisible')}>{face}</div>}
+          {(!hasVideo || waiting) && still}
+        </>
+      )}
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-black/55 to-transparent" />
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-80 bg-gradient-to-t from-black/70 via-black/25 to-transparent" />
+    </div>
+  );
+}
+
+/**
+ * Your own camera, always muted.
+ *
+ * Takes the stream rather than a shared ref: the picture moves between full
+ * screen and the corner when a screen share starts, and a ref filled once by
+ * the preview hook left the moved element black.
+ */
+export function LocalVideo({ stream, mirror, className }: { stream: MediaStream | undefined; mirror?: boolean; className?: string }) {
+  const ref = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    element.srcObject = stream ?? null;
+    if (stream) void element.play().catch(() => undefined);
+  }, [stream]);
+  return (
+    <video
+      ref={ref}
+      playsInline
+      muted
+      autoPlay
+      className={cn('absolute inset-0 size-full object-cover', mirror && '-scale-x-100', className)}
+    />
   );
 }

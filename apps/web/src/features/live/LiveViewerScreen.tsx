@@ -8,13 +8,14 @@
  * viewer count are the social proof; the guest button is the way in.
  */
 
-import { Avatar, CheckIcon, CloseIcon, PingoDot, ShareIcon, UsersIcon, cn } from '@pingo/ui';
+import { Avatar, PingoDot, cn } from '@pingo/ui';
+import { Check, Hand, Send, UserPlus, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useProfile, type FollowState } from '@pingo/core';
 
 import { Sheet, SheetCancel } from '../../components/Sheet.js';
-import type { LiveViewerRoom } from '../../lib/livekit/live-room.js';
+import type { LiveViewerFeed, LiveViewerRoom } from '../../lib/livekit/live-room.js';
 import { useLive } from './LiveContext.js';
 import {
   FanRow,
@@ -25,9 +26,8 @@ import {
   LivePin,
   LiveGoal,
   LiveMotion,
-  LiveGrade,
   LiveIconButton,
-  RemoteVideo,
+  LiveStage,
   buzz,
   readBumpStreak,
   useTapGestures,
@@ -61,7 +61,8 @@ export function LiveViewerScreen() {
   const mounted = useMountedRef();
 
   const roomRef = useRef<LiveViewerRoom | undefined>(undefined);
-  const [remoteStream, setRemoteStream] = useState<MediaStream | undefined>();
+  const [feed, setFeed] = useState<LiveViewerFeed>({ camera: undefined, screen: undefined });
+  /** In the room. The picture may still be absent: a host on mic only is live too. */
   const [joined, setJoined] = useState(false);
   const [chrome, setChrome] = useState(true);
   const [shared, setShared] = useState(false);
@@ -69,13 +70,10 @@ export function LiveViewerScreen() {
   const [follow, setFollow] = useState<FollowState | undefined>();
   const [requesting, setRequesting] = useState(false);
   const [fansTab, setFansTab] = useState(false);
-  /** Consecutive lives of this host watched. The streak that brings you back. */
-  const [streak, setStreak] = useState(1);
-
-  // Counted once per mount: walking in extends the streak.
+  // Counted once per mount: walking in extends the streak (kept for later, not shown).
   useEffect(() => {
     if (live && meId && live.hostId !== meId) {
-      setStreak(readBumpStreak(live.hostId, live.id));
+      readBumpStreak(live.hostId, live.id);
       buzz(10);
     }
   }, [live?.id]);
@@ -116,19 +114,17 @@ export function LiveViewerScreen() {
         if (cancelled) return;
         const room = await joinLiveAsViewer(
           grant,
-          (stream) => {
-            // A fresh object per arrival: the room grows one shared stream in
-            // place, and React only paints what changes identity.
-            if (mounted.current) {
-              setRemoteStream(new MediaStream(stream.getTracks()));
-              setJoined(true);
-            }
+          (next) => {
+            if (mounted.current) setFeed(next);
+          },
+          () => {
+            if (mounted.current) setFeed({ camera: undefined, screen: undefined });
           },
           () => {
             if (mounted.current) setJoined(false);
           },
           () => {
-            if (mounted.current) setJoined(false);
+            if (mounted.current) setJoined(true);
           },
         );
         if (cancelled) {
@@ -228,10 +224,8 @@ export function LiveViewerScreen() {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 bg-backdrop px-8 text-center">
         <Avatar name={live?.hostName ?? '?'} id={live?.hostId} {...(live?.hostAvatarUrl ? { src: live.hostAvatarUrl } : {})} size="lg" />
-        <p className="mt-2 text-h2 text-white">This live has ended</p>
-        <p className="text-body text-white/60">
-          {live ? `${live.hostName}'s broadcast is over.` : 'It may have just finished.'}
-        </p>
+        <p className="mt-3 text-[19px] font-semibold text-white">Live ended</p>
+        <p className="text-[14px] text-white/55">{live ? `${live.hostName} has finished.` : 'It may have just finished.'}</p>
         <button
           type="button"
           onClick={leave}
@@ -246,35 +240,27 @@ export function LiveViewerScreen() {
   const asked = mySeat?.status === 'requested';
 
   return (
-    <div ref={gestures} className="relative flex h-full touch-none flex-col overflow-hidden bg-backdrop select-none">
+    <div ref={gestures} className="relative flex h-full touch-none flex-col overflow-hidden bg-black select-none">
       <LiveMotion />
-      {/* ---- picture ------------------------------------------------------ */}
-      <div className="absolute inset-0">
-        {remoteStream && (
-          <RemoteVideo stream={remoteStream} label={`${live.hostName}'s live video`} />
-        )}
-        {!joined && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-8 text-center">
-            <Avatar name={live.hostName} id={live.hostId} {...(live.hostAvatarUrl ? { src: live.hostAvatarUrl } : {})} size="lg" />
-            <p className="text-body font-medium text-white">{live.hostName} is live</p>
-            <p className="flex items-center gap-2 text-caption text-white/60">
-              <PingoDot state="loading" size={4} />
-              Joining the broadcast…
-            </p>
-          </div>
-        )}
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/50 to-transparent" />
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-72 bg-gradient-to-t from-black/65 to-transparent" />
-        <LiveGrade />
-      </div>
+      <LiveStage
+        camera={feed.camera}
+        screen={feed.screen}
+        name={live.hostName}
+        id={live.hostId}
+        {...(live.hostAvatarUrl ? { avatarUrl: live.hostAvatarUrl } : {})}
+        waiting={!joined}
+        chrome={chrome}
+        note="Camera is off"
+      />
 
       <LiveHearts hearts={hearts} />
 
       {/* A wave landing: the host noticed you, personally. */}
       {wave && (
         <div className="pointer-events-none absolute inset-x-0 top-24 z-20 flex justify-center">
-          <p className="live-pop rounded-full bg-white px-4 py-2 text-body font-semibold text-ink shadow-lg" style={{ animation: 'live-pop 220ms ease-out' }}>
-            👋 {wave.fromName} waved at you
+          <p className="live-pop flex items-center gap-2 rounded-full bg-white px-4 py-2 text-[14px] font-medium text-black" style={{ animation: 'live-pop 200ms ease-out' }}>
+            <Hand size={16} strokeWidth={1.75} aria-hidden />
+            {wave.fromName} waved at you
           </p>
         </div>
       )}
@@ -282,14 +268,15 @@ export function LiveViewerScreen() {
       {/* ---- top ------------------------------------------------------------ */}
       <div
         className={cn(
-          'relative z-10 flex items-start justify-between gap-3 px-4 pt-[max(0.875rem,env(safe-area-inset-top))]',
-          'transition-opacity duration-200',
+          'relative z-10 flex items-center justify-between gap-3 px-4 pt-[max(0.875rem,env(safe-area-inset-top))]',
+          'transition-opacity duration-300',
           !chrome && 'pointer-events-none opacity-0',
         )}
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="min-w-0">
           <LiveHostCluster
-            hostName={live.hostName}
+            onViewers={() => setShowViewers(true)}
+            hostName={onAirGuest ? `${live.hostName} + ${onAirGuest.userName.split(' ')[0]}` : live.hostName}
             hostId={live.hostId}
             {...(live.hostAvatarUrl ? { hostAvatarUrl: live.hostAvatarUrl } : {})}
             viewerCount={audience}
@@ -299,18 +286,13 @@ export function LiveViewerScreen() {
                 ? { followLabel: 'Requested' }
                 : {})}
           />
-          {onAirGuest && (
-            <span className="shrink-0 rounded-full bg-black/45 px-2.5 py-1 text-[0.6875rem] font-medium text-white backdrop-blur-glass">
-              + {onAirGuest.userName.split(' ')[0]}
-            </span>
-          )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <LiveIconButton label={shared ? 'Link copied' : 'Share live'} onClick={() => void share()}>
-            {shared ? <CheckIcon size={18} /> : <ShareIcon size={18} />}
+            {shared ? <Check size={19} strokeWidth={2} /> : <Send size={18} strokeWidth={1.75} />}
           </LiveIconButton>
           <LiveIconButton label="Leave live" onClick={leave}>
-            <CloseIcon size={19} />
+            <X size={20} strokeWidth={1.75} />
           </LiveIconButton>
         </div>
       </div>
@@ -318,52 +300,45 @@ export function LiveViewerScreen() {
       {/* ---- bottom ----------------------------------------------------------- */}
       <div
         className={cn(
-          'relative z-10 mt-auto space-y-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]',
-          'transition-opacity duration-200',
+          'relative z-10 mt-auto space-y-3 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]',
+          'transition-opacity duration-300',
           !chrome && 'pointer-events-none opacity-0',
         )}
       >
-        <button
-          type="button"
-          onClick={() => setShowViewers(true)}
-          className="focus-ring flex items-center gap-1.5 rounded-full bg-black/35 px-3 py-1.5 text-caption text-white backdrop-blur-glass"
-        >
-          <UsersIcon size={14} />
-          <span className="tabular-nums">{audience}</span>
-          {streak >= 2 && (
-            <span className="font-bold text-white" aria-label={`${streak} live streak`}>
-              · 🔥{streak}
-            </span>
-          )}
-        </button>
-
         {pin && <LivePin comment={pin} />}
 
         {live.goalTarget && (
-          <LiveGoal title={live.goalTitle ?? ''} target={live.goalTarget} current={stats.likesCount} />
+          <div className="max-w-[85%] sm:max-w-sm">
+            <LiveGoal title={live.goalTitle ?? ''} target={live.goalTarget} current={stats.likesCount} />
+          </div>
         )}
 
-        <LiveComments comments={comments} joins={joins} />
+        <div className="max-w-[85%] sm:max-w-sm">
+          <LiveComments comments={comments} joins={joins} />
+        </div>
 
-        <div className="flex items-end gap-2">
+        <div className="flex items-center gap-1.5">
           <div className="min-w-0 flex-1">
-            <LiveComposer onSend={(body) => void sendComment(body)} onHeart={() => sendHeart()} placeholder="Say hi…" />
+            <LiveComposer onSend={(body) => void sendComment(body)} onHeart={() => sendHeart()} placeholder="Add a comment" />
           </div>
-          <LiveIconButton
-            label={asked ? 'Request sent - waiting for host' : 'Request to join the broadcast'}
+          <button
+            type="button"
+            aria-label={asked ? 'Request sent, waiting for the host' : 'Ask to join the live'}
+            onPointerDown={(event) => event.stopPropagation()}
             onClick={() => {
               if (!asked && !requesting) {
                 buzz(12);
                 void askToJoin();
               }
             }}
+            className="focus-ring grid size-11 shrink-0 place-items-center rounded-full text-white transition-opacity duration-150 active:opacity-60"
           >
-            {asked ? <CheckIcon size={19} /> : <UsersIcon size={19} />}
-          </LiveIconButton>
+            {asked ? <Check size={22} strokeWidth={2} /> : <UserPlus size={22} strokeWidth={1.75} />}
+          </button>
         </div>
         {asked && (
-          <p role="status" className="text-center text-[0.6875rem] font-medium text-white/70">
-            Request sent - the host sees you at the door
+          <p role="status" className="text-center text-[12px] text-white/60">
+            Asked to join. The host will see it.
           </p>
         )}
       </div>
@@ -413,7 +388,7 @@ export function LiveViewerScreen() {
             {fansTab &&
               topFans.length === 0 && (
                 <li className="px-1 py-4 text-center text-caption text-text-secondary">
-                  No hearts yet - tap to take the crown.
+                  No hearts yet.
                 </li>
               )}
             {fansTab &&

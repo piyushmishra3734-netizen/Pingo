@@ -7,7 +7,8 @@
  * audience; the host removing you does the same without asking.
  */
 
-import { CloseIcon, PingoDot, cn } from '@pingo/ui';
+import { PingoDot, cn } from '@pingo/ui';
+import { Hand, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
@@ -21,8 +22,9 @@ import {
   LiveGoal,
   LiveTimer,
   LiveMotion,
-  LiveGrade,
   LiveIconButton,
+  LiveTag,
+  LocalVideo,
   RemoteVideo,
   useTapGestures,
 } from './LiveWidgets.js';
@@ -53,8 +55,9 @@ export function LiveGuestScreen() {
   const preview = useLivePreview(true);
   const mounted = useMountedRef();
 
-  const roomRef = useRef<LiveGuestRoom | undefined>(undefined);
+  const roomRef = useRef<(Pick<LiveGuestRoom, 'leave'> & Partial<Pick<LiveGuestRoom, 'replaceStream'>>) | undefined>(undefined);
   const [hostStream, setHostStream] = useState<MediaStream | undefined>();
+  const [hostScreen, setHostScreen] = useState<MediaStream | undefined>();
   const [previewMode, setPreviewMode] = useState(false);
   const [chrome, setChrome] = useState(true);
   const [leaving, setLeaving] = useState(false);
@@ -82,8 +85,14 @@ export function LiveGuestScreen() {
   // No camera: subscribe like a viewer so the host is still visible. The seat
   // is held the same way; only the outgoing picture is missing.
   useEffect(() => {
-    if (!live || live.status !== 'live' || roomRef.current) return;
+    if (!live || live.status !== 'live') return;
+    // On air already: a flipped camera is a new stream, swap its tracks in.
+    if (roomRef.current) {
+      if (preview.stream) void roomRef.current.replaceStream?.(preview.stream).catch(() => undefined);
+      return;
+    }
     if (mySeat && !['invited', 'joined'].includes(mySeat.status)) return;
+    if (preview.status === 'starting') return;
     if (!preview.stream) {
       let cancelled = false;
       (async () => {
@@ -93,11 +102,17 @@ export function LiveGuestScreen() {
           if (cancelled) return;
           const room = await joinLiveAsViewer(
             grant,
-            (stream) => {
-              if (mounted.current) setHostStream(new MediaStream(stream.getTracks()));
+            (feed) => {
+              if (mounted.current) {
+                setHostStream(feed.camera);
+                setHostScreen(feed.screen);
+              }
             },
             () => {
-              if (mounted.current) setHostStream(undefined);
+              if (mounted.current) {
+                setHostStream(undefined);
+                setHostScreen(undefined);
+              }
             },
             () => {
               if (mounted.current) setPreviewMode(true);
@@ -133,6 +148,9 @@ export function LiveGuestScreen() {
           onDisconnected: () => {
             if (mounted.current) setPreviewMode(true);
           },
+          onScreen: (stream) => {
+            if (mounted.current) setHostScreen(stream);
+          },
         });
         if (cancelled) {
           await room.leave().catch(() => undefined);
@@ -149,7 +167,7 @@ export function LiveGuestScreen() {
     return () => {
       cancelled = true;
     };
-  }, [live?.id, live?.status, preview.stream, mySeat?.status, meId, service, mounted]);
+  }, [live?.id, live?.status, preview.stream, preview.status, mySeat?.status, meId, service, mounted]);
 
   useEffect(() => {
     return () => {
@@ -197,74 +215,74 @@ export function LiveGuestScreen() {
   }
 
   const ready = preview.status === 'ready';
-  const headless = preview.status === 'headless';
 
   return (
-    <div ref={gestures} className="relative flex h-full touch-none flex-col overflow-hidden bg-backdrop select-none">
+    <div ref={gestures} className="relative flex h-full touch-none flex-col overflow-hidden bg-black select-none">
       <LiveMotion />
       {/* ---- split: host above, you below ---------------------------------- */}
       <div className="absolute inset-0 flex flex-col">
         <div className="relative h-1/2 overflow-hidden">
-          {hostStream ? (
+          {hostScreen ? (
+            <>
+              <RemoteVideo stream={hostScreen} label={`${live.hostName}'s screen`} fit="contain" />
+              {/* Their voice keeps playing while the screen has the picture. */}
+              {hostStream && <div className="invisible absolute size-0"><RemoteVideo stream={hostStream} label={`${live.hostName}'s camera`} /></div>}
+            </>
+          ) : hostStream ? (
             <RemoteVideo stream={hostStream} label={`${live.hostName}'s video`} />
           ) : (
             <div className="absolute inset-0 grid place-items-center px-8 text-center">
-              <p className="flex items-center gap-2 text-caption text-white/70">
-                <PingoDot state="loading" size={4} />
-                Connecting to {live.hostName}…
+              <p className="flex items-center gap-2 text-[13px] text-white/60">
+                <span className="size-1.5 animate-pulse rounded-full bg-white/60" aria-hidden />
+                Connecting to {live.hostName}
               </p>
             </div>
           )}
-          <span className="absolute bottom-2 left-3 rounded-full bg-black/45 px-2.5 py-1 text-[0.6875rem] font-semibold text-white backdrop-blur-glass">
+          <span className="absolute bottom-3 left-4 text-[13px] font-semibold text-white [text-shadow:0_1px_6px_rgba(0,0,0,0.6)]">
             {live.hostName}
           </span>
         </div>
-        <div className="relative h-1/2 overflow-hidden border-t-2 border-backdrop">
-          {headless ? (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
-              <p className="text-caption font-medium text-white/80">Your camera is off</p>
-            </div>
-          ) : ready ? (
-            <video
-              ref={preview.videoRef}
-              playsInline
-              muted
-              className={cn('absolute inset-0 size-full object-cover', preview.facing === 'user' && '-scale-x-100')}
-            />
+        <div className="relative h-1/2 overflow-hidden border-t border-black">
+          {ready ? (
+            <LocalVideo stream={preview.stream} mirror={preview.facing === 'user'} />
           ) : preview.status === 'failed' ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-8 text-center">
-              <p className="text-caption text-white/80">Camera unavailable on this screen.</p>
+              <p className="text-[13px] text-white/70">Camera isn't available</p>
               <button
                 type="button"
                 onClick={preview.goHeadless}
-                className="focus-ring rounded-full bg-white px-4 py-2 text-caption font-semibold text-ink"
+                className="focus-ring rounded-full bg-white px-4 py-2 text-[13px] font-semibold text-black"
               >
                 Continue without camera
               </button>
             </div>
-          ) : (
+          ) : preview.status === 'starting' ? (
             <div className="absolute inset-0 grid place-items-center">
               <PingoDot state="loading" size={6} label="Starting camera" />
             </div>
+          ) : (
+            <div className="absolute inset-0 grid place-items-center px-8 text-center">
+              <p className="text-[13px] text-white/60">{preview.status === 'audio' ? 'No camera. They can hear you.' : 'Your camera is off'}</p>
+            </div>
           )}
-            <span className="absolute bottom-2 left-3 rounded-full bg-danger px-2.5 py-1 text-[0.6875rem] font-bold text-white">
-              YOU · <LiveTimer startedAt={live.startedAt} />
-            </span>
+          <span className="absolute bottom-3 left-4 flex items-center gap-2 text-[13px] font-semibold text-white tabular-nums [text-shadow:0_1px_6px_rgba(0,0,0,0.6)]">
+            <LiveTag />
+            You · <LiveTimer startedAt={live.startedAt} />
+          </span>
           {previewMode && (
-            <span className="absolute top-2 left-3 rounded-lg bg-black/45 px-2 py-1 text-[0.6875rem] text-white/85 backdrop-blur-glass">
-              Preview mode
-            </span>
+            <span className="absolute top-3 left-4 text-[12px] text-white/60">Not connected</span>
           )}
         </div>
-        <LiveGrade />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-72 bg-gradient-to-t from-black/70 to-transparent" />
       </div>
 
       <LiveHearts hearts={hearts} />
 
       {wave && (
         <div className="pointer-events-none absolute inset-x-0 top-24 z-20 flex justify-center">
-          <p className="live-pop rounded-full bg-white px-4 py-2 text-body font-semibold text-ink shadow-lg" style={{ animation: 'live-pop 220ms ease-out' }}>
-            👋 {wave.fromName} waved at you
+          <p className="live-pop flex items-center gap-2 rounded-full bg-white px-4 py-2 text-[14px] font-medium text-black" style={{ animation: 'live-pop 200ms ease-out' }}>
+            <Hand size={16} strokeWidth={1.75} aria-hidden />
+            {wave.fromName} waved at you
           </p>
         </div>
       )}
@@ -278,14 +296,14 @@ export function LiveGuestScreen() {
         )}
       >
         <LiveIconButton label="Leave the broadcast" onClick={() => void leaveSeat()}>
-          <CloseIcon size={19} />
+          <X size={20} strokeWidth={1.75} />
         </LiveIconButton>
       </div>
 
       {/* ---- bottom ----------------------------------------------------------- */}
       <div
         className={cn(
-          'relative z-10 mt-auto space-y-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]',
+          'relative z-10 mt-auto space-y-3 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]',
           'transition-opacity duration-200',
           !chrome && 'pointer-events-none opacity-0',
         )}
@@ -294,16 +312,23 @@ export function LiveGuestScreen() {
         {live.goalTarget && (
           <LiveGoal title={live.goalTitle ?? ''} target={live.goalTarget} current={stats.likesCount} />
         )}
-        <LiveComments comments={comments} joins={joins} />
-        <LiveComposer onSend={(body) => void sendComment(body)} onHeart={() => sendHeart()} />
-        <button
-          type="button"
-          disabled={leaving}
-          onClick={() => void leaveSeat()}
-          className="focus-ring w-full rounded-full border border-white/30 bg-black/30 py-2.5 text-caption font-semibold text-white backdrop-blur-glass transition-transform duration-instant active:scale-[0.98] disabled:opacity-50"
-        >
-          {leaving ? 'Leaving…' : 'Step down'}
-        </button>
+        <div className="max-w-[85%] sm:max-w-sm">
+          <LiveComments comments={comments} joins={joins} />
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <LiveComposer onSend={(body) => void sendComment(body)} onHeart={() => sendHeart()} placeholder="Add a comment" />
+          </div>
+          <button
+            type="button"
+            disabled={leaving}
+            onClick={() => void leaveSeat()}
+            onPointerDown={(event) => event.stopPropagation()}
+            className="focus-ring h-11 shrink-0 rounded-full bg-white/15 px-4 text-[14px] font-semibold text-white transition-opacity duration-150 active:opacity-60 disabled:opacity-50"
+          >
+            {leaving ? 'Leaving' : 'Step down'}
+          </button>
+        </div>
       </div>
 
       <span className="sr-only" aria-live="polite">

@@ -7,26 +7,32 @@
  * screen is the whole of the layout - host above, guest below, names on both.
  */
 
+import { PingoDot, cn } from '@pingo/ui';
 import {
-  CameraFlipIcon,
-  CheckIcon,
-  CloseIcon,
-  CommentIcon,
-  EyeIcon,
-  HeartIcon,
-  MoreIcon,
-  PingoDot,
-  ShareIcon,
-  UsersIcon,
-  VideoOffIcon,
-  cn,
-} from '@pingo/ui';
+  Ellipsis,
+  Eye,
+  Send,
+  Hand,
+  Heart,
+  Link,
+  MessageSquare,
+  MessageSquareOff,
+  Mic,
+  MicOff,
+  ScreenShare,
+  ScreenShareOff,
+  SwitchCamera,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useChat } from '@pingo/core';
 
 import { Sheet, SheetCancel, SheetItem } from '../../components/Sheet.js';
 import type { LiveHostRoom } from '../../lib/livekit/live-room.js';
+import { liveScreenShareMode, startNativeLiveScreenShare, stopNativeScreenShare } from '../../lib/livekit/native-screen.js';
 import { useLive } from './LiveContext.js';
 import {
   LiveComments,
@@ -37,9 +43,11 @@ import {
   LiveGoal,
   LiveTimer,
   LiveMotion,
-  LiveGrade,
   LiveIconButton,
+  LiveStage,
+  LiveTag,
   FanRow,
+  LocalVideo,
   RemoteVideo,
   buzz,
   useTapGestures,
@@ -96,6 +104,11 @@ export function LiveHostScreen() {
 
   const roomRef = useRef<LiveHostRoom | undefined>(undefined);
   const [guestStream, setGuestStream] = useState<MediaStream | undefined>();
+  /** What is on air as a screen: this browser's capture, or the phone's native one coming back. */
+  const [screen, setScreen] = useState<MediaStream | undefined>();
+  const [screenBusy, setScreenBusy] = useState(false);
+  const [connected, setConnected] = useState(false);
+  const shareMode = liveScreenShareMode();
   const likesRef = useRef(0);
   const joinsRef = useRef<Set<string>>(new Set());
   const endedAtRef = useRef<number | undefined>(undefined);
@@ -130,9 +143,16 @@ export function LiveHostScreen() {
 
   // ---- publish -----------------------------------------------------------
   useEffect(() => {
-    if (!live || live.status !== 'live' || roomRef.current) return;
-    // No tracks, nothing to publish - the room is skipped and the flow runs
-    // on broadcast only. Testing without a camera, not a failure.
+    if (!live || live.status !== 'live') return;
+    const room = roomRef.current;
+    // Already on air: a flipped camera is a new stream, so swap the tracks in.
+    if (room) {
+      if (preview.stream) void room.replaceStream(preview.stream).catch(() => undefined);
+      return;
+    }
+    // Still asking for the camera: wait, this is not a failure yet.
+    if (preview.status === 'starting') return;
+    // No tracks at all (testing mode, or nothing allowed): comments and hearts only.
     if (!preview.stream) {
       setPreviewMode(true);
       return;
@@ -144,7 +164,7 @@ export function LiveHostScreen() {
         const grant = await fetchLiveGrant(live.id);
         const { joinLiveAsHost } = await import('../../lib/livekit/live-room.js');
         if (cancelled) return;
-        const room = await joinLiveAsHost(grant, preview.stream!, {
+        const joined = await joinLiveAsHost(grant, preview.stream!, {
           onCoStream: (_userId, stream) => {
             if (mounted.current) setGuestStream(new MediaStream(stream.getTracks()));
           },
@@ -152,15 +172,26 @@ export function LiveHostScreen() {
             if (mounted.current) setGuestStream(undefined);
           },
           onDisconnected: () => {
-            if (mounted.current) setPreviewMode(true);
+            if (mounted.current) {
+              setPreviewMode(true);
+              setConnected(false);
+            }
+          },
+          // The phone's native share comes back here; a desktop share is set directly.
+          onScreen: (stream) => {
+            if (mounted.current && shareMode === 'native') setScreen(stream);
           },
         });
         if (cancelled) {
-          await room.leave().catch(() => undefined);
+          await joined.leave().catch(() => undefined);
           return;
         }
-        roomRef.current = room;
-        room.onViewersChanged(() => undefined);
+        roomRef.current = joined;
+        joined.onViewersChanged(() => undefined);
+        if (mounted.current) {
+          setPreviewMode(false);
+          setConnected(true);
+        }
       } catch {
         if (!cancelled && mounted.current) setPreviewMode(true);
       }
@@ -169,13 +200,44 @@ export function LiveHostScreen() {
     return () => {
       cancelled = true;
     };
-  }, [live?.id, live?.status, preview.stream, mounted]);
+  }, [live?.id, live?.status, preview.stream, preview.status, mounted]);
+
+  // ---- screen share ----------------------------------------------------------
+  const toggleScreen = async () => {
+    if (!live || screenBusy) return;
+    const room = roomRef.current;
+    setScreenBusy(true);
+    try {
+      if (screen) {
+        if (shareMode === 'native') await stopNativeScreenShare();
+        else await room?.stopScreenShare();
+        setScreen(undefined);
+      } else if (shareMode === 'native') {
+        // The system asks for consent; the picture arrives through onScreen.
+        await startNativeLiveScreenShare(live.id);
+      } else if (room) {
+        const captured = await room.startScreenShare(() => {
+          if (mounted.current) setScreen(undefined);
+        });
+        if (mounted.current) setScreen(new MediaStream(captured.getVideoTracks()));
+      }
+      buzz(12);
+    } catch {
+      // Cancelled in the picker, or refused: nothing changes on air.
+    } finally {
+      if (mounted.current) setScreenBusy(false);
+    }
+  };
+
+  // Mic on/off is the preview's track switch, so it holds across a camera flip.
+  const micOn = !preview.muted;
 
   useEffect(() => {
     return () => {
       const room = roomRef.current;
       roomRef.current = undefined;
       if (room) void room.leave().catch(() => undefined);
+      void stopNativeScreenShare().catch(() => undefined);
     };
   }, []);
 
@@ -294,6 +356,7 @@ export function LiveHostScreen() {
     }
     const room = roomRef.current;
     roomRef.current = undefined;
+    await stopNativeScreenShare().catch(() => undefined);
     if (room) await room.leave().catch(() => undefined);
     if (!mounted.current) return;
     const endedAt = endedAtRef.current ?? Date.now();
@@ -335,10 +398,7 @@ export function LiveHostScreen() {
   if (live.status === 'ended' && !summary) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 bg-backdrop px-8 text-center">
-        <span className="grid size-16 place-items-center rounded-full bg-brand-gradient text-on-brand">
-          <CheckIcon size={30} />
-        </span>
-        <p className="text-h2 text-white">Live ended</p>
+        <p className="text-[19px] font-semibold text-white">Live ended</p>
         <button
           type="button"
           onClick={() => navigate('/chats')}
@@ -353,27 +413,24 @@ export function LiveHostScreen() {
   if (summary) {
     return (
       <div className="flex h-full flex-col items-center justify-center bg-backdrop px-8 text-center">
-        <span className="grid size-16 place-items-center rounded-full bg-brand-gradient text-on-brand">
-          <CheckIcon size={30} />
-        </span>
-        <h1 className="mt-5 text-h1 text-white">Live ended</h1>
-        <p className="mt-1.5 text-body text-white/60">{summary.duration} on air</p>
-        <dl className="mt-7 grid w-full max-w-xs grid-cols-3 gap-2">
+        <h1 className="text-[22px] font-semibold text-white">Live ended</h1>
+        <p className="mt-1 text-[14px] text-white/55 tabular-nums">{summary.duration} on air</p>
+        <dl className="mt-8 grid w-full max-w-xs grid-cols-3 divide-x divide-white/10">
           {[
             { label: 'Viewers', value: summary.joins },
             { label: 'Peak', value: summary.peak },
             { label: 'Hearts', value: summary.likes },
           ].map((stat) => (
-            <div key={stat.label} className="rounded-2xl bg-white/10 px-2 py-3.5 backdrop-blur-glass">
-              <dt className="text-caption text-white/60">{stat.label}</dt>
-              <dd className="mt-0.5 text-h2 text-white tabular-nums">{stat.value}</dd>
+            <div key={stat.label} className="flex flex-col-reverse px-2">
+              <dt className="mt-1 text-[12px] text-white/50">{stat.label}</dt>
+              <dd className="text-[22px] font-semibold text-white tabular-nums">{stat.value}</dd>
             </div>
           ))}
         </dl>
         <button
           type="button"
           onClick={() => navigate('/chats')}
-          className="focus-ring mt-8 w-full max-w-xs rounded-full bg-white py-3.5 text-body font-medium text-backdrop transition-transform duration-instant active:scale-[0.98]"
+          className="focus-ring mt-10 w-full max-w-xs rounded-full bg-white py-3.5 text-[15px] font-semibold text-black transition-opacity duration-150 active:opacity-70"
         >
           Done
         </button>
@@ -381,154 +438,161 @@ export function LiveHostScreen() {
     );
   }
 
-  const ready = preview.status === 'ready' || preview.status === 'headless';
-  const headless = preview.status === 'headless';
-  const split = Boolean(onAir && guestStream);
+  const hasCamera = preview.status === 'ready' && Boolean(preview.stream?.getVideoTracks().length);
+  const split = Boolean(onAir && guestStream) && !screen;
+  const cameraNote =
+    preview.status === 'audio'
+      ? 'No camera. They can hear you.'
+      : preview.status === 'headless' || preview.status === 'failed'
+        ? 'Camera and microphone are off'
+        : undefined;
+  const localFace = hasCamera ? <LocalVideo stream={preview.stream} mirror={preview.facing === 'user'} /> : undefined;
 
   return (
-    <div ref={gestures} className="relative flex h-full touch-none flex-col overflow-hidden bg-backdrop select-none">
+    <div ref={gestures} className="relative flex h-full touch-none flex-col overflow-hidden bg-black select-none">
       <LiveMotion />
-      {/* ---- picture: host above, guest below when on air ------------------ */}
-      <div className="absolute inset-0 flex flex-col">
-        <div className={cn('relative overflow-hidden', split ? 'h-1/2' : 'h-full')}>
-          {headless ? (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
-              <span className="grid size-16 place-items-center rounded-3xl bg-white/10 text-white">
-                <VideoOffIcon size={28} />
-              </span>
-              <p className="text-caption font-medium text-white/80">Camera is off - testing mode</p>
-            </div>
-          ) : ready ? (
-            <video
-              ref={preview.videoRef}
-              playsInline
-              muted
-              className={cn('absolute inset-0 size-full object-cover', preview.facing === 'user' && '-scale-x-100')}
-            />
-          ) : preview.status === 'failed' ? (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-8 text-center">
-              <p className="text-caption text-white/80">Camera unavailable on this screen.</p>
-              <button
-                type="button"
-                onClick={preview.goHeadless}
-                className="focus-ring rounded-full bg-white px-4 py-2 text-caption font-semibold text-ink"
-              >
-                Continue without camera
-              </button>
-            </div>
-          ) : (
-            <div className="absolute inset-0 grid place-items-center">
-              <PingoDot state="loading" size={8} label="Starting camera" />
-            </div>
-          )}
-          <span className="absolute bottom-2 left-3 rounded-full bg-black/45 px-2.5 py-1 text-[0.6875rem] font-semibold text-white backdrop-blur-glass">
-            You
-          </span>
-        </div>
-        {split && (
-          <div className="relative h-1/2 overflow-hidden border-t-2 border-backdrop">
-            {guestStream && <RemoteVideo stream={guestStream} label={`${onAir?.userName}'s video`} />}
-            <span className="absolute bottom-2 left-3 rounded-full bg-black/45 px-2.5 py-1 text-[0.6875rem] font-semibold text-white backdrop-blur-glass">
+      {/* ---- picture ---------------------------------------------------------- */}
+      {split ? (
+        <div className="absolute inset-0 flex flex-col bg-black">
+          <div className="relative h-1/2 overflow-hidden">{localFace}</div>
+          <div className="relative h-1/2 overflow-hidden border-t border-black">
+            <RemoteVideo stream={guestStream} label={`${onAir?.userName}'s video`} />
+            <span className="absolute bottom-3 left-4 text-[13px] font-semibold text-white [text-shadow:0_1px_6px_rgba(0,0,0,0.6)]">
               {onAir?.userName}
             </span>
-            <button
-              type="button"
-              aria-label={`Remove ${onAir?.userName} from the live`}
-              onClick={() => onAir && void removeGuest(onAir.userId)}
-              className="focus-ring absolute right-3 bottom-2 rounded-full bg-black/45 px-3 py-1.5 text-[0.6875rem] font-semibold text-white backdrop-blur-glass active:bg-danger"
-            >
-              Remove
-            </button>
           </div>
-        )}
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/50 to-transparent" />
-        {!split && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-72 bg-gradient-to-t from-black/65 to-transparent" />
-        )}
-        <LiveGrade />
-      </div>
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-black/55 to-transparent" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-72 bg-gradient-to-t from-black/70 to-transparent" />
+        </div>
+      ) : (
+        <LiveStage
+          cameraNode={preview.status === 'starting' ? <div className="grid size-full place-items-center"><PingoDot state="loading" size={8} label="Starting camera" /></div> : localFace}
+          cameraHasVideo={hasCamera || preview.status === 'starting'}
+          screen={screen}
+          name={meName || 'You'}
+          id={meId}
+          {...(session.myAvatarUrl ? { avatarUrl: session.myAvatarUrl } : {})}
+          chrome={chrome}
+          {...(cameraNote ? { note: cameraNote } : {})}
+        />
+      )}
+      {/* A guest on air while the screen is shared: their face under yours. */}
+      {screen && onAir && guestStream && (
+        <div className="absolute right-4 bottom-[13rem] z-[5] aspect-[3/4] w-[96px] overflow-hidden rounded-2xl bg-neutral-900 ring-1 ring-white/10 sm:w-[132px]">
+          <RemoteVideo stream={guestStream} label={`${onAir.userName}'s video`} />
+        </div>
+      )}
 
       <LiveHearts hearts={hearts} />
 
       {/* ---- top ------------------------------------------------------------ */}
       <div
         className={cn(
-          'relative z-10 flex items-start justify-between gap-3 px-4 pt-[max(0.875rem,env(safe-area-inset-top))]',
-          'transition-opacity duration-200',
+          'relative z-10 flex items-center justify-between gap-3 px-4 pt-[max(0.875rem,env(safe-area-inset-top))]',
+          'transition-opacity duration-300',
           !chrome && 'pointer-events-none opacity-0',
         )}
       >
-        <div className="min-w-0">
-          <LiveHostCluster
-            hostName={live.title || 'Your live'}
-            hostId={meId ?? 'me'}
-            {...(session.myAvatarUrl ? { hostAvatarUrl: session.myAvatarUrl } : {})}
-            viewerCount={watchers.length}
-          />
-          <p className="mt-1 pl-13 text-caption font-medium text-white/85 tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.6)]">
-            <LiveTimer
-              startedAt={live.startedAt}
-              className="tabular-nums"
-            />
-            {previewMode && (headless ? ' · camera off' : ' · preview')}
-          </p>
+        <button
+          type="button"
+          onClick={() => setShowViewers(true)}
+          onPointerDown={(event) => event.stopPropagation()}
+          aria-label={`${watchers.length} watching`}
+          className="focus-ring flex h-10 items-center gap-2.5 rounded-full bg-black/30 pr-3.5 pl-2.5 text-[13px] font-medium text-white tabular-nums"
+        >
+          <LiveTag />
+          <LiveTimer startedAt={live.startedAt} className="tabular-nums" />
+          <span className="h-3.5 w-px bg-white/25" aria-hidden />
+          <Eye size={15} strokeWidth={1.75} aria-hidden />
+          {watchers.length}
+        </button>
+        <div className="flex items-center gap-2">
+          {screen && (
+            <span className="flex h-10 items-center gap-2 rounded-full bg-white px-3.5 text-[13px] font-semibold text-black">
+              <ScreenShare size={15} strokeWidth={2} aria-hidden />
+              Sharing
+            </span>
+          )}
+          <LiveIconButton label="End live" onClick={() => setConfirmingEnd(true)}>
+            <X size={20} strokeWidth={1.75} />
+          </LiveIconButton>
         </div>
+      </div>
+      {previewMode && chrome && (
+        <p className="relative z-10 mt-2 px-4 text-[12px] text-white/60">
+          {preview.status === 'headless' || preview.status === 'failed' ? 'Testing mode: nobody sees or hears you' : 'Not connected. Viewers can only see comments.'}
+        </p>
+      )}
+
+      {/* ---- tools: one column on the right, out of the way of comments ------- */}
+      <div
+        className={cn(
+          'absolute right-3 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+4.25rem)] z-20 flex flex-col gap-2.5',
+          'transition-opacity duration-300',
+          !chrome && 'pointer-events-none opacity-0',
+        )}
+      >
+        {hasCamera && (
+          <LiveIconButton label="Flip camera" onClick={preview.flip}>
+            <SwitchCamera size={19} strokeWidth={1.75} />
+          </LiveIconButton>
+        )}
+        {preview.stream && (
+          <LiveIconButton label={micOn ? 'Mute microphone' : 'Unmute microphone'} onClick={() => preview.setMuted(micOn)}>
+            {micOn ? <Mic size={19} strokeWidth={1.75} /> : <MicOff size={19} strokeWidth={1.75} className="text-danger" />}
+          </LiveIconButton>
+        )}
+        {shareMode && connected && (
+          <LiveIconButton label={screen ? 'Stop sharing screen' : 'Share screen'} onClick={() => void toggleScreen()} className={cn(screen && 'bg-white text-black hover:bg-white')}>
+            {screen ? <ScreenShareOff size={19} strokeWidth={1.75} /> : <ScreenShare size={19} strokeWidth={1.75} />}
+          </LiveIconButton>
+        )}
+        <LiveIconButton
+          label={requests.length > 0 ? `${requests.length} asking to join` : 'Guests'}
+          alert={requests.length > 0}
+          onClick={() => setShowGuests(true)}
+        >
+          <UserPlus size={19} strokeWidth={1.75} />
+        </LiveIconButton>
+        <LiveIconButton label="More" onClick={() => setShowMore(true)}>
+          <Ellipsis size={19} strokeWidth={1.75} />
+        </LiveIconButton>
       </div>
 
       {/* ---- bottom ----------------------------------------------------------- */}
       <div
         className={cn(
-          'relative z-10 mt-auto space-y-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]',
-          'transition-opacity duration-200',
+          'relative z-10 mt-auto space-y-3 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]',
+          'transition-opacity duration-300',
           !chrome && 'pointer-events-none opacity-0',
         )}
       >
+        {live.goalTarget && (
+          <div className="max-w-[78%] sm:max-w-sm">
+            <LiveGoal title={live.goalTitle ?? ''} target={live.goalTarget} current={Math.max(stats.likesCount, likesRef.current)} />
+          </div>
+        )}
         {!commentsHidden && (
           <>
-            {live.goalTarget && (
-              <LiveGoal title={live.goalTitle ?? ''} target={live.goalTarget} current={Math.max(stats.likesCount, likesRef.current)} />
-            )}
             {pin && <LivePin comment={pin} canUnpin onUnpin={() => void pinComment(null)} />}
-            <LiveComments comments={comments} joins={joins} onPin={(comment) => void pinComment(comment)} />
+            <div className="max-w-[78%] sm:max-w-sm">
+              <LiveComments comments={comments} joins={joins} onPin={(comment) => void pinComment(comment)} />
+            </div>
           </>
         )}
-        {commentsHidden && live.goalTarget && (
-          <LiveGoal title={live.goalTitle ?? ''} target={live.goalTarget} current={Math.max(stats.likesCount, likesRef.current)} />
-        )}
-
-        <div className="flex items-center gap-2">
-          <LiveIconButton label="Flip camera" onClick={preview.flip}>
-            <CameraFlipIcon size={20} />
-          </LiveIconButton>
-          <LiveIconButton
-            label={requests.length > 0 ? `${requests.length} guest requests` : 'Guests'}
-            alert={requests.length > 0}
-            onClick={() => setShowGuests(true)}
-          >
-            <UsersIcon size={20} />
-          </LiveIconButton>
-          <LiveIconButton label="More options" onClick={() => setShowMore(true)}>
-            <MoreIcon size={20} />
-          </LiveIconButton>
-          <LiveIconButton label="End live" danger onClick={() => setConfirmingEnd(true)}>
-            <CloseIcon size={20} />
-          </LiveIconButton>
-          <div className="min-w-0 flex-1">
-            <LiveComposer
-              onSend={(body) => void sendComment(body)}
-              onHeart={() => {
-                sendHeart();
-                likesRef.current += 1;
-              }}
-            />
-          </div>
-        </div>
-        <p className="text-center text-[0.6875rem] text-white/50">Hold a comment to pin it</p>
+        <LiveComposer
+          onSend={(body) => void sendComment(body)}
+          onHeart={() => {
+            sendHeart();
+            likesRef.current += 1;
+          }}
+          placeholder="Add a comment"
+        />
       </div>
 
       {/* ---- guests ------------------------------------------------------------ */}
       {showGuests && (
-        <Sheet title="Guests" description="Viewers ask here. Approve one to split the screen." onClose={() => setShowGuests(false)} elevated>
+        <Sheet title="Guests" onClose={() => setShowGuests(false)} elevated>
           <div className="mt-3 space-y-4">
             {onAir && (
               <div className="flex items-center gap-3 rounded-2xl bg-online/10 px-3 py-2.5">
@@ -550,7 +614,7 @@ export function LiveHostScreen() {
             )}
             {requests.length === 0 && !onAir && (
               <p className="py-3 text-center text-caption text-text-secondary">
-                No requests yet. Viewers tap “Request to join” to appear here.
+                Nobody has asked to join yet.
               </p>
             )}
             {requests.map((request) => (
@@ -571,9 +635,9 @@ export function LiveHostScreen() {
                   type="button"
                   onClick={() => void declineGuest(request.userId)}
                   aria-label={`Decline ${request.userName}`}
-                  className="focus-ring grid size-9 place-items-center rounded-full bg-hover text-caption font-bold text-text-secondary"
+                  className="focus-ring grid size-9 place-items-center rounded-full bg-hover text-text-secondary"
                 >
-                  ×
+                  <X size={16} strokeWidth={2} />
                 </button>
               </div>
             ))}
@@ -615,22 +679,17 @@ export function LiveHostScreen() {
         <Sheet title="Live options" onClose={() => setShowMore(false)} elevated>
           <div className="mt-3 flex flex-col gap-1">
             <SheetItem
-              icon={<CommentIcon size={20} />}
+              icon={commentsHidden ? <MessageSquare size={20} strokeWidth={1.75} /> : <MessageSquareOff size={20} strokeWidth={1.75} />}
               label={commentsHidden ? 'Show comments' : 'Hide comments'}
-              hint={commentsHidden ? 'Let everyone react again' : 'A quiet broadcast'}
               onClick={() => {
                 setCommentsHidden(!commentsHidden);
                 setShowMore(false);
               }}
             />
             <SheetItem
-              icon={<HeartIcon size={20} />}
+              icon={<Heart size={20} strokeWidth={1.75} />}
               label={live.goalTarget ? 'Edit hearts goal' : 'Set hearts goal'}
-              hint={
-                live.goalTarget
-                  ? `${Math.max(stats.likesCount, likesRef.current)} of ${live.goalTarget} hearts`
-                  : 'A target with a promise attached'
-              }
+              {...(live.goalTarget ? { hint: `${Math.max(stats.likesCount, likesRef.current)} of ${live.goalTarget}` } : {})}
               onClick={() => {
                 setGoalTarget(live.goalTarget ? String(live.goalTarget) : '500');
                 setGoalTitle(live.goalTitle ?? '');
@@ -639,27 +698,24 @@ export function LiveHostScreen() {
               }}
             />
             <SheetItem
-              icon={<ShareIcon size={20} />}
+              icon={<Link size={20} strokeWidth={1.75} />}
               label="Copy live link"
-              hint="Share it anywhere"
               onClick={() => {
                 void navigator.clipboard.writeText(`${window.location.origin}/live/${live.id}`).catch(() => undefined);
                 setShowMore(false);
               }}
             />
             <SheetItem
-              icon={<UsersIcon size={20} />}
+              icon={<Send size={20} strokeWidth={1.75} />}
               label="Invite friends to watch"
-              hint="A message each, with the link"
               onClick={() => {
                 setShowMore(false);
                 setShowInvite(true);
               }}
             />
             <SheetItem
-              icon={<EyeIcon size={20} />}
+              icon={<Users size={20} strokeWidth={1.75} />}
               label={`${watchers.length} watching`}
-              hint="See everyone here"
               onClick={() => {
                 setShowMore(false);
                 setShowViewers(true);
@@ -838,7 +894,8 @@ export function LiveHostScreen() {
                       }}
                       className="focus-ring shrink-0 rounded-full bg-hover px-3.5 py-1.5 text-caption font-semibold text-ink"
                     >
-                      👋 Wave
+                      <Hand size={14} strokeWidth={1.75} aria-hidden className="mr-1 inline" />
+                      Wave
                     </button>
                   }
                 />

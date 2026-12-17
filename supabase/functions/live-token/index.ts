@@ -28,7 +28,18 @@ const TTL_SECONDS = 600;
 interface LiveTokenRequest {
   /** The `live_streams` row being joined. */
   liveId?: string;
+  /**
+   * The host's *phone screen*, shared from the Android app.
+   *
+   * A WebView cannot capture the screen, so the native side joins the room a
+   * second time as `<host>#screen` (LiveKit would evict the host's own
+   * connection under the same identity). It is a weaker pass: it may publish
+   * a screen and nothing else, and it hears nobody. Hosts only.
+   */
+  screen?: boolean;
 }
+
+const SCREEN_SUFFIX = "#screen";
 
 Deno.serve(async (request: Request): Promise<Response> => {
   if (request.method === "OPTIONS") {
@@ -67,6 +78,10 @@ Deno.serve(async (request: Request): Promise<Response> => {
   // the invite is the approval, and the guest joins straight from it.
   const isGuest = !isHost && (await readGuest(authorization, liveId, user.id));
   const canPublish = isHost || isGuest;
+  const screen = body.screen === true;
+  if (screen && !isHost) {
+    return json(request, { error: "Only the host can share a screen." }, 403);
+  }
 
   const url = Deno.env.get("LIVEKIT_URL");
   const apiKey = Deno.env.get("LIVEKIT_API_KEY");
@@ -82,8 +97,9 @@ Deno.serve(async (request: Request): Promise<Response> => {
     apiKey,
     apiSecret,
     room,
-    identity: user.id,
+    identity: screen ? `${user.id}${SCREEN_SUFFIX}` : user.id,
     publish: canPublish,
+    screenOnly: screen,
     ttlSeconds: TTL_SECONDS,
   });
 
@@ -165,6 +181,8 @@ async function mintToken(input: {
   identity: string;
   /** Hosts and approved guests. Viewers are ears and eyes only. */
   publish: boolean;
+  /** The native screen connection: publish a screen, subscribe to nothing. */
+  screenOnly?: boolean;
   ttlSeconds: number;
 }): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
@@ -181,8 +199,9 @@ async function mintToken(input: {
       roomJoin: true,
       // A viewer is ears and eyes only. The host is the only publisher.
       canPublish: input.publish,
-      canSubscribe: true,
-      canPublishData: true,
+      canSubscribe: !input.screenOnly,
+      canPublishData: !input.screenOnly,
+      ...(input.screenOnly ? { canPublishSources: ["screen_share", "screen_share_audio"] } : {}),
       roomAdmin: false,
       roomCreate: false,
     },

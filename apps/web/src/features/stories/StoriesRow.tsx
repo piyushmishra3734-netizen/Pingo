@@ -143,21 +143,6 @@ export function StoriesRow({
     <div>
       <h2 className="sr-only">Stories</h2>
       <ul className="scrollbar-none flex gap-3.5 overflow-x-auto overscroll-x-contain px-3 pt-4 pb-3" aria-label="Stories">
-        {(myLive || liveOthers.length > 0) && <LiveHaloStyle />}
-        {myLive && (
-          <li key={`live-${myLive.id}`}>
-            <button type="button" onClick={onOpenMyLive} aria-label="Your live video, tap to open" className="focus-ring block rounded-full">
-              <LiveCircle name="You" id={myLive.hostId} avatarUrl={myLive.hostAvatarUrl} label="You" />
-            </button>
-          </li>
-        )}
-        {liveOthers.map((live) => (
-          <li key={`live-${live.id}`}>
-            <button type="button" onClick={() => onWatchLive?.(live)} aria-label={`${live.hostName} is live, tap to watch`} className="focus-ring block rounded-full">
-              <LiveCircle name={live.hostName} id={live.hostId} avatarUrl={live.hostAvatarUrl} label={live.hostName.split(' ')[0] ?? live.hostName} />
-            </button>
-          </li>
-        ))}
         <li>
           <MyCircle
             group={mine}
@@ -172,6 +157,23 @@ export function StoriesRow({
             state={uploading || loading === currentUserId ? 'loading' : !mine ? 'none' : mine.allSeen ? 'seen' : 'unseen'}
           />
         </li>
+        {/* Live sits right after your own circle, on the same line as every other face. */}
+        {myLive && (
+          <li key={`live-${myLive.id}`} className="flex shrink-0 flex-col items-center gap-[5px]" style={{ width: NOTE_COL }}>
+            <span aria-hidden className="block shrink-0" style={{ height: NOTE_SLOT }} />
+            <button type="button" onClick={onOpenMyLive} aria-label="Your live video, tap to open" className="focus-ring block w-full rounded-[12px]">
+              <LiveCircle name="You" id={myLive.hostId} avatarUrl={myLive.hostAvatarUrl} label="You" />
+            </button>
+          </li>
+        )}
+        {liveOthers.map((live) => (
+          <li key={`live-${live.id}`} className="flex shrink-0 flex-col items-center gap-[5px]" style={{ width: NOTE_COL }}>
+            <span aria-hidden className="block shrink-0" style={{ height: NOTE_SLOT }} />
+            <button type="button" onClick={() => onWatchLive?.(live)} aria-label={`${live.hostName} is live, tap to watch`} className="focus-ring block w-full rounded-[12px]">
+              <LiveCircle name={live.hostName} id={live.hostId} avatarUrl={live.hostAvatarUrl} label={live.hostName.split(' ')[0] ?? live.hostName} />
+            </button>
+          </li>
+        ))}
         {extra && <li><span aria-hidden className="block" style={{ height: NOTE_SLOT }} />{extra}</li>}
 
         {withNotes.map((entry) => entry.group ? renderGroup(entry.group) : renderNoteOnly(entry.note))}
@@ -316,25 +318,17 @@ function MyCircle({
   );
 }
 
-/** A live circle inside the tray: red band, breathing halo, LIVE pinned to the bottom. */
+/** A live circle inside the tray: the same 70px ring as a story, in red, with LIVE on its edge. */
 function LiveCircle({ name, id, avatarUrl, label }: { name: string; id: string | undefined; avatarUrl?: string; label: string }) {
   return (
-    <span className="flex w-[74px] shrink-0 flex-col items-center gap-[5px] text-[12px] text-ink">
+    <span className="flex w-full flex-col items-center gap-[5px] text-[12px] text-ink">
       <span className="relative">
-        <span aria-hidden className="live-halo absolute -inset-[3px] rounded-full bg-danger/60" style={{ animation: 'live-halo 2.2s ease-in-out infinite' }} />
-        <span className="relative grid size-[70px] place-items-center rounded-full bg-danger p-[3px]">
+        <span className="grid size-[70px] place-items-center rounded-full bg-danger p-[3px]">
           <RingFace name={name} id={id} src={avatarUrl} />
         </span>
-        <span aria-hidden className="absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-md bg-danger px-1.5 py-px text-[0.5625rem] font-bold tracking-wide text-white">LIVE</span>
+        <span aria-hidden className="absolute -bottom-[3px] left-1/2 -translate-x-1/2 rounded-[5px] bg-danger px-1.5 pt-px pb-[2px] text-[9px] leading-none font-bold tracking-[0.06em] text-white shadow-[0_0_0_2px_var(--color-page,#fff)]">LIVE</span>
       </span>
       <span className="w-full truncate text-center">{label}</span>
     </span>
-  );
-}
-
-/** The breathing halo. Silent under reduced motion. */
-function LiveHaloStyle() {
-  return (
-    <style>{`@keyframes live-halo { 0% { opacity: 0.85; transform: scale(1); } 45% { opacity: 0; transform: scale(1.28); } 55% { opacity: 0; transform: scale(0.96); } 100% { opacity: 0.85; transform: scale(1); } } @media (prefers-reduced-motion: reduce) { .live-halo { animation: none !important; opacity: 0.5 !important; } }`}</style>
   );
 }

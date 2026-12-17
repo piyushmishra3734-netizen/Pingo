@@ -8,14 +8,14 @@
  * asks twice, and the tap already said yes.
  */
 
-import { CameraFlipIcon, CloseIcon, PingoDot, UsersIcon, VideoOffIcon, cn } from '@pingo/ui';
+import { PingoDot, cn } from '@pingo/ui';
+import { Mic, SwitchCamera, VideoOff, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { getSupabaseClient } from '../../lib/supabase/client.js';
 import { useLive } from './LiveContext.js';
-import { LiveGrade } from './LiveWidgets.js';
-import { buzz } from './LiveWidgets.js';
+import { LocalVideo, buzz } from './LiveWidgets.js';
 import { useLivePreview } from './useLivePreview.js';
 
 export function LiveSetupScreen() {
@@ -60,7 +60,7 @@ export function LiveSetupScreen() {
     };
   }, []);
 
-  const ready = preview.status === 'ready' || preview.status === 'headless';
+  const ready = preview.status === 'ready' || preview.status === 'audio' || preview.status === 'headless';
   const headless = preview.status === 'headless';
 
   const goLive = async () => {
@@ -86,131 +86,107 @@ export function LiveSetupScreen() {
     }
   };
 
+  const quiet = (icon: React.ReactNode, line: string, sub?: string) => (
+    <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-10 text-center">
+      <span className="text-white/70">{icon}</span>
+      <p className="text-[15px] font-medium text-white">{line}</p>
+      {sub && <p className="max-w-xs text-[13px] leading-relaxed text-white/55">{sub}</p>}
+    </div>
+  );
+
   return (
-    <div className="relative flex h-full flex-col bg-backdrop">
+    <div className="relative flex h-full flex-col bg-black">
       {/* ---- preview ---------------------------------------------------- */}
       <div className="absolute inset-0 overflow-hidden">
-        {headless ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-8 text-center">
-            <span className="grid size-18 place-items-center rounded-3xl bg-white/10 text-white">
-              <VideoOffIcon size={32} />
-            </span>
-            <p className="text-body font-medium text-white">Camera is off</p>
-            <p className="max-w-xs text-caption text-white/60">
-              Testing mode - comments, hearts, guests and viewers all work, only the picture is missing.
-            </p>
-          </div>
-        ) : ready ? (
-          <video
-            ref={preview.videoRef}
-            playsInline
-            muted
-            className={cn(
-              'absolute inset-0 size-full object-cover',
-              preview.facing === 'user' && '-scale-x-100',
-            )}
-          />
-        ) : (
+        {preview.status === 'ready' ? (
+          <LocalVideo stream={preview.stream} mirror={preview.facing === 'user'} />
+        ) : preview.status === 'audio' ? (
+          quiet(<Mic size={30} strokeWidth={1.5} />, 'No camera found', 'You can still go live with your voice, and share your screen once you are on air.')
+        ) : headless ? (
+          quiet(<VideoOff size={30} strokeWidth={1.5} />, 'Camera and mic are off', 'Testing mode. Comments and hearts work, nobody sees or hears you.')
+        ) : preview.status === 'starting' ? (
           <div className="absolute inset-0 grid place-items-center">
-            {preview.status === 'starting' ? (
-              <PingoDot state="loading" size={8} label="Starting camera" />
-            ) : (
-              <div className="flex flex-col items-center gap-4 px-8 text-center">
-                <span className="grid size-18 place-items-center rounded-3xl bg-white/10 text-white">
-                  <VideoOffIcon size={32} />
-                </span>
-                <div>
-                  <p className="text-body text-white">The camera isn't available.</p>
-                  <p className="mt-2 text-caption text-white/60">
-                    Allow camera access - or keep testing without it.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={preview.goHeadless}
-                  className="focus-ring rounded-full bg-white px-5 py-2.5 text-body font-medium text-backdrop transition-transform duration-instant active:scale-[0.98]"
-                >
-                  Continue without camera
-                </button>
-              </div>
-            )}
+            <PingoDot state="loading" size={8} label="Starting camera" />
+          </div>
+        ) : (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-10 text-center">
+            <VideoOff size={30} strokeWidth={1.5} className="text-white/70" />
+            <div>
+              <p className="text-[15px] font-medium text-white">Camera and mic are blocked</p>
+              <p className="mt-1.5 text-[13px] text-white/55">Allow them in settings, or keep testing without.</p>
+            </div>
+            <button
+              type="button"
+              onClick={preview.goHeadless}
+              className="focus-ring h-10 rounded-full bg-white px-5 text-[14px] font-semibold text-black transition-opacity duration-150 active:opacity-70"
+            >
+              Continue without
+            </button>
           </div>
         )}
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-black/50 to-transparent" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-80 bg-gradient-to-t from-black/75 via-black/30 to-transparent" />
 
         {/* top bar */}
-        <div className="absolute inset-x-0 top-0 flex items-center justify-between px-4 pt-[max(1rem,env(safe-area-inset-top))]">
+        <div className="absolute inset-x-0 top-0 flex items-center justify-between px-4 pt-[max(0.875rem,env(safe-area-inset-top))]">
           <button
             type="button"
-            aria-label="Close live setup"
+            aria-label="Close"
             onClick={() => navigate('/chats')}
-            className="focus-ring grid size-10 place-items-center rounded-full bg-black/45 text-white backdrop-blur-glass transition-transform duration-instant active:scale-95"
+            className="focus-ring grid size-10 place-items-center rounded-full bg-black/30 text-white transition-opacity duration-150 active:opacity-60"
           >
-            <CloseIcon size={19} />
+            <X size={20} strokeWidth={1.75} />
           </button>
-          <span className="rounded-full bg-black/45 px-3 py-1 text-caption font-semibold text-white backdrop-blur-glass">
-            Live
-          </span>
-          <button
-            type="button"
-            aria-label="Switch camera"
-            disabled={!ready}
-            onClick={preview.flip}
-            className="focus-ring grid size-10 place-items-center rounded-full bg-black/45 text-white backdrop-blur-glass transition-transform duration-instant active:scale-95 disabled:opacity-40"
-          >
-            <CameraFlipIcon size={20} />
-          </button>
+          {preview.status === 'ready' && (
+            <button
+              type="button"
+              aria-label="Switch camera"
+              onClick={preview.flip}
+              className="focus-ring grid size-10 place-items-center rounded-full bg-black/30 text-white transition-opacity duration-150 active:opacity-60"
+            >
+              <SwitchCamera size={19} strokeWidth={1.75} />
+            </button>
+          )}
         </div>
 
         {starting && (
-          <div className="absolute inset-0 z-20 grid place-items-center bg-backdrop/60">
-            <div className="flex flex-col items-center gap-3">
-              <PingoDot state="loading" size={8} label="Going live" />
-              <p className="text-caption font-medium text-white">Connecting…</p>
-            </div>
+          <div className="absolute inset-0 z-20 grid place-items-center bg-black/55">
+            <p className="flex items-center gap-2.5 text-[14px] font-medium text-white">
+              <span className="size-2 animate-pulse rounded-full bg-danger" aria-hidden />
+              Going live
+            </p>
           </div>
         )}
-        <LiveGrade />
       </div>
 
-      {/* ---- title + audience + go: glass floating over the preview ------ */}
-      <div className="relative z-10 mt-auto shrink-0 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-        <div className="space-y-3 rounded-[1.75rem] border border-white/20 bg-black/45 p-4 shadow-[0_12px_40px_rgba(0,0,0,0.45)] backdrop-blur-glass">
-          {error && (
-            <p role="alert" className="text-center text-caption text-danger">
-              {error}
-            </p>
+      {/* ---- title + go ------------------------------------------------------ */}
+      <div className="relative z-10 mt-auto shrink-0 px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+        {error && (
+          <p role="alert" className="mb-3 text-center text-[13px] text-danger">
+            {error}
+          </p>
+        )}
+        <input
+          value={title}
+          onChange={(event) => setTitle(event.target.value.slice(0, 80))}
+          placeholder="Add a title"
+          aria-label="Live title"
+          className="w-full bg-transparent text-center text-[20px] font-semibold text-white outline-none placeholder:text-white/45"
+        />
+        <p className="mt-2 text-center text-[13px] text-white/55">
+          {notifyCount ? `${notifyCount} ${notifyCount === 1 ? 'friend' : 'friends'} will be notified` : 'Your friends will be notified'}
+        </p>
+        <button
+          type="button"
+          disabled={!ready || starting}
+          onClick={() => void goLive()}
+          className={cn(
+            'focus-ring mt-5 h-12 w-full rounded-full bg-danger text-[16px] font-semibold text-white',
+            'transition-opacity duration-150 active:opacity-75 disabled:opacity-45',
           )}
-          <input
-            value={title}
-            onChange={(event) => setTitle(event.target.value.slice(0, 80))}
-            placeholder="Add a title…"
-            aria-label="Live title"
-            className="focus-ring w-full rounded-2xl border border-white/20 bg-white/10 px-4 py-3 text-body text-white outline-none placeholder:text-white/50"
-          />
-          <div className="flex items-center gap-2.5 px-1">
-            <UsersIcon size={16} className="shrink-0 text-white/70" />
-            <p className="min-w-0 flex-1 text-caption text-white/70">
-              <span className="font-semibold text-white">Friends</span>{' '}
-              {notifyCount === undefined || notifyCount === 0
-                ? 'will be notified the moment you go live'
-                : `${notifyCount} ${notifyCount === 1 ? 'friend' : 'friends'} will be notified the moment you go live`}
-            </p>
-          </div>
-          <button
-            type="button"
-            disabled={!ready || starting}
-            onClick={() => void goLive()}
-            className={cn(
-              'focus-ring w-full rounded-full bg-danger px-5 py-3.5 text-body font-semibold text-white',
-              'shadow-[0_0_24px_rgba(220,38,38,0.5)]',
-              'transition-opacity duration-100 active:opacity-70',
-              (!ready || starting) && 'opacity-50',
-            )}
-            style={{ animation: ready && !starting ? 'live-glow 2.4s ease-in-out infinite' : undefined }}
-          >
-            Go Live
-          </button>
-        </div>
+        >
+          Go live
+        </button>
       </div>
     </div>
   );

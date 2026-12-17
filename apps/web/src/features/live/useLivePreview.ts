@@ -9,7 +9,12 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-export type LivePreviewStatus = 'starting' | 'ready' | 'failed' | 'headless';
+/**
+ * `audio`: no camera (a desktop without one, or the camera refused) but the
+ * microphone works. Still a real live: people hear you, and a shared screen
+ * can be the picture.
+ */
+export type LivePreviewStatus = 'starting' | 'ready' | 'audio' | 'failed' | 'headless';
 
 export function useLivePreview(active: boolean) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -56,14 +61,20 @@ export function useLivePreview(active: boolean) {
           frameRate: { ideal: 30 },
         },
       })
-      .then((got) => {
+      .then(
+        (got) => ({ got, audioOnly: false }),
+        // Camera and microphone are asked for together, so a missing camera
+        // used to take the microphone down with it. Ask for the voice alone.
+        () => navigator.mediaDevices.getUserMedia({ audio: true }).then((got) => ({ got, audioOnly: true })),
+      )
+      .then(({ got, audioOnly }) => {
         if (cancelled) {
           for (const track of got.getTracks()) track.stop();
           return;
         }
         current = got;
         setStream(got);
-        setStatus('ready');
+        setStatus(audioOnly ? 'audio' : 'ready');
       })
       .catch(() => {
         if (!cancelled) setStatus('failed');

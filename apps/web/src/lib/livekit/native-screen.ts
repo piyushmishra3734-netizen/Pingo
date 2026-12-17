@@ -85,3 +85,37 @@ export async function startNativeScreenShare(
 export async function stopNativeScreenShare(): Promise<void> {
   await plugin()?.stop();
 }
+
+/**
+ * The same native share for a live: the host's phone screen goes on air.
+ *
+ * The pass comes from `live-token` (hosts only), minted for `<host>#screen`,
+ * so the host's own camera connection is untouched.
+ */
+export async function startNativeLiveScreenShare(liveId: string): Promise<void> {
+  const native = plugin();
+  if (!native) throw new Error('Screen capture is not available on this device.');
+
+  const { data, error } = await getSupabaseClient().functions.invoke('live-token', {
+    body: { liveId, screen: true },
+  });
+  if (error) throw new Error('Could not get permission to share.');
+
+  const grant = data as { url?: string; token?: string } | undefined;
+  if (!grant?.url || !grant.token) throw new Error('Live is not configured.');
+
+  await native.start({ url: grant.url, token: grant.token });
+}
+
+/**
+ * Which way this device can share its screen in a live, if any.
+ *
+ * Desktop browsers have the picker. Phone browsers define `getDisplayMedia`
+ * and refuse every call, so a phone only offers it inside the Android app.
+ */
+export function liveScreenShareMode(): 'desktop' | 'native' | undefined {
+  if (nativeScreenCaptureAvailable()) return 'native';
+  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  if (!coarse && typeof navigator.mediaDevices?.getDisplayMedia === 'function') return 'desktop';
+  return undefined;
+}

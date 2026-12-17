@@ -43,7 +43,6 @@ import { WrappedCircle } from '../wrapped/WrappedCircle.js';
 import { useJourneyProgress } from '../journey/useJourneyProgress.js';
 import { MyStoryManageSheet } from '../stories/MyStoryManageSheet.js';
 import { useBackStep } from '../navigation/useBackStep.js';
-import { LiveBanner } from '../live/LiveBanner.js';
 import { useLive } from '../live/LiveContext.js';
 import { useStories } from '../stories/StoryContext.js';
 import { ChatListBody, ChatListEmpty } from './ChatListBody.js';
@@ -780,16 +779,6 @@ export function ConversationList({
             !searching && filter === 'all' && !activeList && !selectionMode ? (
               <div className="pb-0.5">
                 {banner}
-                {/*
-                  A mutual on air gets a banner that says who, and the front
-                  seats of the story tray itself - one row, like Instagram,
-                  never a strip above it.
-                */}
-                <LiveBanner
-                  lives={lives}
-                  currentUserId={profile?.id}
-                  onWatch={(live) => navigate(`/live/${live.id}`)}
-                />
 
                 {/*
                   Under the stories, above the conversations, and scrolling away
