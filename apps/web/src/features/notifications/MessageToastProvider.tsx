@@ -35,6 +35,7 @@ import {
 } from '../../lib/audio/message-sounds.js';
 import { dndOn } from '../settings/privacy-flags.js';
 import { clearChatNotifications, isDesktopApp, notifyDesktop, windowAway } from '../../lib/desktop.js';
+import { watchFocusOn } from '../tv/watch-focus.js';
 import { isNative } from '../native/shell.js';
 
 /**
@@ -298,6 +299,8 @@ export function MessageToastProvider({ children }: { children: ReactNode }) {
 
       if (message.authorId === me.id) return;
       if (message.system || message.deleted) return;
+      // Full-screen film: nothing pops over it, and no sound. The player's chat button counts them instead.
+      if (watchFocusOn()) return;
 
       const conversation =
         conversationsRef.current.find((c) => c.id === message.conversationId) ??

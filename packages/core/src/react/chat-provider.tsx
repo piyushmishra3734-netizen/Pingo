@@ -336,3 +336,8 @@ export function useChat(): ChatContextValue {
   if (!context) throw new Error('useChat must be used inside a <ChatProvider>');
   return context;
 }
+
+/** The chat, where there is one: `undefined` outside a <ChatProvider> (a page open while signed out). */
+export function useChatIfAny(): ChatContextValue | undefined {
+  return useContext(ChatContext);
+}

@@ -50,6 +50,8 @@ interface TvHlsPlayerProps {
   hideTitle?: boolean;
   /** The mouse moved over the film. */
   onActivity?: (() => void) | undefined;
+  /** The controls came up (true) or went (false). */
+  onUi?: ((visible: boolean) => void) | undefined;
   /** Watching along: the friend to hold this film at the same second as, when their player has a clock. */
   syncWith?: SyncTarget | undefined;
   /** Called once, two minutes before the end: the next episode is got ready then. */
@@ -130,6 +132,7 @@ export function TvHlsPlayer({
   about,
   hideTitle = false,
   onActivity,
+  onUi,
   syncWith,
   onNearEnd,
   onEnded,
@@ -745,6 +748,7 @@ export function TvHlsPlayer({
         compact={!slot}
         hideTitle={hideTitle}
         onActivity={onActivity}
+        onUi={onUi}
         fullscreen={fullscreen}
         download={download}
         settings={{

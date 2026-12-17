@@ -235,6 +235,7 @@ export function TvPlayerChrome({
   settings,
   hideTitle = false,
   onActivity,
+  onUi,
   fullscreen,
   download,
 }: {
@@ -251,6 +252,8 @@ export function TvPlayerChrome({
   hideTitle?: boolean;
   /** The mouse moved over the film: the page's own bar wakes with these controls. */
   onActivity?: (() => void) | undefined;
+  /** The controls came up or went away: the page's own buttons follow them, so the two never disagree. */
+  onUi?: ((visible: boolean) => void) | undefined;
   /** Full screen, in the corner where every player keeps it. Left out in the small player. */
   fullscreen?: { on: boolean; toggle: () => void } | undefined;
   /** The download button, left of settings. Left out where downloading is not possible. */
@@ -691,6 +694,12 @@ export function TvPlayerChrome({
   const b = duration ? Math.min(100, (buffered / duration) * 100) : 0;
   const ui = (shown || !playing) && !info;
   const thick = scrub !== null;
+  // The page's own buttons (back, chat, source) come and go with these.
+  const onUiRef = useRef(onUi);
+  onUiRef.current = onUi;
+  useEffect(() => {
+    onUiRef.current?.(ui);
+  }, [ui]);
   const hovering = hover !== null && !thick;
   const ease = 'cubic-bezier(.2,.8,.2,1)';
 

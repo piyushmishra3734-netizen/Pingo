@@ -211,7 +211,7 @@ export {
 // React bindings
 export { AuthProvider, useAuth, type AuthStatus } from './react/auth-provider.js';
 export { ProfileProvider, useProfile } from './react/profile-provider.js';
-export { ChatProvider, useChat } from './react/chat-provider.js';
+export { ChatProvider, useChat, useChatIfAny } from './react/chat-provider.js';
 export { useMessages } from './react/use-messages.js';
 export {
   useConversationFilter,

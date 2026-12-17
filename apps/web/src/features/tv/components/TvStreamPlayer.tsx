@@ -5,24 +5,22 @@ import {
   Film,
   ArrowLeft,
   ListVideo,
-  Maximize2,
   MessageCircle,
   Minimize2,
   PictureInPicture2,
-  Play,
-  RefreshCw,
   Send,
-  SkipForward,
   Sparkles,
   Tv,
   X,
-  Zap,
 } from 'lucide-react';
 import { cn } from '@pingo/ui';
+import { useChatIfAny } from '@pingo/core';
+import { TvChatDrawer } from './TvChatDrawer.js';
+import { TvWatchInfo } from './TvWatchInfo.js';
+import { setWatchFocus } from '../watch-focus.js';
 import type { MediaType, TmdbMedia } from '../types.js';
 import { TvEpisodePanel, type PanelTab } from './TvEpisodePanel.js';
 import { TvHlsPlayer } from './TvHlsPlayer.js';
-import { TvLogo } from './TvLogo.js';
 import { setPopupGuard } from '../../native/popup-guard.js';
 import { pushBackHandler } from '../../native/back-stack.js';
 import { TvFindingScreen } from './TvFindingScreen.js';
@@ -1723,21 +1721,53 @@ export function TvStreamPlayer({
       quietTimer.current = window.setTimeout(() => setBar(false), 350);
     }, 2600);
   }, []);
+  /** Brings the bar up with no timer of its own: PINGO's player decides when its controls go, and the bar goes with them. */
+  const holdBar = useCallback(() => {
+    window.clearTimeout(barTimer.current);
+    window.clearTimeout(quietTimer.current);
+    setListening(false);
+    setBar(true);
+  }, []);
+  /** Puts the bar away now (the own player's controls just went). */
+  const sleepBar = useCallback(() => {
+    window.clearTimeout(barTimer.current);
+    window.clearTimeout(quietTimer.current);
+    setBar(false);
+  }, []);
   useEffect(() => {
-    if (!cinema) return;
+    if (mini) return;
     wakeBar();
     return () => {
       window.clearTimeout(barTimer.current);
       window.clearTimeout(quietTimer.current);
     };
-  }, [cinema, wakeBar]);
-  const barShown = bar || panel !== null;
+  }, [mini, cinema, immersive, wakeBar]);
+  /** The chat over a full-screen film on a phone (a computer's full screen has its side panel). */
+  const [chatOpen, setChatOpen] = useState(false);
+  const barShown = bar || panel !== null || chatOpen;
   /*
    * PINGO's own player (a <video> it plays) hears the mouse itself and has its
    * own controls. The clear sheet that listens for a frame's mouse would lie
    * over them and eat the first click on the seek line, so it stays away.
    */
   const ownPlayer = provider.kind === 'hls' && Boolean(activeStream);
+
+  // Full screen is for the film: message toasts and their sounds wait (see watch-focus.ts).
+  useEffect(() => {
+    setWatchFocus(!mini && (immersive || cinema));
+    return () => setWatchFocus(false);
+  }, [mini, immersive, cinema]);
+  useEffect(() => {
+    if (!immersive) setChatOpen(false);
+  }, [immersive]);
+
+  /** Messages waiting, for the chat button's count: unmuted, unarchived conversations. */
+  // Read without requiring a signed-in chat: a shared film can be open while signed out.
+  const conversations = useChatIfAny()?.conversations;
+  const unread = useMemo(
+    () => (conversations ?? []).reduce((sum, c) => (c.muted || c.archived ? sum : sum + (c.unreadCount || 0)), 0),
+    [conversations],
+  );
 
   // Full screen is the film only: the page under it must not scroll, or Windows draws its scroll arrows over the film.
   useEffect(() => {
@@ -1926,171 +1956,6 @@ export function TvStreamPlayer({
           'relative z-10 flex h-full w-full flex-col overflow-hidden bg-[#090a0f]',
         )}
       >
-        {/* Player Header Bar */}
-        <div className={cn('flex-wrap items-center gap-x-2 gap-y-2 border-b border-white/10 bg-[#12141c] px-3 py-2.5 sm:px-4', mini || immersive || cinema ? 'hidden' : 'flex')}>
-          <div className="order-1 flex min-w-0 flex-1 items-center gap-2">
-            <TvLogo markOnly className="shrink-0 [&_img]:h-7" />
-            <div className="flex items-baseline gap-2 truncate">
-              <h3 className="truncate text-sm font-bold text-white sm:text-base">{title}</h3>
-              {isTv && (
-                <span className="shrink-0 rounded bg-brand/20 border border-brand/40 px-2 py-0.5 text-xs font-semibold text-brand">
-                  S{season} : E{episode}
-                </span>
-              )}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            aria-label="Close player"
-            onClick={() => leave(onClose)}
-            className="order-2 grid size-8 shrink-0 place-items-center rounded-full text-text-secondary hover:bg-white/10 hover:text-white transition-colors active:scale-95 sm:order-3"
-          >
-            <X className="size-5" />
-          </button>
-
-          {/* Right Action Tools */}
-          <div className="order-3 flex w-full items-center justify-between gap-2 sm:order-2 sm:w-auto sm:justify-start">
-            {/* Audio preference: decides which source wins the ranking */}
-            <div className="flex items-center rounded-lg bg-white/5 p-0.5 ring-1 ring-white/10" role="group" aria-label="Preferred audio">
-              {(['hi', 'en', 'any'] as const).map((pref) => (
-                <button
-                  key={pref}
-                  type="button"
-                  aria-pressed={audioPref === pref}
-                  onClick={() => {
-                    { requestedSource.current = null; setAudioPref(pref); };
-                    try {
-                      localStorage.setItem(AUDIO_PREF_KEY, pref);
-                    } catch {
-                      // Ignore
-                    }
-                  }}
-                  className={cn(
-                    'rounded-md px-2 py-0.5 text-[10px] font-bold uppercase transition-colors',
-                    audioPref === pref ? 'bg-brand text-on-brand' : 'text-text-secondary hover:text-white',
-                  )}
-                  title={
-                    pref === 'hi'
-                      ? 'Prefer a source whose stream carries Hindi audio'
-                      : pref === 'en'
-                        ? 'Prefer English audio'
-                        : 'Whatever answers fastest'
-                  }
-                >
-                  {pref === 'hi' ? 'HI' : pref === 'en' ? 'EN' : 'ANY'}
-                </button>
-              ))}
-            </div>
-
-            {/* Auto-fallback toggle */}
-            <button
-              type="button"
-              onClick={() => {
-                const next = !autoFallback;
-                setAutoFallback(next);
-                if (!next) claimedRef.current = true;
-              }}
-              className={cn(
-                'flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all active:scale-95',
-                autoFallback
-                  ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                  : 'bg-white/5 text-text-secondary border border-white/10',
-              )}
-              title={
-                autoFallback
-                  ? 'Tries the next source on its own when this one does not start'
-                  : 'Stays on the source you picked'
-              }
-            >
-              <Zap className="size-3.5 fill-current" />
-              <span className="hidden sm:inline">Auto-Fallback: {autoFallback ? 'ON' : 'OFF'}</span>
-            </button>
-
-            {/* Next Source Button */}
-            <button
-              type="button"
-              onClick={() => {
-                const next = available[(providerIndex + 1) % available.length]!;
-                judgeLeaving();
-                claimedRef.current = true;
-                selectSource(next.id, true);
-                notify(`Switched to ${next.name}`);
-              }}
-              className="flex items-center gap-1.5 rounded-lg bg-brand/20 border border-brand/40 px-2.5 py-1 text-xs font-bold text-brand hover:bg-brand/30 transition-all active:scale-95 shadow-sm"
-              title="Switch to next streaming source"
-            >
-              <SkipForward className="size-3.5" />
-              <span><span className="sm:hidden">Next</span><span className="hidden sm:inline">Next Source ▸</span></span>
-            </button>
-
-            {/* Reload Stream */}
-            <button
-              type="button"
-              onClick={handleReload}
-              className="grid size-8 place-items-center rounded-full text-text-secondary hover:bg-white/10 hover:text-white transition-colors active:scale-95"
-              title="Reload current stream"
-            >
-              <RefreshCw className="size-3.5" />
-            </button>
-
-            {/* Open Direct External Stream */}
-            <a
-              href={streamUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hidden size-8 place-items-center rounded-full sm:grid text-text-secondary hover:bg-white/10 hover:text-white transition-colors active:scale-95"
-              title="Open stream in a new tab"
-            >
-              <ExternalLink className="size-3.5" />
-            </a>
-
-            {onOpenTrailer && (
-              <button
-                type="button"
-                onClick={() => leave(() => onOpenTrailer(media))}
-                className="hidden sm:flex items-center gap-1.5 rounded-lg bg-white/10 border border-white/20 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-white/20"
-              >
-                <Play className="size-3.5 fill-current text-brand" />
-                <span>Trailer</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              aria-label="Share"
-              title="Share with a friend"
-              onClick={() => setSharing(true)}
-              className="grid size-8 place-items-center rounded-full text-text-secondary hover:bg-white/10 hover:text-white transition-colors active:scale-95"
-            >
-              <Send className="size-4" />
-            </button>
-
-            {onMinimize && (
-              <button
-                type="button"
-                aria-label="Mini player"
-                title="Keep watching in a small window"
-                onClick={() => leave(() => onMinimize(season, episode))}
-                className="grid size-8 place-items-center rounded-full text-text-secondary hover:bg-white/10 hover:text-white transition-colors active:scale-95"
-              >
-                <PictureInPicture2 className="size-4" />
-              </button>
-            )}
-
-            <button
-              type="button"
-              aria-label="Full screen"
-              title="Full screen"
-              onClick={toggleFull}
-              className="hidden size-8 place-items-center sm:grid rounded-full text-text-secondary hover:bg-white/10 hover:text-white transition-colors active:scale-95"
-            >
-              <Maximize2 className="size-4" />
-            </button>
-
-          </div>
-        </div>
-
         <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
           {/*
             * On a phone the player is exactly 16:9 and the panel takes whatever is left, scrolling inside
@@ -2241,8 +2106,8 @@ export function TvStreamPlayer({
                       preferAudio={audioPref}
                       slot={mini ? null : trackSlot}
                       meta={playerMeta}
-                      hideTitle={cinema}
-                      {...(cinema ? { onActivity: wakeBar } : {})}
+                      hideTitle={!mini}
+                      {...(!mini ? { onUi: (visible: boolean) => (visible ? holdBar() : sleepBar()) } : {})}
                       about={media.overview || undefined}
                       onFail={handleStreamFailure}
                       syncWith={syncWith}
@@ -2319,6 +2184,44 @@ export function TvStreamPlayer({
                 />
               )}
 
+              {/*
+                A phone, upright or sideways, and a computer outside full screen:
+                back in the corner, and nothing else over the film until it is
+                touched. A frame keeps touches to itself, so while the buttons
+                are away a clear sheet hears the first tap and brings them back.
+              */}
+              {!mini && !cinema && (
+                <>
+                  {!barShown && !ownPlayer && (
+                    <div aria-hidden className="absolute inset-0 z-20" onPointerDown={wakeBar} />
+                  )}
+                  <div
+                    className={cn(
+                      'absolute left-2.5 top-2.5 z-30 flex min-w-0 items-center gap-2.5 transition-opacity duration-300',
+                      !barShown && 'pointer-events-none opacity-0',
+                    )}
+                  >
+                    <button
+                      type="button"
+                      aria-label="Back"
+                      onClick={() => leave(onClose)}
+                      className="grid size-10 shrink-0 place-items-center rounded-full bg-black/45 text-white transition active:scale-95 hover:bg-black/60"
+                    >
+                      <ArrowLeft className="size-[19px]" />
+                    </button>
+                    {immersive && (
+                      <span className="min-w-0 [text-shadow:0_1px_8px_rgba(0,0,0,.6)]">
+                        <span className="block truncate text-[15px] font-semibold leading-tight text-white">{title}</span>
+                        <span className="block truncate text-[12px] text-white/60">{playerMeta}</span>
+                      </span>
+                    )}
+                  </div>
+                  {immersive && conversations && (
+                    <TvChatDrawer variant="overlay" open={chatOpen} onClose={() => setChatOpen(false)} {...(alongId ? { alongId } : {})} />
+                  )}
+                </>
+              )}
+
               {/* The side panel, as a drawer over the full-screen film. */}
               {cinema && (
                 <div
@@ -2372,10 +2275,32 @@ export function TvStreamPlayer({
                     'absolute z-30 flex items-start gap-2 transition-[opacity,right] duration-300',
                     cinema ? 'top-[4.5rem]' : 'top-3',
                     cinema && panel ? 'right-[calc(min(390px,100%)+0.75rem)]' : 'right-3',
-                    cinema && !barShown && 'pointer-events-none opacity-0',
+                    // Out of the way until the film is touched, like every streaming app.
+                    !barShown && 'pointer-events-none opacity-0',
                   )}
                 >
                   <div ref={setTrackSlot} className="contents" />
+                  {immersive && conversations && (
+                    <button
+                      type="button"
+                      aria-label={unread ? `Chat, ${unread} unread` : 'Chat'}
+                      onClick={() => {
+                        setChatOpen((open) => !open);
+                        wakeBar();
+                      }}
+                      className={cn(
+                        'relative grid size-10 place-items-center rounded-full text-white transition active:scale-95',
+                        chatOpen ? 'bg-white text-black' : 'bg-black/45 hover:bg-black/60',
+                      )}
+                    >
+                      <MessageCircle className="size-[18px]" />
+                      {unread > 0 && (
+                        <span className="absolute -right-0.5 -top-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-brand px-1 text-[10.5px] font-bold tabular-nums text-white ring-2 ring-black/60">
+                          {unread > 99 ? '99+' : unread}
+                        </span>
+                      )}
+                    </button>
+                  )}
                 <TvSourceMenu
                   items={visibleChips.map((p) => ({
                     id: p.id,
@@ -2396,6 +2321,39 @@ export function TvStreamPlayer({
                 </div>
               )}
             </div>
+            {!isTheater && !mini && !immersive && !cinema && (
+              <TvWatchInfo
+                title={title}
+                meta={playerMeta}
+                audioPref={audioPref}
+                onAudio={(pref) => {
+                  requestedSource.current = null;
+                  setAudioPref(pref);
+                  try {
+                    localStorage.setItem(AUDIO_PREF_KEY, pref);
+                  } catch {
+                    // Ignore
+                  }
+                }}
+                {...(isTv
+                  ? {
+                      onNextEpisode: () => {
+                        void nextEpisodeOf(media.id, season, episode).then((n) => {
+                          if (!n) return;
+                          resetChain();
+                          setSeason(n.season);
+                          setEpisode(n.episode);
+                        });
+                      },
+                    }
+                  : {})}
+                onShare={() => setSharing(true)}
+                {...(onMinimize ? { onMinimize: () => leave(() => onMinimize(season, episode)) } : {})}
+                onRetry={handleReload}
+                {...(onOpenTrailer ? { onTrailer: () => leave(() => onOpenTrailer(media)) } : {})}
+                onFull={toggleFull}
+              />
+            )}
           </div>
 
           {!isTheater && !mini && !immersive && !cinema && (
