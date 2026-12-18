@@ -118,8 +118,9 @@ function canAskDirectly(): boolean {
  * one MovieBox uses) has `/source`, which makes the ask from the computer
  * itself; older desktop builds and the phone do not, and ask directly.
  */
-let localSourceBase: Promise<string | null> | null = null;
-function sourceRelay(): Promise<string | null> {
+type SourceRelay = { base: string; fx: boolean };
+let localSourceBase: Promise<SourceRelay | null> | null = null;
+function sourceRelay(): Promise<SourceRelay | null> {
   const port =
     typeof window === 'undefined'
       ? undefined
@@ -128,7 +129,11 @@ function sourceRelay(): Promise<string | null> {
   if (!localSourceBase) {
     const base = `http://127.0.0.1:${port}`;
     localSourceBase = fetch(`${base}/health`)
-      .then(async (r) => ((r.ok && ((await r.json()) as { source?: boolean }).source) ? base : null))
+      .then(async (r) => {
+        if (!r.ok) return null;
+        const health = (await r.json()) as { source?: boolean; fx?: boolean };
+        return health.source ? { base, fx: health.fx === true } : null;
+      })
       .catch(() => {
         localSourceBase = null;
         return null;
@@ -137,26 +142,28 @@ function sourceRelay(): Promise<string | null> {
   return localSourceBase;
 }
 
+/** The local proxy's FrameXTV route, when this build has one. */
+async function localFxBase(): Promise<string | null> {
+  const relay = await sourceRelay();
+  return relay?.fx ? relay.base : null;
+}
+
+/** A FrameXTV URL on the local proxy when it has `/fx`, else on the worker. */
+function fxUrl(localBase: string | null, url: string): string {
+  return localBase ? `${localBase}/fx?u=${encodeURIComponent(url)}` : framextvProxy(url);
+}
+
 /**
  * A source API's answer.
  *
- * The worker is the current path: it sends the headers FrameXTV wants and works
- * in the browser, the phone and the desktop app alike. The desktop's local relay
- * is only a fallback for an older build whose proxy still knows the old API
- * host — the Electron app loads the live web bundle, so a web deploy reaches it
- * without a new installer.
+ * The device's own proxy is the fastest path and keeps the film on the device;
+ * the worker is the fallback for the website and for older native builds that
+ * do not have `/fx` yet.
  */
 async function sourceFetch(url: string, signal: AbortSignal): Promise<Response> {
-  if (needsProxy(url) && !canAskDirectly()) {
-    try {
-      const response = await fetch(framextvProxy(url), { signal });
-      if (response.ok) return response;
-    } catch {
-      // Fall through to the local relay.
-    }
-  }
-  const relay = await sourceRelay();
-  if (relay) return fetch(`${relay}/source?u=${encodeURIComponent(url)}`, { signal });
+  const local = await localFxBase();
+  if (local) return fetch(`${local}/fx?u=${encodeURIComponent(url)}`, { signal });
+  if (needsProxy(url) && !canAskDirectly()) return fetch(framextvProxy(url), { signal });
   return fetch(url, { headers: { accept: 'application/json' }, signal });
 }
 /**
@@ -371,13 +378,16 @@ export interface StreamEntry {
  * Giant alone returned 238 of them for one film, 35 of them English. One per
  * language, English and Hindi first, is a list a person can read.
  */
-export function pickSubtitles(raw: ApiSubtitle[] | undefined): SubtitleOption[] {
+export function pickSubtitles(raw: ApiSubtitle[] | undefined, localBase?: string | null): SubtitleOption[] {
   const seen = new Map<string, SubtitleOption>();
   for (const sub of raw ?? []) {
     if (!sub.url || (sub.format && sub.format !== 'vtt')) continue;
     const name = (sub.language || sub.label || sub.lang || '').replace(/^Subtitles\s*[•·-]\s*/i, '').replace(/\s*\(\d+\)$/, '').trim();
     if (!name || seen.has(name.toLowerCase())) continue;
-    seen.set(name.toLowerCase(), { url: needsProxy(sub.url) && !canAskDirectly() ? framextvProxy(sub.url) : sub.url, label: name });
+    seen.set(name.toLowerCase(), {
+      url: needsProxy(sub.url) && !canAskDirectly() ? fxUrl(localBase ?? null, sub.url) : sub.url,
+      label: name,
+    });
   }
   const rank = (label: string) => (/^english/i.test(label) ? 0 : /^hindi/i.test(label) ? 1 : 2);
   return [...seen.values()].sort((a, b) => rank(a.label) - rank(b.label) || a.label.localeCompare(b.label)).slice(0, 30);
@@ -526,10 +536,11 @@ async function askResolver(
   const entries: StreamEntry[] = [];
   let firstQuality: string | undefined;
   let firstAudio: string[] = [];
+  const local = await localFxBase();
 
   for (const candidate of candidates) {
     if (playableUrls.length >= 3) break;
-    const playlistUrl = needsProxy(candidate.url) && !canAskDirectly() ? framextvProxy(candidate.url) : candidate.url;
+    const playlistUrl = needsProxy(candidate.url) && !canAskDirectly() ? fxUrl(local, candidate.url) : candidate.url;
 
     const text = await withTimeout(async (signal) => {
       const response = await fetch(playlistUrl, { signal });
@@ -564,7 +575,7 @@ async function askResolver(
      * working providers disappeared from the list.
      */
     const segment = firstMediaUrl(text);
-    const segmentUrl = segment && needsProxy(segment) && !canAskDirectly() ? framextvProxy(segment) : segment;
+    const segmentUrl = segment && needsProxy(segment) && !canAskDirectly() ? fxUrl(local, segment) : segment;
     const masterAudio = playlistAudioLanguages(text);
     let heardLanguages: string[] = [];
     if (segmentUrl) {
@@ -625,7 +636,7 @@ async function askResolver(
     url: playableUrls[0],
     urls: playableUrls,
     entries,
-    subtitles: pickSubtitles(result.subtitles),
+    subtitles: pickSubtitles(result.subtitles, local),
     quality: firstQuality,
     audio: firstAudio,
     ms: Date.now() - started,

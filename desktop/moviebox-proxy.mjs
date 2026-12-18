@@ -437,6 +437,130 @@ async function proxySource(res, target) {
   res.end(body);
 }
 
+/*
+ * FrameXTV (/fx?u=…).
+ *
+ * The same route the Cloudflare worker has, but on the viewer's own machine:
+ * the API, its playlists and its segments are fetched from here, so the film
+ * never leaves the device and the worker is not in the path. The playlist is
+ * rewritten so gated segments come back through this server too.
+ */
+const FX_HOSTS = [
+  'api.framextv.tech',
+  'api.framextv.fun',
+  'api.framextv.xyz',
+  'api.framextv.pro',
+  'api.framextv.cc',
+  'edge1.framextv.fun',
+  'edge2.framextv.fun',
+  'edge1.framextv.app',
+  'edge2.framextv.app',
+  'lola.hybrows.workers.dev',
+];
+
+function fxAllowed(target) {
+  try {
+    const url = new URL(target);
+    if (url.protocol !== 'https:') return false;
+    if (!FX_HOSTS.includes(url.hostname)) return false;
+    if (url.hostname.startsWith('api.')) return url.pathname.startsWith('/api/');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function fxProxyUrl(origin, target) {
+  return `${origin}/fx?u=${encodeURIComponent(target)}`;
+}
+
+function rewritePlaylist(text, base, origin) {
+  const rewrite = (raw) => {
+    try {
+      const resolved = new URL(raw, base).href;
+      return fxAllowed(resolved) ? fxProxyUrl(origin, resolved) : resolved;
+    } catch {
+      return raw;
+    }
+  };
+  return text
+    .split('\n')
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return line;
+      if (trimmed.startsWith('#')) {
+        return line.replace(/URI="([^"]+)"/g, (_match, uri) => `URI="${rewrite(uri)}"`);
+      }
+      return rewrite(trimmed);
+    })
+    .join('\n');
+}
+
+async function proxyFrameXtv(req, res, target) {
+  if (!target) return json(res, { error: 'u is required' }, 400);
+  if (!fxAllowed(target)) return json(res, { error: 'host not allowed' }, 403);
+
+  const targetUrl = new URL(target);
+  const host = targetUrl.hostname;
+  const newApi = /^edge[12]\.framextv\.app$/i.test(host);
+  const inner = targetUrl.searchParams.get('url') ?? '';
+  const isPlaylist = /\.m3u8(\?|$)/i.test(inner) || /\.m3u8(\?|$)/i.test(target);
+  const sendOrigin = newApi && isPlaylist;
+  const referer = newApi ? 'https://framextv.app/' : 'https://framextv.pro/';
+  const range = req.headers.range;
+
+  const upstream = await withTimeout(
+    (signal) =>
+      fetch(target, {
+        headers: {
+          'user-agent': UA,
+          accept: '*/*',
+          referer,
+          ...(sendOrigin ? { origin: 'https://framextv.app' } : {}),
+          'sec-fetch-mode': 'cors',
+          'sec-fetch-site': 'cross-site',
+          'sec-fetch-dest': 'empty',
+          ...(range ? { range } : {}),
+        },
+        signal,
+      }),
+    20000,
+  );
+  if (!upstream) return json(res, { error: 'source is not answering' }, 504);
+  if (upstream.status >= 400) {
+    const detail = await upstream.text().catch(() => '');
+    return json(res, { error: `upstream ${upstream.status}`, detail: detail.slice(0, 300) }, 502);
+  }
+
+  const type = (upstream.headers.get('content-type') ?? '').toLowerCase();
+  const textual = /mpegurl|json|text\/plain|text\/vtt/i.test(type);
+  if (textual) {
+    const text = await upstream.text();
+    if (text.trimStart().startsWith('#EXTM3U')) {
+      const origin = `http://${req.headers.host ?? '127.0.0.1'}`;
+      const rewritten = rewritePlaylist(text, target, origin);
+      res.writeHead(upstream.status, { ...CORS, 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' });
+      return res.end(rewritten);
+    }
+    if (/json/i.test(type)) {
+      res.writeHead(upstream.status, { ...CORS, 'Content-Type': 'application/json', 'Cache-Control': 'private, max-age=60' });
+      return res.end(text);
+    }
+    res.writeHead(upstream.status, { ...CORS, 'Content-Type': type || 'text/plain' });
+    return res.end(text);
+  }
+
+  const headers = { ...CORS };
+  for (const name of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
+    const value = upstream.headers.get(name);
+    if (value) headers[name] = value;
+  }
+  if (!headers['accept-ranges']) headers['accept-ranges'] = 'bytes';
+  res.writeHead(upstream.status, headers);
+  if (!upstream.body) return res.end();
+  pipeline(Readable.fromWeb(upstream.body), res, () => undefined);
+}
+
 async function handle(req, res) {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, CORS);
@@ -447,7 +571,12 @@ async function handle(req, res) {
   const url = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`);
 
   // `source`: this build can ask source APIs for the page (see proxySource).
-  if (url.pathname === '/health') return json(res, { ok: true, source: true });
+  if (url.pathname === '/health') return json(res, { ok: true, source: true, fx: true });
+
+  if (url.pathname === '/fx') {
+    const target = (url.searchParams.get('u') ?? '').trim();
+    return proxyFrameXtv(req, res, target);
+  }
 
   if (url.pathname === '/source') {
     const target = (url.searchParams.get('u') ?? '').trim();

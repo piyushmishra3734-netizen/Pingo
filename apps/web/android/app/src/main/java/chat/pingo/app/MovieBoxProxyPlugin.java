@@ -21,7 +21,9 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URI;
 import java.net.URLDecoder;
+import java.net.URLEncoder;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -30,6 +32,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import okhttp3.Dns;
 import okhttp3.MediaType;
@@ -288,7 +292,11 @@ public class MovieBoxProxyPlugin extends Plugin {
             Map<String, String> query = parseQuery(q >= 0 ? target.substring(q + 1) : "");
 
             if ("/health".equals(path)) {
-                writeJson(out, 200, "{\"ok\":true}");
+                writeJson(out, 200, "{\"ok\":true,\"source\":true,\"fx\":true}");
+                return;
+            }
+            if ("/fx".equals(path)) {
+                proxyFrameXtv(out, query.get("u"), headers.get("range"));
                 return;
             }
             if ("/warm".equals(path)) {
@@ -534,6 +542,194 @@ public class MovieBoxProxyPlugin extends Plugin {
                 }
             }
         }
+    }
+
+    /*
+     * FrameXTV (/fx?u=…).
+     *
+     * The same route the Cloudflare worker has, but on the phone itself: the
+     * API, its playlists and its segments are fetched from here, so the film
+     * never leaves the device and the worker is not in the path. The playlist
+     * is rewritten so gated segments come back through this server too.
+     */
+    private static final String[] FX_HOSTS = {
+            "api.framextv.tech",
+            "api.framextv.fun",
+            "api.framextv.xyz",
+            "api.framextv.pro",
+            "api.framextv.cc",
+            "edge1.framextv.fun",
+            "edge2.framextv.fun",
+            "edge1.framextv.app",
+            "edge2.framextv.app",
+            "lola.hybrows.workers.dev",
+    };
+
+    private static boolean fxAllowed(String target) {
+        try {
+            URI uri = URI.create(target);
+            if (!"https".equalsIgnoreCase(uri.getScheme())) return false;
+            String host = uri.getHost();
+            if (host == null) return false;
+            boolean known = false;
+            for (String allowed : FX_HOSTS) {
+                if (allowed.equals(host)) {
+                    known = true;
+                    break;
+                }
+            }
+            if (!known) return false;
+            if (host.startsWith("api.")) {
+                String path = uri.getPath();
+                return path != null && path.startsWith("/api/");
+            }
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static String fxProxyUrl(String origin, String target) {
+        try {
+            return origin + "/fx?u=" + URLEncoder.encode(target, "UTF-8").replace("+", "%20");
+        } catch (Exception ignored) {
+            return target;
+        }
+    }
+
+    private static String rewriteFxUrl(String raw, String base, String origin) {
+        try {
+            URI resolved = URI.create(base).resolve(raw);
+            String value = resolved.toString();
+            return fxAllowed(value) ? fxProxyUrl(origin, value) : value;
+        } catch (Exception ignored) {
+            return raw;
+        }
+    }
+
+    private static String rewriteFxPlaylist(String text, String base, String origin) {
+        StringBuilder out = new StringBuilder();
+        String[] lines = text.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()) {
+                out.append(line);
+            } else if (trimmed.startsWith("#")) {
+                Matcher matcher = Pattern.compile("URI=\"([^\"]+)\"").matcher(line);
+                StringBuffer buffer = new StringBuffer();
+                while (matcher.find()) {
+                    String uri = matcher.group(1);
+                    matcher.appendReplacement(buffer, Matcher.quoteReplacement("URI=\"" + rewriteFxUrl(uri, base, origin) + "\""));
+                }
+                matcher.appendTail(buffer);
+                out.append(buffer);
+            } else {
+                out.append(rewriteFxUrl(trimmed, base, origin));
+            }
+            if (i < lines.length - 1) out.append('\n');
+        }
+        return out.toString();
+    }
+
+    private void writeText(OutputStream out, int status, String type, String text) throws IOException {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        StringBuilder head = new StringBuilder();
+        head.append("HTTP/1.1 ").append(status).append(' ').append(reason(status)).append("\r\n");
+        head.append("Content-Type: ").append(type).append("\r\n");
+        head.append("Content-Length: ").append(bytes.length).append("\r\n");
+        head.append("Access-Control-Allow-Origin: *\r\n");
+        head.append("Access-Control-Expose-Headers: content-length, content-range, accept-ranges\r\n");
+        head.append("Connection: close\r\n\r\n");
+        out.write(head.toString().getBytes(StandardCharsets.UTF_8));
+        out.write(bytes);
+        out.flush();
+    }
+
+    private void proxyFrameXtv(OutputStream out, String target, String range) throws IOException {
+        if (target == null || !fxAllowed(target)) {
+            writeJson(out, 403, "{\"error\":\"host not allowed\"}");
+            return;
+        }
+        URI uri = URI.create(target);
+        String host = uri.getHost();
+        boolean newApi = "edge1.framextv.app".equals(host) || "edge2.framextv.app".equals(host);
+        String inner = queryParam(uri.getRawQuery(), "url");
+        boolean isPlaylist = (inner != null && inner.endsWith(".m3u8")) || target.endsWith(".m3u8");
+        Request.Builder builder = new Request.Builder()
+                .url(target)
+                .header("User-Agent", UA)
+                .header("Referer", newApi ? "https://framextv.app/" : "https://framextv.pro/")
+                .header("sec-fetch-mode", "cors")
+                .header("sec-fetch-site", "cross-site")
+                .header("sec-fetch-dest", "empty");
+        if (newApi && isPlaylist) builder.header("Origin", "https://framextv.app");
+        if (range != null && !range.isEmpty()) builder.header("Range", range);
+
+        try (Response response = CLIENT.newCall(builder.build()).execute()) {
+            int status = response.code();
+            if (status >= 400) {
+                writeJson(out, 502, "{\"error\":\"upstream " + status + "\"}");
+                return;
+            }
+            String type = response.header("Content-Type", "");
+            String lower = type.toLowerCase(Locale.ROOT);
+            boolean textual = lower.contains("mpegurl") || lower.contains("json") || lower.contains("text/plain") || lower.contains("text/vtt");
+            if (textual) {
+                ResponseBody body = response.body();
+                String text = body == null ? "" : body.string();
+                if (text.trim().startsWith("#EXTM3U")) {
+                    String rewritten = rewriteFxPlaylist(text, target, "http://127.0.0.1:" + port);
+                    writeText(out, 200, "application/vnd.apple.mpegurl", rewritten);
+                    return;
+                }
+                if (lower.contains("json")) {
+                    writeText(out, 200, "application/json", text);
+                    return;
+                }
+                writeText(out, 200, type.isEmpty() ? "text/plain" : type, text);
+                return;
+            }
+
+            StringBuilder head = new StringBuilder();
+            head.append("HTTP/1.1 ").append(status).append(' ').append(reason(status)).append("\r\n");
+            copyHeader(response, head, "Content-Type");
+            copyHeader(response, head, "Content-Length");
+            copyHeader(response, head, "Content-Range");
+            copyHeader(response, head, "Accept-Ranges");
+            copyHeader(response, head, "ETag");
+            copyHeader(response, head, "Last-Modified");
+            head.append("Access-Control-Allow-Origin: *\r\n");
+            head.append("Access-Control-Expose-Headers: content-length, content-range, accept-ranges\r\n");
+            head.append("Connection: close\r\n\r\n");
+            out.write(head.toString().getBytes(StandardCharsets.UTF_8));
+
+            ResponseBody body = response.body();
+            if (body == null) return;
+            try (InputStream stream = body.byteStream()) {
+                byte[] chunk = new byte[64 * 1024];
+                int read;
+                while ((read = stream.read(chunk)) != -1) {
+                    out.write(chunk, 0, read);
+                    out.flush();
+                }
+            }
+        }
+    }
+
+    private static String queryParam(String rawQuery, String name) {
+        if (rawQuery == null || rawQuery.isEmpty()) return null;
+        for (String pair : rawQuery.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq < 0) continue;
+            try {
+                String key = URLDecoder.decode(pair.substring(0, eq), "UTF-8");
+                if (name.equals(key)) return URLDecoder.decode(pair.substring(eq + 1), "UTF-8");
+            } catch (Exception ignored) {
+                // A malformed pair is simply not a parameter.
+            }
+        }
+        return null;
     }
 
     /** Answers a player's request from the read-ahead: the range it asked for, or the whole film. */
