@@ -1,3 +1,4 @@
-PINGO has moved to a new server: chats, calls, notifications and PINGO TV work again
-Please sign in once after updating - your chats are all still here
-PINGO Music works again
+PINGO TV: live news and sports, and a calmer watch page
+PINGO TV: films play from more sources
+Live: meeting rooms with screen sharing, files and recording
+Faster start-up: updates apply behind the splash screen
