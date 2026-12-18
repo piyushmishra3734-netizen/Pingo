@@ -137,11 +137,26 @@ function sourceRelay(): Promise<string | null> {
   return localSourceBase;
 }
 
-/** A source API's answer: through this device's local server when it has one, else directly. */
+/**
+ * A source API's answer.
+ *
+ * The worker is the current path: it sends the headers FrameXTV wants and works
+ * in the browser, the phone and the desktop app alike. The desktop's local relay
+ * is only a fallback for an older build whose proxy still knows the old API
+ * host — the Electron app loads the live web bundle, so a web deploy reaches it
+ * without a new installer.
+ */
 async function sourceFetch(url: string, signal: AbortSignal): Promise<Response> {
+  if (needsProxy(url) && !canAskDirectly()) {
+    try {
+      const response = await fetch(framextvProxy(url), { signal });
+      if (response.ok) return response;
+    } catch {
+      // Fall through to the local relay.
+    }
+  }
   const relay = await sourceRelay();
   if (relay) return fetch(`${relay}/source?u=${encodeURIComponent(url)}`, { signal });
-  if (needsProxy(url) && !canAskDirectly()) return fetch(framextvProxy(url), { signal });
   return fetch(url, { headers: { accept: 'application/json' }, signal });
 }
 /**
