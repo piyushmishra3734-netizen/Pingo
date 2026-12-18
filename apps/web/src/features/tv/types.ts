@@ -118,7 +118,7 @@ export interface WatchlistItem {
   created_at?: string;
 }
 
-export type TvTab = 'home' | 'movies' | 'shows' | 'anime' | 'kids' | 'search' | 'watchlist';
+export type TvTab = 'home' | 'live' | 'movies' | 'shows' | 'anime' | 'kids' | 'search' | 'watchlist';
 
 export interface TmdbEpisode {
   id: number;

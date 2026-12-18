@@ -35,6 +35,8 @@ import { backfillHistory, endPlaying, enrichPage, noteTitles, seedProfile } from
 import { useForYou, type ForYouRow } from './hooks/useForYou.js';
 import { useHomeFeed, type ExtraRow } from './feed/useHomeFeed.js';
 import { checkAccount } from './account.js';
+import { TvLivePlayer, TvLiveRail, TvLiveTab, useLiveTv } from './live/TvLive.js';
+import type { LiveChannel } from './live/live-tv.js';
 import { setAutoNext, useAutoNext } from './components/TvUpNext.js';
 import { TvLandscapeCard } from './components/TvLandscapeCard.js';
 import { setMyWatching, setShareWatching, smallPoster, useFriendsWatchingNow, useShareWatching, useWatching, watchingPath } from './watching.js';
@@ -69,6 +71,21 @@ export function PingoTv() {
     if (t !== tab || route.kind !== 'tab') navigate(TAB_PATH[t]);
   };
   const overlayMedia = useRouteMedia(route, carried.media);
+
+  /*
+   * Live TV: the playing channel rides in the address (?live=news:<id>), so the
+   * Back gesture closes it. Its list comes from a static file on Pages and the
+   * streams from the broadcasters themselves: nothing here touches our backend.
+   */
+  const liveParam = new URLSearchParams(location.search).get('live') ?? '';
+  const liveData = useLiveTv(tab === 'home' || tab === 'live' || liveParam !== '');
+  const liveKind: 'news' | 'sports' = liveParam.startsWith('sports:') ? 'sports' : 'news';
+  const liveList = liveData?.[liveKind] ?? [];
+  const liveChannel = liveParam ? liveList.find((entry) => entry.id === liveParam.slice(liveParam.indexOf(':') + 1)) : undefined;
+  const openLive = (channel: LiveChannel, replace = false) => {
+    const kind = liveData?.sports.some((entry) => entry.id === channel.id) ? 'sports' : 'news';
+    navigate(`${location.pathname}?live=${kind}:${encodeURIComponent(channel.id)}`, { replace });
+  };
 
   /*
    * Watching, said to friends (see watching.ts): the title and episode while the
@@ -330,6 +347,7 @@ export function PingoTv() {
 
   const tabs: Array<{ id: TvTab; label: string }> = [
     { id: 'home', label: 'Home' },
+    { id: 'live', label: 'Live' },
     { id: 'movies', label: 'Movies' },
     { id: 'shows', label: 'Series' },
     { id: 'anime', label: 'Anime' },
@@ -484,6 +502,12 @@ export function PingoTv() {
                   {hero(heroPicks.length >= 3 ? heroPicks : r('trendingIndia'))}
                   <div className="relative z-10 -mt-6 md:-mt-10">
                     <div className="min-w-0">
+                      {liveData && (
+                        <>
+                          <TvLiveRail title="Live News" channels={liveData.news.slice(0, 24)} onOpen={(channel) => openLive(channel)} />
+                          <TvLiveRail title="Live Sports" channels={liveData.sports.slice(0, 24)} onOpen={(channel) => openLive(channel)} />
+                        </>
+                      )}
                       {history.length > 0 &&
                         (
                           <TvMediaRail
@@ -521,6 +545,8 @@ export function PingoTv() {
                   </div>
                 </>
               )}
+
+              {tab === 'live' && <TvLiveTab onOpen={(channel) => openLive(channel)} />}
 
               {tab === 'movies' && (
                 <>
@@ -651,6 +677,9 @@ export function PingoTv() {
             </div>
           )}
         </main>
+        {liveChannel && route.kind === 'tab' && (
+          <TvLivePlayer channel={liveChannel} list={liveList} onPick={(channel) => openLive(channel, true)} onClose={() => navigate(-1)} />
+        )}
       </div>
 
       {route.kind !== 'tab' && !overlayMedia && (

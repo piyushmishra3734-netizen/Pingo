@@ -17,6 +17,7 @@ import type { MediaType, TmdbMedia, TmdbMediaDetails, TvTab } from './types.js';
 
 export const TAB_PATH: Record<TvTab, string> = {
   home: '/tv',
+  live: '/tv/live',
   movies: '/tv/movies',
   shows: '/tv/shows',
   anime: '/tv/anime',
