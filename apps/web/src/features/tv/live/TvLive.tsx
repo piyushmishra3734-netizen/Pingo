@@ -72,7 +72,7 @@ function ChannelCard({ channel, onOpen, active }: { channel: LiveChannel; onOpen
   );
 }
 
-function Rail({ title, sub, children, count }: { title: string; sub?: string; children: React.ReactNode; count: number }) {
+function Rail({ title, sub, children, count, onAll }: { title: string; sub?: string; children: React.ReactNode; count: number; onAll?: () => void }) {
   const scroller = useRef<HTMLDivElement>(null);
   if (count === 0) return null;
   const scroll = (dir: -1 | 1) => scroller.current?.scrollBy({ left: dir * scroller.current.clientWidth * 0.85, behavior: 'smooth' });
@@ -83,6 +83,12 @@ function Rail({ title, sub, children, count }: { title: string; sub?: string; ch
           <h2 className="flex items-center gap-2 truncate text-[17px] font-semibold tracking-tight text-white/95 md:text-[22px]">{title}</h2>
           {sub && <p className="mt-0.5 truncate text-xs text-text-secondary">{sub}</p>}
         </div>
+        {onAll && (
+          <button type="button" onClick={onAll} className="flex shrink-0 items-center gap-0.5 text-[13px] font-semibold text-white/60 transition-colors hover:text-white">
+            See all
+            <ChevronRight className="size-4" />
+          </button>
+        )}
         <div className="hidden shrink-0 items-center gap-1.5 opacity-0 transition-opacity group-hover/rail:opacity-100 md:flex">
           <button type="button" aria-label="Scroll left" onClick={() => scroll(-1)} className="grid size-8 place-items-center rounded-full bg-white/10 text-ink transition hover:bg-white/20 active:scale-95">
             <ChevronLeft className="size-4" />
@@ -99,9 +105,9 @@ function Rail({ title, sub, children, count }: { title: string; sub?: string; ch
   );
 }
 
-export function TvLiveRail({ title, sub, channels, onOpen }: { title: string; sub?: string; channels: LiveChannel[]; onOpen: (channel: LiveChannel, list: LiveChannel[]) => void }) {
+export function TvLiveRail({ title, sub, channels, onOpen, onAll }: { title: string; sub?: string; channels: LiveChannel[]; onOpen: (channel: LiveChannel, list: LiveChannel[]) => void; onAll?: () => void }) {
   return (
-    <Rail title={title} {...(sub ? { sub } : {})} count={channels.length}>
+    <Rail title={title} {...(sub ? { sub } : {})} {...(onAll ? { onAll } : {})} count={channels.length}>
       {channels.map((channel) => (
         <div key={channel.id} className="tvm-card-in w-[220px] shrink-0 snap-start md:w-[288px]">
           <ChannelCard channel={channel} onOpen={(picked) => onOpen(picked, channels)} />

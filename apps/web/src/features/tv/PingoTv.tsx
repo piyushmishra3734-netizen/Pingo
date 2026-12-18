@@ -301,6 +301,14 @@ export function PingoTv() {
 
   const SUB: Partial<Record<string, string>> = { explore: 'Outside what you usually watch', just: 'Fresh from your last watch', foryou: 'From everything you watch' };
   const homeRows = () => {
+    // Live TV sits in the middle of Home, the way Hotstar keeps it: films and
+    // series first, then the news and the matches, then more to watch.
+    const liveBlock = liveData ? (
+      <React.Fragment key="live">
+        <TvLiveRail title="Live News" sub="Channels from India and around the world" channels={liveData.news.slice(0, 24)} onOpen={(channel) => openLive(channel)} onAll={() => setTab('live')} />
+        <TvLiveRail title="Live Sports" channels={liveData.sports.slice(0, 24)} onOpen={(channel) => openLive(channel)} onAll={() => setTab('live')} />
+      </React.Fragment>
+    ) : null;
     const general: Array<{ id: string; title: string; items: TmdbMedia[]; extra?: Parameters<typeof rail>[2] }> = [
       { id: 'trendingIndia', title: 'Trending in India', items: r('trendingIndia'), extra: { landscape: true, caption: (m) => (m.trend_rank ? `#${m.trend_rank} · ${m.trend_note ?? ''}` : '') } },
       { id: 'top10', title: 'Top 10 in India Today', items: r('top10'), extra: { sub: 'Sabse zyada dekhe ja rahe Indian movies aur series', isTop10: true } },
@@ -331,27 +339,31 @@ export function PingoTv() {
           {personalRail(personal('foryou'))}
           {personalRail(personal('friends'))}
           {personalRail(forYou?.rows.find((row) => row.id.startsWith('lang:')))}
-          {editorial}
+          {editorial.slice(0, 3)}
+          {liveBlock}
+          {editorial.slice(3)}
         </>
       );
     }
     return (
       <>
         {/* Only the personal page: the editors' fixed rows pulled every taste back to the same place. */}
-        {feed.rows.map((row) => (
-          <TvMediaRail key={row.id} title={row.label} {...(SUB[row.kind] ? { sub: SUB[row.kind]! } : {})} items={row.items} onSelect={open} {...(row.ranked ? { isTop10: true } : {})} />
-        ))}
+        {feed.rows.flatMap((row, index) => [
+          ...(index === 4 ? [liveBlock] : []),
+          <TvMediaRail key={row.id} title={row.label} {...(SUB[row.kind] ? { sub: SUB[row.kind]! } : {})} items={row.items} onSelect={open} {...(row.ranked ? { isTop10: true } : {})} />,
+        ])}
+        {feed.rows.length <= 4 && liveBlock}
       </>
     );
   };
 
   const tabs: Array<{ id: TvTab; label: string }> = [
     { id: 'home', label: 'Home' },
-    { id: 'live', label: 'Live' },
     { id: 'movies', label: 'Movies' },
     { id: 'shows', label: 'Series' },
     { id: 'anime', label: 'Anime' },
     { id: 'kids', label: 'Kids' },
+    { id: 'live', label: 'Live TV' },
   ];
 
   const state = (m: TmdbMedia): { state: TvNavState } => ({ state: { media: m, tab } });
@@ -502,12 +514,6 @@ export function PingoTv() {
                   {hero(heroPicks.length >= 3 ? heroPicks : r('trendingIndia'))}
                   <div className="relative z-10 -mt-6 md:-mt-10">
                     <div className="min-w-0">
-                      {liveData && (
-                        <>
-                          <TvLiveRail title="Live News" channels={liveData.news.slice(0, 24)} onOpen={(channel) => openLive(channel)} />
-                          <TvLiveRail title="Live Sports" channels={liveData.sports.slice(0, 24)} onOpen={(channel) => openLive(channel)} />
-                        </>
-                      )}
                       {history.length > 0 &&
                         (
                           <TvMediaRail
