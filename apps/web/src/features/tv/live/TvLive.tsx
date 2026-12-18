@@ -229,12 +229,18 @@ export function TvLiveTab({ onOpen }: { onOpen: (channel: LiveChannel, list: Liv
 
 /** A channel playing, with the rest of its list below to flip through. */
 export function TvLivePlayer({ channel, list, onPick, onClose }: { channel: LiveChannel; list: LiveChannel[]; onPick: (channel: LiveChannel) => void; onClose: () => void }) {
-  const [source, setSource] = useState<'hls' | 'youtube'>(channel.hls ? 'hls' : 'youtube');
   const [failed, setFailed] = useState(false);
+  const [playing, setPlaying] = useState(false);
   useEffect(() => {
-    setSource(channel.hls ? 'hls' : 'youtube');
     setFailed(false);
-  }, [channel.id, channel.hls]);
+    setPlaying(false);
+  }, [channel.id]);
+  // A channel that is off air often answers with nothing at all: give it 20 seconds.
+  useEffect(() => {
+    if (playing || failed) return;
+    const timer = window.setTimeout(() => setFailed(true), 20000);
+    return () => window.clearTimeout(timer);
+  }, [channel.id, playing, failed]);
 
   const now = nowLine(channel);
   const others = list.filter((entry) => entry.country === channel.country);
@@ -249,25 +255,10 @@ export function TvLivePlayer({ channel, list, onPick, onClose }: { channel: Live
               <p className="text-[15px] font-semibold">{channel.name} is not on air right now</p>
               <p className="text-[13px] text-white/50">Try another channel below.</p>
             </div>
-          ) : source === 'hls' && channel.hls ? (
+          ) : channel.hls ? (
             <React.Suspense fallback={null}>
-              <TvHlsPlayer
-                key={channel.hls}
-                src={channel.hls}
-                title={channel.name}
-                {...(liveThumb(channel) ? { poster: liveThumb(channel)! } : {})}
-                onFail={() => (channel.youtube ? setSource('youtube') : setFailed(true))}
-              />
+              <TvHlsPlayer key={channel.hls} src={channel.hls} title={channel.name} {...(liveThumb(channel) ? { poster: liveThumb(channel)! } : {})} onFail={() => setFailed(true)} onPlaying={() => setPlaying(true)} />
             </React.Suspense>
-          ) : channel.youtube ? (
-            <iframe
-              key={channel.youtube.id}
-              title={channel.name}
-              src={`https://www.youtube-nocookie.com/embed/${channel.youtube.id}?autoplay=1&playsinline=1&rel=0&modestbranding=1`}
-              allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
-              allowFullScreen
-              className="absolute inset-0 size-full border-0"
-            />
           ) : null}
           <button
             type="button"
@@ -298,30 +289,6 @@ export function TvLivePlayer({ channel, list, onPick, onClose }: { channel: Live
             {now && <p className="mt-2 line-clamp-2 text-[14px] text-white/75">{now}</p>}
           </div>
         </div>
-
-        {channel.hls && channel.youtube && (
-          <div className="mt-4 flex gap-2" role="group" aria-label="Source">
-            {(
-              [
-                ['hls', 'PINGO player'],
-                ['youtube', 'YouTube'],
-              ] as const
-            ).map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => {
-                  setFailed(false);
-                  setSource(value);
-                }}
-                aria-pressed={source === value}
-                className={cn('h-8 rounded-full px-3.5 text-[13px] font-semibold transition-colors', source === value ? 'bg-white text-black' : 'bg-white/[0.08] text-white/70')}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
 
         {others.length > 1 && (
           <section className="mt-7">

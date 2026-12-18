@@ -15,7 +15,7 @@ export interface LiveChannel {
   country: string;
   languages: string[];
   logo?: string;
-  /** The channel's own YouTube live, and what it is showing now. */
+  /** The channel's YouTube live: only its picture and title, never played. */
   youtube?: { id: string; title: string };
   /** A playlist that loads in the browser (https, CORS). */
   hls?: string;
@@ -33,6 +33,8 @@ let cached: Promise<LiveTvData> | undefined;
 export function loadLiveTv(): Promise<LiveTvData> {
   cached ??= fetch('/live-tv.json', { cache: 'no-cache' })
     .then((response) => (response.ok ? (response.json() as Promise<LiveTvData>) : Promise.reject(new Error('no live tv'))))
+    // Only what the PINGO player can play: the broadcaster's own stream.
+    .then((data) => ({ ...data, news: data.news.filter((channel) => channel.hls), sports: data.sports.filter((channel) => channel.hls) }))
     .catch(() => {
       cached = undefined;
       return { generatedAt: '', news: [], sports: [] };

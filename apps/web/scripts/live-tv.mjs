@@ -165,7 +165,8 @@ async function main() {
       hls = await checkHls(url).catch(() => undefined);
       if (hls) break;
     }
-    if (!youtube && !hls) return undefined;
+    // PINGO plays the broadcaster's own stream; YouTube only lends a picture and a title.
+    if (!hls) return undefined;
     const country = String(channel.country ?? '').toLowerCase();
     return {
       id: channel.nanoid,
