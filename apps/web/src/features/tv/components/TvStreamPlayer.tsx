@@ -99,9 +99,11 @@ export interface StreamProvider {
  * audio tracks that stream actually carries — which is the only place in this
  * whole component where Hindi can be *seen* rather than guessed at.
  *
- * CORS is `*`, so the browser calls it directly; there is no proxy in the way.
+ * The API and its playlists are origin-gated now; `sourceProbe.ts` asks through
+ * the `pingo-tv` worker (`/fx`). This is only the site the provider chips link
+ * to.
  */
-const FRAMEXTV_SITE = 'https://framextv.xyz';
+const FRAMEXTV_SITE = 'https://framextv.pro';
 
 /**
  * Streaming sources. Every entry below was played end to end in the real
@@ -225,71 +227,84 @@ export const STREAM_PROVIDERS: StreamProvider[] = [
 
   /*
    * FrameXTV providers. These are not pages: the resolver returns a playlist,
-   * and the player above plays it. `giant` is listed first in the order because
-   * it is the one that carried an actual Hindi track (Inception came back as
-   * audio=[English, Hindi]); `bowler` advertises multi-language and returned
-   * seven mirrors for the same title.
+   * and the player above plays it.
+   *
+   * The provider list changed in Dec 2026: giant, bowler, super_barbarian,
+   * root_rider, musketeer and executioner are gone. The ones below are the new
+   * providers that actually play. `chorus` and `polaris` are the ones that have
+   * carried Hindi: chorus on Breaking Bad S5E16 (hin+eng), polaris on Inception
+   * and Dangal (a separate Hindi audio rendition). Chorus's Inception stream is
+   * English-only even when the API lists Hindi, so the stream's own PMT is
+   * trusted over the API's audioTracks.
+   *
+   * The API moved to edge1/edge2.framextv.app; the embed page
+   * (framextv.app/embed/...) calls it and gets direct HLS streams. The API and
+   * its playlists are origin-gated: a browser on pingochat.pages.dev gets a
+   * bumper. `sourceProbe.ts` routes them through the `pingo-tv` worker (`/fx`),
+   * which asks with the headers FrameXTV wants.
    */
   {
-    id: 'fx-giant',
-    name: 'Giant',
+    id: 'fx-chorus',
+    name: 'Chorus',
     badge: 'Hindi audio',
     isHindi: true,
     autoStarts: true,
     kind: 'hls',
-    apiProvider: 'giant',
+    apiProvider: 'chorus',
     buildUrl: () => FRAMEXTV_SITE,
   },
   {
-    id: 'fx-super',
-    name: 'Barbarian',
-    badge: '4K',
+    id: 'fx-vega',
+    name: 'Vega',
+    badge: 'Multi-server',
     autoStarts: true,
     kind: 'hls',
-    apiProvider: 'super_barbarian',
+    apiProvider: 'vega',
     buildUrl: () => FRAMEXTV_SITE,
   },
   {
-    id: 'fx-bowler',
-    name: 'Bowler',
-    badge: 'Multi-lang',
-    kind: 'hls',
-    apiProvider: 'bowler',
-    buildUrl: () => FRAMEXTV_SITE,
-  },
-  /*
-   * Added 2026-12-16 after a check of every provider on three titles (a film,
-   * a new film, an episode): Titan, Valkyrie and Hog Rider are unknown to the
-   * resolver now, Miner, Headhunter and Lava Hound report "provider down".
-   * Root Rider has a Hindi server ("v6:Hindi") on most films; Musketeer was
-   * the fastest English source; Executioner starts quickest and is 1080p.
-   */
-  {
-    id: 'fx-rootrider',
-    name: 'Root Rider',
-    badge: 'Hindi audio',
-    isHindi: true,
-    autoStarts: true,
-    kind: 'hls',
-    apiProvider: 'root_rider',
-    buildUrl: () => FRAMEXTV_SITE,
-  },
-  {
-    id: 'fx-musketeer',
-    name: 'Musketeer',
-    badge: 'Fast 720p',
-    autoStarts: true,
-    kind: 'hls',
-    apiProvider: 'musketeer',
-    buildUrl: () => FRAMEXTV_SITE,
-  },
-  {
-    id: 'fx-executioner',
-    name: 'Executioner',
+    id: 'fx-cobalt',
+    name: 'Cobalt',
     badge: '1080p',
     autoStarts: true,
     kind: 'hls',
-    apiProvider: 'executioner',
+    apiProvider: 'cobalt',
+    buildUrl: () => FRAMEXTV_SITE,
+  },
+  {
+    id: 'fx-echo',
+    name: 'Echo',
+    badge: '1080p',
+    autoStarts: true,
+    kind: 'hls',
+    apiProvider: 'echo',
+    buildUrl: () => FRAMEXTV_SITE,
+  },
+  {
+    id: 'fx-polaris',
+    name: 'Polaris',
+    badge: 'Fast HLS',
+    autoStarts: true,
+    kind: 'hls',
+    apiProvider: 'polaris',
+    buildUrl: () => FRAMEXTV_SITE,
+  },
+  {
+    id: 'fx-sirius',
+    name: 'Sirius',
+    badge: '4K',
+    autoStarts: true,
+    kind: 'hls',
+    apiProvider: 'sirius',
+    buildUrl: () => FRAMEXTV_SITE,
+  },
+  {
+    id: 'fx-aether',
+    name: 'Aether',
+    badge: '4K',
+    autoStarts: true,
+    kind: 'hls',
+    apiProvider: 'aether',
     buildUrl: () => FRAMEXTV_SITE,
   },
 ];
@@ -330,34 +345,26 @@ const SOURCE_ORDER: Record<MediaType, readonly string[]> = {
   movie: [
     'moviebox-hindi',
     'netmirror',
-    'fx-giant',
+    'fx-chorus',
+    'fx-vega',
+    'fx-cobalt',
+    'fx-echo',
+    'fx-polaris',
+    'fx-sirius',
+    'fx-aether',
     'vidfast',
     'nontongo',
     'embedmaster',
-    'fx-bowler',
-    'fx-rootrider',
-    'fx-musketeer',
-    'fx-executioner',
-    // Slow through its proxy on 2026-12-16 (0.09 MB/s, timeouts), so it is tried late.
-    'fx-super',
     // Last resort (owner, 2026-11-14): only when nothing above it will play. See LAST_RESORT.
     'embedwave',
   ],
   /*
    * Shows lead with the iframes, which is the opposite of films, and the reason
-   * is measured rather than stylistic. Asking the resolver for episodes:
-   *
-   *   Breaking Bad S5E16 (finale)      4/9 providers
-   *   The Simpsons S38E1 (current)     1/9
-   *   Grey's Anatomy S23E1 (current)   0/9
-   *   Khatron Ke Khiladi S15E1         0/9
-   *
-   * It indexes finished shows and not running ones — so its nine providers are
-   * empty exactly where a viewer is most likely to be, which is the newest
-   * episode. The iframes answer all four: EmbedMaster and NontonGo both resolve
-   * 'The Simpsons', "Grey's Anatomy" and 'Khatron Ke Khiladi' for the same
-   * episodes. Hence the iframes first, and the resolver kept for the older
-   * library it does hold.
+   * is measured rather than stylistic. The resolver indexes finished shows and
+   * not running ones, so its providers are empty exactly where a viewer is most
+   * likely to be: the newest episode. The iframes answer those (EmbedMaster and
+   * NontonGo both resolve current episodes), so they lead for TV and the
+   * resolver is kept for the older library it does hold.
    */
   tv: [
     'moviebox-hindi',
@@ -365,13 +372,13 @@ const SOURCE_ORDER: Record<MediaType, readonly string[]> = {
     'embedmaster',
     'nontongo',
     'vidfast',
-    'fx-giant',
-    'fx-bowler',
-    'fx-rootrider',
-    'fx-musketeer',
-    'fx-executioner',
-    // Slow through its proxy on 2026-12-16 (0.09 MB/s, timeouts), so it is tried late.
-    'fx-super',
+    'fx-chorus',
+    'fx-vega',
+    'fx-cobalt',
+    'fx-echo',
+    'fx-polaris',
+    'fx-sirius',
+    'fx-aether',
     'embedwave',
   ],
 };
@@ -980,7 +987,7 @@ export function TvStreamPlayer({
 
     for (const p of resolverSources) {
       if (handedOver && p.id === handedOver.id) continue;
-      // Re-keyed to the app's id ('fx-giant'); everything downstream looks the
+      // Re-keyed to the app's id ('fx-chorus'); everything downstream looks the
       // answer up by the id the lineup uses, not by the resolver's name.
       const answer =
         p.probe === 'hindi'

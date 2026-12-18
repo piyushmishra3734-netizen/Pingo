@@ -72,7 +72,42 @@ export interface MovieDub {
   current: boolean;
 }
 
-const FRAMEXTV_API = 'https://api.framextv.tech';
+const FRAMEXTV_API = 'https://edge2.framextv.app';
+
+/**
+ * The Cloudflare worker that asks FrameXTV for us (see `workers/tv`).
+ *
+ * FrameXTV moved its API to edge1/edge2.framextv.app; the embed page
+ * (framextv.app/embed/...) calls it and gets direct HLS streams. It refuses the
+ * Pingo origin and answers a bumper unless the request carries browser fetch
+ * metadata (`sec-fetch-mode: cors`). A browser cannot hide its Origin, so the
+ * API, its playlists and its segments go through the worker, which asks with
+ * the headers FrameXTV wants.
+ */
+const FRAMEXTV_PROXY = 'https://pingo-tv.dubesminecraft.workers.dev';
+
+/** Hosts whose answers depend on the Origin; everything else is fetched directly. */
+function needsProxy(url: string): boolean {
+  return /^https:\/\/(api\.framextv\.(tech|fun|xyz|pro|cc)|edge[12]\.framextv\.(fun|app)|lola\.hybrows\.workers\.dev)\//i.test(url);
+}
+
+function framextvProxy(url: string): string {
+  return `${FRAMEXTV_PROXY}/fx?u=${encodeURIComponent(url)}`;
+}
+
+/**
+ * FrameXTV allows `http://localhost` and `http://127.0.0.1` as origins, and the
+ * browser sends the fetch metadata itself. Local dev can therefore ask directly;
+ * everything else (pingochat.pages.dev, the phone's https://localhost) needs the
+ * worker.
+ */
+function canAskDirectly(): boolean {
+  try {
+    return location.protocol === 'http:' && (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
+  } catch {
+    return false;
+  }
+}
 
 /*
  * Asking a source API from this device's own local server.
@@ -85,7 +120,10 @@ const FRAMEXTV_API = 'https://api.framextv.tech';
  */
 let localSourceBase: Promise<string | null> | null = null;
 function sourceRelay(): Promise<string | null> {
-  const port = (window as unknown as { pingoDesktop?: { movieboxPort?: number } }).pingoDesktop?.movieboxPort;
+  const port =
+    typeof window === 'undefined'
+      ? undefined
+      : (window as unknown as { pingoDesktop?: { movieboxPort?: number } }).pingoDesktop?.movieboxPort;
   if (!port) return Promise.resolve(null);
   if (!localSourceBase) {
     const base = `http://127.0.0.1:${port}`;
@@ -103,6 +141,7 @@ function sourceRelay(): Promise<string | null> {
 async function sourceFetch(url: string, signal: AbortSignal): Promise<Response> {
   const relay = await sourceRelay();
   if (relay) return fetch(`${relay}/source?u=${encodeURIComponent(url)}`, { signal });
+  if (needsProxy(url) && !canAskDirectly()) return fetch(framextvProxy(url), { signal });
   return fetch(url, { headers: { accept: 'application/json' }, signal });
 }
 /**
@@ -176,11 +215,39 @@ const ISO_LANGUAGES: Record<string, string> = {
   fre: 'French', fra: 'French', ger: 'German', deu: 'German', urd: 'Urdu', guj: 'Gujarati',
 };
 
+/** The two-letter codes a master playlist's `#EXT-X-MEDIA` uses. */
+const LANGUAGE_CODES: Record<string, string> = {
+  en: 'English', hi: 'Hindi', ta: 'Tamil', te: 'Telugu', ml: 'Malayalam', kn: 'Kannada',
+  bn: 'Bengali', mr: 'Marathi', pa: 'Punjabi', ko: 'Korean', ja: 'Japanese', es: 'Spanish',
+  fr: 'French', de: 'German', ur: 'Urdu', gu: 'Gujarati',
+};
+
+/**
+ * The audio languages a master playlist names, e.g. ['English', 'Hindi'].
+ *
+ * A provider can carry Hindi as a separate audio rendition
+ * (`#EXT-X-MEDIA:TYPE=AUDIO,LANGUAGE="hi"`) while the API's `audioTracks` is
+ * empty and the first segment's PMT only has the default track. Polaris's
+ * Inception is that shape: the API says nothing, the master playlist says en+hi.
+ */
+export function playlistAudioLanguages(text: string): string[] {
+  const languages: string[] = [];
+  for (const line of text.split('\n')) {
+    if (!/^#EXT-X-MEDIA:/i.test(line) || !/TYPE=AUDIO/i.test(line)) continue;
+    const match = line.match(/LANGUAGE="([^"]+)"/i) ?? line.match(/NAME="([^"]+)"/i);
+    const code = match?.[1]?.trim();
+    if (!code) continue;
+    const label = LANGUAGE_CODES[code.toLowerCase()] ?? code;
+    if (!languages.includes(label)) languages.push(label);
+  }
+  return languages;
+}
+
 /**
  * The languages of the audio streams in a transport stream, in the order the
  * file lists them, read from its program table (the first packets of a
- * segment). The player plays the first one, so this order is what the viewer
- * hears: a server named "Giant (English)" can carry Hindi first.
+ * segment). The player can switch to any track the file carries, so this is
+ * what the viewer can hear, not only the first stream.
  */
 export function tsAudioLanguages(b: Uint8Array): string[] {
   let pmtPid = -1;
@@ -218,10 +285,16 @@ export function tsAudioLanguages(b: Uint8Array): string[] {
   return [];
 }
 
-/** The language this source actually plays: the first audio stream. */
+/**
+ * Whether this source carries the viewer's language.
+ *
+ * The player switches to the matching audio track when the file has one, so a
+ * Hindi track second in the list is still heard. Checking only the first track
+ * hid every multi-audio source from the Hindi ranking.
+ */
 export function playsLanguage(probe: Pick<SourceProbe, 'audio'>, preference: 'hi' | 'en'): boolean {
-  const first = probe.audio?.[0] ?? '';
-  return preference === 'hi' ? /hindi|hin\b/i.test(first) : /english|eng\b|original/i.test(first);
+  const wanted = preference === 'hi' ? /hindi|hin\b/i : /english|eng\b|original/i;
+  return (probe.audio ?? []).some((label) => wanted.test(label));
 }
 
 /**
@@ -289,7 +362,7 @@ export function pickSubtitles(raw: ApiSubtitle[] | undefined): SubtitleOption[] 
     if (!sub.url || (sub.format && sub.format !== 'vtt')) continue;
     const name = (sub.language || sub.label || sub.lang || '').replace(/^Subtitles\s*[•·-]\s*/i, '').replace(/\s*\(\d+\)$/, '').trim();
     if (!name || seen.has(name.toLowerCase())) continue;
-    seen.set(name.toLowerCase(), { url: sub.url, label: name });
+    seen.set(name.toLowerCase(), { url: needsProxy(sub.url) && !canAskDirectly() ? framextvProxy(sub.url) : sub.url, label: name });
   }
   const rank = (label: string) => (/^english/i.test(label) ? 0 : /^hindi/i.test(label) ? 1 : 2);
   return [...seen.values()].sort((a, b) => rank(a.label) - rank(b.label) || a.label.localeCompare(b.label)).slice(0, 30);
@@ -382,11 +455,12 @@ export function prewarmResolvers(
 
 /**
  * The FrameXTV servers worth asking ahead, per kind: the ones the player
- * tries first (Giant has films only, so series start at Super Barbarian).
+ * tries first. Chorus and Polaris are the ones that have carried Hindi; Vega
+ * and Cobalt are the next most reliable.
  */
 export const WARM_RESOLVERS: Record<MediaType, readonly string[]> = {
-  movie: ['giant', 'bowler'],
-  tv: ['bowler', 'giant'],
+  movie: ['chorus', 'vega', 'cobalt'],
+  tv: ['chorus', 'vega', 'cobalt'],
 };
 
 /** Fetching pieces ahead costs the viewer data: not on mobile data, not when they asked to save it. */
@@ -440,7 +514,7 @@ async function askResolver(
 
   for (const candidate of candidates) {
     if (playableUrls.length >= 3) break;
-    const playlistUrl = candidate.url;
+    const playlistUrl = needsProxy(candidate.url) && !canAskDirectly() ? framextvProxy(candidate.url) : candidate.url;
 
     const text = await withTimeout(async (signal) => {
       const response = await fetch(playlistUrl, { signal });
@@ -451,6 +525,8 @@ async function askResolver(
     // Not a playlist, or a playlist of pictures: the two shapes of "it answers
     // but there is nothing to watch".
     if (!text || !/#EXTM3U/i.test(text)) continue;
+    // FrameXTV's bumper is a real 15-second video; it is not the title.
+    if (/bumper/i.test(playlistUrl) || /bumper/i.test(text)) continue;
     const looksLikeImages = playlistIsImages(text);
     if (!playlistIsPlayable(text)) continue;
 
@@ -473,10 +549,12 @@ async function askResolver(
      * working providers disappeared from the list.
      */
     const segment = firstMediaUrl(text);
+    const segmentUrl = segment && needsProxy(segment) && !canAskDirectly() ? framextvProxy(segment) : segment;
+    const masterAudio = playlistAudioLanguages(text);
     let heardLanguages: string[] = [];
-    if (segment) {
+    if (segmentUrl) {
       const verdict = await withTimeout(async (signal) => {
-        const response = await fetch(segment, {
+        const response = await fetch(segmentUrl, {
           headers: { range: 'bytes=0-1023' },
           signal,
         });
@@ -497,19 +575,20 @@ async function askResolver(
       continue;
     }
 
-    // The file's own order beats the server's list: its first stream is what plays.
+    // The file's own audio beats the server's list: the API's audioTracks can
+    // name a track the file does not carry (chorus's Inception lists Hindi but
+    // the stream is English-only). Trust the PMT, then the master playlist's
+    // audio renditions, and only then the API.
     const listed = (candidate.audioTracks ?? []).map((track) => track.label || track.language || '').filter(Boolean);
-    const audio = heardLanguages.length > 1 ? heardLanguages : listed;
+    const audio = heardLanguages.length > 0 ? heardLanguages : masterAudio.length > 0 ? masterAudio : listed;
     if (!playableUrls.length) {
       firstQuality = candidate.quality;
       firstAudio = audio;
     }
     playableUrls.push(playlistUrl);
     /*
-     * A server named for one language ("Giant (English)") whose file carries
-     * several: the name is wrong about what plays. Giant's Interstellar has
-     * Hindi as the first audio in the file and English second, and the player
-     * plays the first. The name loses its language; the tracks say it.
+     * A server named for one language whose file carries several: the name is
+     * wrong about what plays. The tracks say it.
      */
     const tracks = Math.max(audio.length, (candidate.audioTracks ?? []).length);
     const server = candidate.server && tracks > 1 ? candidate.server.replace(/\s*\([^)]*\)\s*$/, '') : candidate.server;
@@ -881,8 +960,8 @@ export type AudioPreference = 'hi' | 'en' | 'any';
 function languageScore(probe: SourceProbe, preference: AudioPreference): number {
   if (preference === 'any' || !probe.audio?.length) return 0;
   const wanted = preference === 'hi' ? /hindi|hin\b/i : /english|eng\b/i;
-  // Only the first audio stream plays; a language further down the file is not heard.
-  return wanted.test(probe.audio[0] ?? '') ? 1000 : 0;
+  // The player can switch to any track the file carries, not only the first.
+  return probe.audio.some((label) => wanted.test(label)) ? 1000 : 0;
 }
 
 /**

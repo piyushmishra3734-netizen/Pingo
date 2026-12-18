@@ -12,7 +12,7 @@
  */
 import assert from 'node:assert/strict';
 
-import { bytesArePicture, pickSubtitles, playlistSeconds, probeResolver } from '../src/features/tv/sourceProbe.js';
+import { bytesArePicture, pickSubtitles, playlistAudioLanguages, playlistSeconds, playsLanguage, probeResolver } from '../src/features/tv/sourceProbe.js';
 
 const TS = new Uint8Array([0x47, 0x40, 0x11, 0x10, 0, 0x42, 0xf0, 0x25]);
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46]);
@@ -37,7 +37,12 @@ type Answer = { status?: number; body?: string | Uint8Array; json?: unknown };
 /** Fake the network: the API answer, the playlist, and what the first segment really is. */
 function fake(api: Answer, playlist: Answer, segment: Answer) {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
-    const url = String(input);
+    let url = String(input);
+    // The probe asks FrameXTV through the worker; unwrap the original URL.
+    if (url.includes('/fx?u=')) {
+      const original = new URL(url).searchParams.get('u');
+      if (original) url = original;
+    }
     const pick = url.includes('/api/stream') ? api : url.endsWith('.m3u8') ? playlist : segment;
     const status = pick.status ?? 200;
     const payload =
@@ -50,8 +55,10 @@ const ok = (url = 'https://cdn.example/index.m3u8') => ({
   json: { success: true, sources: [{ url, quality: '1080p', audioTracks: [{ label: 'Hindi' }] }] },
 });
 
+let nextId = 1;
 async function probe() {
-  return probeResolver('giant', 'movie', 1, 1, 1);
+  // A fresh id per case: a ready answer is cached for a few minutes.
+  return probeResolver('giant', 'movie', nextId++, 1, 1);
 }
 
 // 1. The reported bug: real video, segments named .jpg.
@@ -100,5 +107,20 @@ const picked = pickSubtitles([
   { url: 'e', language: 'German', format: 'srt' },
 ]);
 assert.deepEqual(picked.map((sub) => sub.label), ['English', 'Hindi', 'French'], 'one per language, English and Hindi first, no srt');
+
+// 11. A master playlist's separate audio renditions name the languages.
+const MASTER = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="en",NAME="English",URI="a.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="hi",NAME="Hindi",URI="b.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=1
+v.m3u8
+`;
+assert.deepEqual(playlistAudioLanguages(MASTER), ['English', 'Hindi'], 'master playlist audio languages');
+assert.equal(playsLanguage({ audio: ['English', 'Hindi'] }, 'hi'), true, 'a Hindi track second still counts');
+assert.equal(playsLanguage({ audio: ['English'] }, 'hi'), false, 'English-only is not Hindi');
+
+// 12. FrameXTV's bumper is a real video, and still not the film.
+fake(ok('https://edge2.framextv.fun/bumper.m3u8'), { body: FILM('ts') }, { status: 206, body: TS });
+assert.equal((await probe()).status, 'empty', 'a bumper playlist is rejected');
 
 console.log('✓ tv probe: pictures and video told apart by their bytes');

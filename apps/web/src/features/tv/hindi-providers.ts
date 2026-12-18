@@ -1,14 +1,17 @@
 /**
  * Resolver APIs like FrameXTV, and how much Hindi they actually carry.
  *
- * Measured on 16 Dec 2026. "Hindi" means the stream's own `audioTracks` named
- * Hindi — not a guess from the title. The four test titles were 3 Idiots
- * (20453), Dangal (360814), Inception (27205) and Breaking Bad S5E16 (1396).
+ * Measured on 16 Dec 2026. "Hindi" means the stream's own audio tracks named
+ * Hindi — not a guess from the title, and not the API's `audioTracks` alone:
+ * chorus's Inception lists Hindi there while the stream is English-only. The
+ * test titles were 3 Idiots (20453), Dangal (360814), Inception (27205) and
+ * Breaking Bad S5E16 (1396).
  *
  * The short version: FrameXTV is the only public resolver of this shape that
- * still answers, and its `giant` provider is the only one of its 24 that
- * carried a Hindi track. The better Hindi sources are libraries, not resolvers:
- * MovieBox and NetMirror, both already wired.
+ * still answers. Its provider list changed in Dec 2026; of the new providers
+ * only `chorus` carried a Hindi track (Breaking Bad S5E16). The better Hindi
+ * sources are libraries, not resolvers: MovieBox and NetMirror, both already
+ * wired.
  */
 
 export type HindiSourceKind = 'library' | 'resolver' | 'embed';
@@ -53,11 +56,17 @@ export const HINDI_SOURCES: HindiSource[] = [
     name: 'FrameXTV',
     kind: 'resolver',
     status: 'live',
-    hindi: '1/24 providers — giant only',
+    hindi: '2/7 — chorus, polaris (some titles)',
     note:
-      'The only public resolver of this shape that still answers. 24 providers, and only ' +
-      '"giant" carried a Hindi audio track (3 Idiots, Dangal, Inception; not Breaking Bad). ' +
-      'Mirrors: api.framextv.fun and api.framextv.xyz — same backend, not more content.',
+      'The only public resolver of this shape that still answers. Its provider list changed in ' +
+      'Dec 2026: the old giant/bowler are gone; the new ones are vega, cobalt, echo, polaris, ' +
+      'sirius, aether and chorus. Only chorus and polaris carried Hindi: chorus on Breaking Bad ' +
+      'S5E16 (hin+eng), polaris on Inception and Dangal (a separate Hindi audio rendition). ' +
+      'Inception\'s chorus stream is English-only even though the API lists Hindi. The API\'s ' +
+      'audioTracks is not reliable — the stream\'s PMT and the master playlist\'s audio ' +
+      'renditions are. The API moved to edge1/edge2.framextv.app; the embed page ' +
+      '(framextv.app/embed/...) calls it and gets direct HLS streams. The API and its playlists ' +
+      'are origin-gated, so they go through the pingo-tv worker (/fx).',
   },
   {
     id: 'vidsrc',

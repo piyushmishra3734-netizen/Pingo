@@ -397,7 +397,7 @@ async function proxyStream(req, res, target, referer) {
  * answer passes through; the video is still fetched by the player directly.
  * A new service is one more host here.
  */
-const SOURCE_HOSTS = ['api.framextv.tech'];
+const SOURCE_HOSTS = ['api.framextv.tech', 'edge1.framextv.app', 'edge2.framextv.app'];
 
 async function proxySource(res, target) {
   let parsed;
@@ -410,7 +410,25 @@ async function proxySource(res, target) {
     return json(res, { error: 'host not allowed' }, 403);
   }
   const upstream = await withTimeout(
-    (signal) => fetch(parsed, { headers: { accept: 'application/json', 'user-agent': UA }, signal }),
+    (signal) =>
+      fetch(parsed, {
+        headers: {
+          accept: 'application/json',
+          'user-agent': UA,
+          // FrameXTV answers a bumper unless the ask carries browser fetch
+          // metadata; an Origin of pingochat.pages.dev is refused outright.
+          ...(parsed.hostname.endsWith('framextv.tech') || parsed.hostname.endsWith('framextv.fun') || parsed.hostname.endsWith('framextv.xyz') || parsed.hostname.endsWith('framextv.pro') || parsed.hostname.endsWith('framextv.cc') || parsed.hostname.endsWith('framextv.app')
+            ? {
+                referer: 'https://framextv.app/',
+                origin: 'https://framextv.app',
+                'sec-fetch-mode': 'cors',
+                'sec-fetch-site': 'cross-site',
+                'sec-fetch-dest': 'empty',
+              }
+            : {}),
+        },
+        signal,
+      }),
     20000,
   );
   if (!upstream) return json(res, { error: 'source is not answering' }, 504);

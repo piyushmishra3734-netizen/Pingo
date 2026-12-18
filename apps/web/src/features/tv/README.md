@@ -13,10 +13,21 @@ broken in production first, and the bug was reported by a viewer, not by a test.
 | `iframe` (default) | somebody else's player page, handed the whole rectangle | only that the host answered. Nothing inside is readable |
 | `hls` | a resolver returns a `.m3u8` and `TvHlsPlayer` plays it | almost everything: the episode, its duration, its audio tracks, its codecs |
 
-The `hls` sources come from FrameXTV's API (`api.framextv.tech`). They are the
-better ones when they work — no page, so no pop-unders — and the worse ones when
-they lie, which they do often. Both kinds stay in the lineup on purpose: the
-iframes carry the libraries the resolver does not (Indian TV, new episodes).
+The `hls` sources come from FrameXTV's API (`edge2.framextv.app`; the old
+`api.framextv.tech` still answers). They are the better ones when they work — no
+page, so no pop-unders — and the worse ones when they lie, which they do often.
+Both kinds stay in the lineup on purpose: the iframes carry the libraries the
+resolver does not (Indian TV, new episodes).
+
+FrameXTV's embed page (`framextv.app/embed/...`) calls the same API and gets
+direct HLS streams; the watch page's `vidfast.vc` iframe is a separate, protected
+player. The API refuses the Pingo origin and answers a bumper unless the request
+carries browser fetch metadata (`sec-fetch-mode: cors`). A browser cannot hide
+its Origin, so the API, its playlists and its segments go through the `pingo-tv`
+worker (`/fx`), which asks with the headers FrameXTV wants. The worker rewrites
+playlist URLs so gated segments come back through it too; direct CDNs
+(`img.hscow.com`, `img1.hscow.com`) are left alone. Local dev on
+`http://localhost` is allowed by FrameXTV and works without the proxy.
 
 ---
 
@@ -88,15 +99,15 @@ as "stuck on finding the best provider". Two escape hatches:
 
 ### 9. Ids are not interchangeable
 
-The resolver answers under its own name (`giant`); the lineup is keyed
-(`fx-giant`). Re-key at the boundary or every probe reads as unanswered.
+The resolver answers under its own name (`chorus`); the lineup is keyed
+(`fx-chorus`). Re-key at the boundary or every probe reads as unanswered.
 Also: the "last source" is remembered **per media type** (`pingo:lastSource:tv`),
 because a source good for a film can have no episodes at all.
 
 ### 10. A provider is not one stream
 
-`sources[0]` is not the provider. Measured on 3 Idiots and Inception: `bowler`
-offered **4 and 7** playable entries, `hog_rider` 2, and the rest one each.
+`sources[0]` is not the provider. Measured on 3 Idiots and Inception: `polaris`
+offered **16 and 37** playable entries, `echo` 3 and 15, and the rest one each.
 Taking only the first threw away most of the working capacity.
 
 So the probe keeps up to three playable playlists per provider (`urls`), the
@@ -131,15 +142,39 @@ Recorded so nobody re-adds them by guesswork:
 - **111movies** — parked domain
 - **masterembed.\*** — parked; the real one is `embedmaster.link`
 
+### FrameXTV providers (Dec 2026)
+
+The old provider ids (`giant`, `bowler`, `super_barbarian`, `root_rider`,
+`musketeer`, `executioner`) are gone from the API. The new ones that play are
+`chorus`, `vega`, `cobalt`, `echo`, `polaris`, `sirius` and `aether`. These were
+tested and are **not** in the lineup:
+
+- **drift, cygnus, zenith, light** — the playlist's segments are images
+  (`.webp`/`.jpg`/`.png`), a slideshow rather than the film
+- **vexa** — the first segment is a PDF or an image
+- **flux, apex, nebula, ignis, krypton, helios, direct, glacier, solis** — empty
+  or down for the titles tested
+
+`chorus` and `polaris` are the new providers that have carried Hindi. Chorus's
+`.jpg` segments are actually MPEG-TS video (the bytes start with `0x47`), so the
+`playlistIsImages` name check flags them but the byte check accepts them. Its
+Inception stream is English-only even though the API's `audioTracks` lists
+Hindi — the stream's own PMT is the truth. Polaris carries Hindi as a separate
+audio rendition (`#EXT-X-MEDIA:TYPE=AUDIO,LANGUAGE="hi"`) on Inception and
+Dangal, while its API `audioTracks` is empty; the probe reads the master
+playlist's audio languages for that.
+
 ---
 
 ## The Hindi source
 
 The lineup had no working Hindi source left: NHD, VidSrc.pk and ApiPlayer were
-all dead, and the resolver's `giant` carries a Hindi track only on some films.
+all dead, and the resolver's `giant` carried a Hindi track only on some films.
 **MovieBox** is the replacement, and it is the one library here that carries a
 Hindi dub as its own title — `3 Idiots [Hindi]`, `Dangal [Hindi]`,
-`Breaking Bad [Hindi] S5`, `Panchayat [Hindi] S1-S5`.
+`Breaking Bad [Hindi] S5`, `Panchayat [Hindi] S1-S5`. FrameXTV's new `chorus`
+provider also carries Hindi on some titles (Breaking Bad S5E16: `hin` + `eng`),
+but it is not a replacement for MovieBox.
 
 ### It only runs where a local proxy exists
 
