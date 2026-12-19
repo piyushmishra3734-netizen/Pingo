@@ -469,6 +469,8 @@ const REACH_TIMEOUT_MS = 4000;
  */
 /** How long the first play waits for MovieBox (it says the language) before a faster source opens. */
 const MOVIEBOX_WAIT_MS = 7000;
+/** Auto (Best) stops waiting for slow sources after this and opens the best answer so far. */
+const FIND_DEADLINE_MS = 9000;
 
 const GRACE_MS = 20000;
 
@@ -1008,9 +1010,27 @@ export function TvStreamPlayer({
       });
     }
 
+    /*
+     * A deadline for "finding the best source". Without one, auto mode waited for
+     * EVERY source to answer, and a source that hangs (a dead Hindi provider
+     * costs up to 18 s a call, more when it chains two) kept the finding screen
+     * up for as long as the slowest one took. At the deadline the best answer in
+     * hand is opened; a source that answers later still takes over through
+     * `decide` while nothing is playing.
+     */
+    const deadlineTimer = window.setTimeout(() => {
+      if (!live) return;
+      setProbing(false);
+      if (openedReady || manualPickRef.current) return;
+      const ranked = rankSources(Object.values(collected), SOURCE_ORDER[mediaType] ?? [], audioPrefValue.current, false, crowdRef.current);
+      const top = ranked.find((p) => p.status === 'ready' || p.status === 'reachable') ?? ranked[0];
+      if (top) setSelectedProviderId(top.id);
+    }, FIND_DEADLINE_MS);
+
     return () => {
       live = false;
       window.clearTimeout(waitTimer);
+      window.clearTimeout(deadlineTimer);
     };
   }, [available, mediaType, media.id, season, episode, notify]);
 
